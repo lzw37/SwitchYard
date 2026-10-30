@@ -175,6 +175,13 @@ public sealed class CapacityAgentRegistry
         }
     }
 
+    public (bool Connected, DateTimeOffset? LastSeenAt) GetConnectionStatus(string agentId)
+    {
+        lock (_syncRoot)
+            return _agents.TryGetValue(agentId, out var record)
+                ? (record.IsConnected, record.LastSeenAt) : (false, null);
+    }
+
     public string? GetConnectionId(string agentId)
     {
         lock (_syncRoot)
@@ -316,6 +323,17 @@ public sealed class CapacityAgentRegistry
                 record.Resources.MemoryLimitBytesPerJob);
         var memorySlots = Math.Min(reservationMemorySlots, physicalMemorySlots);
         record.Resources.AvailableJobSlots = Math.Min(concurrencySlots, Math.Min(cpuSlots, memorySlots));
+        var availableSlots = record.Resources.AvailableJobSlots;
+        var limitingFactors = new List<string>();
+        if (concurrencySlots == availableSlots) limitingFactors.Add("concurrency");
+        if (cpuSlots == availableSlots) limitingFactors.Add("cpu");
+        // 未上报内存容量或未设置配额时，内存不参与限制，不能将回退值标成限制因素。
+        if (record.Resources.MemoryLimitBytesPerJob > 0 && record.Resources.TotalMemoryBytes > 0)
+        {
+            if (reservationMemorySlots == availableSlots) limitingFactors.Add("memoryReservation");
+            if (physicalMemorySlots == availableSlots) limitingFactors.Add("physicalMemory");
+        }
+        record.Resources.JobSlotLimitingFactors = limitingFactors;
     }
 
     private static CapacityAgentResourceStatus CloneResources(CapacityAgentResourceStatus source) => new()
@@ -323,6 +341,7 @@ public sealed class CapacityAgentRegistry
         MaxConcurrentJobs = source.MaxConcurrentJobs,
         ActiveJobCount = source.ActiveJobCount,
         AvailableJobSlots = source.AvailableJobSlots,
+        JobSlotLimitingFactors = source.JobSlotLimitingFactors.ToList(),
         LogicalCpuCores = source.LogicalCpuCores,
         CpuCoresPerJob = source.CpuCoresPerJob,
         AllocatedCpuCores = source.AllocatedCpuCores,

@@ -28,4 +28,7 @@ public interface ICapacitySolver
 /// <param name="Resources">本次任务可使用的 CPU 核数及内存字节数上限。</param>
 public sealed record CapacitySolverExecutionContext(
     string JobId,
-    CapacityTaskResourceLimits Resources);
+    CapacityTaskResourceLimits Resources)
+{
+    public Action<string>? Log { get; init; }
+}

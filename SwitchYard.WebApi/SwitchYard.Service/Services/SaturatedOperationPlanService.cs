@@ -14,16 +14,27 @@ public sealed class SaturatedPlanJobContext
     public string PresetName { get; init; } = string.Empty;
     public string RequestedBy { get; init; } = string.Empty;
     public bool RequestedByAdmin { get; init; }
+    public SolveSourcePlanSnapshot? SourceSnapshot { get; init; }
 }
 
-public sealed class SaturatedOperationPlanService
+public sealed class SolveSourcePlanSnapshot
+{
+    public OperationPlanRow Plan { get; set; } = new();
+    public List<TrainRow> Trains { get; set; } = new();
+    public List<MovementRow> Movements { get; set; } = new();
+    public List<TrainProcessSnapshot> Processes { get; set; } = new();
+}
+
+public sealed partial class SaturatedOperationPlanService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public OperationPlanRow Save(
         SaturatedPlanJobContext context,
         JsonElement resultElement,
-        string jobId)
+        string jobId,
+        string? taskName = null,
+        JsonElement? inputElement = null)
     {
         var result = resultElement.Deserialize<StationCapacitySolveResult>(JsonOptions)
             ?? throw new InvalidOperationException("CapacityAgent 返回的求解结果为空。");
@@ -40,15 +51,7 @@ public sealed class SaturatedOperationPlanService
 
         var db = DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName);
 
-        var instance = (db.Query<CapacityInstance>(
-            "SELECT ID, Name, Owner, CreatedDate, IsActive FROM capacityinstance WHERE ID = @id",
-            new { id = context.InstanceId }) ?? new List<CapacityInstance>()).FirstOrDefault()
-            ?? throw new InvalidOperationException("能力计算实例不存在。");
-        if (!context.RequestedByAdmin &&
-            !string.Equals(instance.Owner, context.RequestedBy, StringComparison.Ordinal))
-        {
-            throw new UnauthorizedAccessException("当前用户无权保存该实例的饱和计划。");
-        }
+        ValidateOwner(db, context);
 
         // A result can be replayed when the API restarts after committing a plan but
         // before acknowledging the job. Use a stable ID so that replay is idempotent.
@@ -63,6 +66,89 @@ public sealed class SaturatedOperationPlanService
             return existingPlan;
         }
 
+        var source = context.SourceSnapshot ?? ReadSourceSnapshot(db, context);
+        var sourcePlan = source.Plan;
+        var sourceTrains = source.Trains;
+        var sourceMovements = source.Movements;
+        ValidateResultIdentity(result, source, inputElement);
+
+        var trainMap = sourceTrains
+            .Where(train => !string.IsNullOrWhiteSpace(train.ID))
+            .ToDictionary(train => train.ID!, StringComparer.OrdinalIgnoreCase);
+        var movementMap = sourceMovements
+            .Where(movement => !string.IsNullOrWhiteSpace(movement.TrainID) && !string.IsNullOrWhiteSpace(movement.MovementID))
+            .ToDictionary(
+                movement => MovementKey(movement.TrainID!, movement.MovementID!),
+                StringComparer.OrdinalIgnoreCase);
+        var sourceScope = new ProcessScope
+        {
+            InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId,
+            OperationPlanID = context.SourceOperationPlanId
+        };
+        var processSnapshots = source.Processes;
+        var solvedSnapshots = PrepareProcessSnapshots(db, sourceScope, result, processSnapshots);
+
+        var now = DateTime.Now;
+        var sourceName = string.IsNullOrWhiteSpace(sourcePlan.Name)
+            ? sourcePlan.OperationPlanID ?? "作业计划"
+            : sourcePlan.Name;
+        var targetPlan = new OperationPlanRow
+        {
+            InstanceID = context.InstanceId,
+            StationSchemeID = context.StationSchemeId,
+            OperationPlanID = targetPlanId,
+            Name = Trim(string.IsNullOrWhiteSpace(taskName) ? $"{sourceName} - 饱和计划 {now:yyyyMMdd HHmm}" : taskName, 100),
+            Description = Trim($"由作业计划“{sourceName}”的求解结果生成；任务 {jobId}。", 500),
+            SortOrder = GetNextSortOrder(db, context.InstanceId, context.StationSchemeId),
+            CreatedDate = now,
+            UpdatedDate = now
+        };
+
+        db.BeginTransaction();
+        try
+        {
+            InsertOperationPlan(db, targetPlan);
+            InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap);
+            foreach (var snapshot in solvedSnapshots)
+            {
+                snapshot.OperationPlanID = targetPlanId;
+                snapshot.Process.OperationPlanID = targetPlanId;
+                TrainProcessSnapshotStore.Insert(db, new ProcessScope
+                {
+                    InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId,
+                    OperationPlanID = targetPlanId
+                }, snapshot);
+            }
+            var savedMovements = db.Query<MovementRow>(@"SELECT * FROM movement
+                WHERE InstanceID=@InstanceId AND StationSchemeID=@StationSchemeId AND OperationPlanID=@targetPlanId",
+                new { context.InstanceId, context.StationSchemeId, targetPlanId }) ?? new();
+            MovementCellOccupationStore.Materialize(db, context.InstanceId, context.StationSchemeId, targetPlanId, savedMovements);
+            db.Commit();
+            return targetPlan;
+        }
+        catch
+        {
+            db.Rollback();
+            throw;
+        }
+    }
+
+    private static void ValidateOwner(DBConnector db, SaturatedPlanJobContext context)
+    {
+        var instance = (db.Query<CapacityInstance>(
+            "SELECT ID, Name, Owner, CreatedDate, IsActive FROM capacityinstance WHERE ID = @id",
+            new { id = context.InstanceId }) ?? new List<CapacityInstance>()).FirstOrDefault()
+            ?? throw new InvalidOperationException("能力计算实例不存在。");
+        if (!context.RequestedByAdmin &&
+            !string.Equals(instance.Owner, context.RequestedBy, StringComparison.Ordinal))
+        {
+            throw new UnauthorizedAccessException("当前用户无权保存该实例的结果作业计划。");
+        }
+
+    }
+
+    private static SolveSourcePlanSnapshot ReadSourceSnapshot(DBConnector db, SaturatedPlanJobContext context)
+    {
         var sourcePlan = (db.Query<OperationPlanRow>(
             $@"SELECT InstanceID, StationSchemeID, OperationPlanID, Name, Description, SortOrder, CreatedDate, UpdatedDate
                FROM {Quote("operationplan")}
@@ -106,65 +192,14 @@ public sealed class SaturatedOperationPlanService
                 sourceOperationPlanId = context.SourceOperationPlanId
             }) ?? new List<MovementRow>();
 
-        var trainMap = sourceTrains
-            .Where(train => !string.IsNullOrWhiteSpace(train.ID))
-            .ToDictionary(train => train.ID!, StringComparer.OrdinalIgnoreCase);
-        var movementMap = sourceMovements
-            .Where(movement => !string.IsNullOrWhiteSpace(movement.TrainID) && !string.IsNullOrWhiteSpace(movement.MovementID))
-            .ToDictionary(
-                movement => MovementKey(movement.TrainID!, movement.MovementID!),
-                StringComparer.OrdinalIgnoreCase);
-        var sourceScope = new ProcessScope
+        return new SolveSourcePlanSnapshot
         {
-            InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId,
-            OperationPlanID = context.SourceOperationPlanId
-        };
-        var processSnapshots = TrainProcessSnapshotStore.LoadAll(db, sourceScope);
-        var solvedSnapshots = PrepareProcessSnapshots(db, sourceScope, result, processSnapshots);
-
-        var now = DateTime.Now;
-        var sourceName = string.IsNullOrWhiteSpace(sourcePlan.Name)
-            ? sourcePlan.OperationPlanID ?? "作业计划"
-            : sourcePlan.Name;
-        var targetPlan = new OperationPlanRow
-        {
-            InstanceID = context.InstanceId,
-            StationSchemeID = context.StationSchemeId,
-            OperationPlanID = targetPlanId,
-            Name = Trim($"{sourceName} - 饱和计划 {now:yyyyMMdd HHmm}", 100),
-            Description = Trim($"由作业计划“{sourceName}”使用求解预设“{context.PresetName}”生成；任务 {jobId}。", 500),
-            SortOrder = GetNextSortOrder(db, context.InstanceId, context.StationSchemeId),
-            CreatedDate = now,
-            UpdatedDate = now
-        };
-
-        db.BeginTransaction();
-        try
-        {
-            InsertOperationPlan(db, targetPlan);
-            InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap);
-            foreach (var snapshot in solvedSnapshots)
+            Plan = sourcePlan, Trains = sourceTrains, Movements = sourceMovements,
+            Processes = TrainProcessSnapshotStore.LoadAll(db, new ProcessScope
             {
-                snapshot.OperationPlanID = targetPlanId;
-                snapshot.Process.OperationPlanID = targetPlanId;
-                TrainProcessSnapshotStore.Insert(db, new ProcessScope
-                {
-                    InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId,
-                    OperationPlanID = targetPlanId
-                }, snapshot);
-            }
-            var savedMovements = db.Query<MovementRow>(@"SELECT * FROM movement
-                WHERE InstanceID=@InstanceId AND StationSchemeID=@StationSchemeId AND OperationPlanID=@targetPlanId",
-                new { context.InstanceId, context.StationSchemeId, targetPlanId }) ?? new();
-            MovementCellOccupationStore.Materialize(db, context.InstanceId, context.StationSchemeId, targetPlanId, savedMovements);
-            db.Commit();
-            return targetPlan;
-        }
-        catch
-        {
-            db.Rollback();
-            throw;
-        }
+                InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId, OperationPlanID = context.SourceOperationPlanId
+            })
+        };
     }
 
     private static List<TrainProcessSnapshot> PrepareProcessSnapshots(DBConnector db, ProcessScope scope,
@@ -266,7 +301,7 @@ public sealed class SaturatedOperationPlanService
                     CalculationParameterSetID = sourceTrain.CalculationParameterSetID,
                     IsFixedOperation = sourceTrain.IsFixedOperation
                 });
-            if (insertedTrain != 1) throw new InvalidOperationException("保存饱和计划列车失败。");
+            if (insertedTrain != 1) throw new InvalidOperationException("保存结果计划列车失败。");
 
             for (var index = 0; index < solvedTrain.Movements.Count; index++)
             {
@@ -318,7 +353,7 @@ public sealed class SaturatedOperationPlanService
                            @MovementID, @Name, @RouteIDList, @MinDuration, @EarliestStartTime, @LatestEndTime, @StartNodeID, @EndNodeID,
                            @Route, @Tag, @SortOrder, @CellOccupationOverridesJson, @CellOccupationsJson)",
                     movement);
-                if (insertedMovement != 1) throw new InvalidOperationException("保存饱和计划移动失败。");
+                if (insertedMovement != 1) throw new InvalidOperationException("保存结果计划移动失败。");
             }
         }
     }
@@ -331,7 +366,7 @@ public sealed class SaturatedOperationPlanService
                VALUES (
                    @InstanceID, @StationSchemeID, @OperationPlanID, @Name, @Description, @SortOrder, @CreatedDate, @UpdatedDate)",
             plan);
-        if (inserted != 1) throw new InvalidOperationException("保存饱和作业计划失败。");
+        if (inserted != 1) throw new InvalidOperationException("保存结果作业计划失败。");
     }
 
     private static int GetNextSortOrder(DBConnector db, string instanceId, string stationSchemeId)

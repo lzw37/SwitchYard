@@ -15,6 +15,10 @@ export interface SolveJob {
     status: SolveJobStatus
     progress: number
     progressMessage: string
+    requiresAcknowledgement?: boolean
+    acceptedAt?: string
+    agentConnected?: boolean | null
+    agentLastSeenAt?: string
     submittedAt: string
     startedAt?: string
     completedAt?: string
@@ -30,4 +34,30 @@ export interface SolveJob {
 
 export function isSolveJobActive(status: SolveJobStatus) {
     return status === 'queued' || status === 'running' || status === 'cancelling'
+}
+
+
+export function isSolveJobWaitingForAgent(job: SolveJob) {
+    return isSolveJobActive(job.status) && job.agentConnected === false
+}
+
+export function solveJobDisplayStatus(job: SolveJob): SolveJobStatus | 'waitingRecovery' | 'awaitingReceipt' {
+    if (isSolveJobWaitingForAgent(job)) return 'waitingRecovery'
+    if (job.status === 'queued' && job.requiresAcknowledgement && !job.acceptedAt) return 'awaitingReceipt'
+    return job.status
+}
+
+/** Elapsed time is independent of the solver's arbitrary stage percentages. */
+export function solveJobTiming(job: SolveJob, now = Date.now()) {
+    const limit = job.settings?.timeLimitSeconds
+    const timeLimitSeconds = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? limit : null
+    const started = Date.parse(job.startedAt || '')
+    const ended = isSolveJobActive(job.status) ? now : Date.parse(job.completedAt || '')
+    const elapsed = job.status !== 'draft' && job.status !== 'queued' && Number.isFinite(started) && Number.isFinite(ended)
+        ? Math.max(0, (ended - started) / 1000) : 0
+    return {
+        elapsedSeconds: Math.floor(elapsed),
+        timeLimitSeconds,
+        percentage: job.status === 'completed' ? 100 : timeLimitSeconds === null ? 0 : Math.min(100, Math.floor(elapsed / timeLimitSeconds * 100)),
+    }
 }

@@ -8,6 +8,11 @@ using SwitchYard.CapacitySolver;
 
 // 控制台统一使用 UTF-8 输出，确保中文提示和求解日志正确显示。
 Console.OutputEncoding = Encoding.UTF8;
+if (args.Length == 3 && args[0] == "--solver-worker")
+{
+    Environment.ExitCode = await CapacitySolverProcessExecutor.RunWorkerAsync(args[1], int.Parse(args[2]));
+    return;
+}
 // 代理文件日志目录，位于程序基目录的 logs 子目录。
 var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
 // 日志配置构建器：默认记录信息级别，Microsoft 组件仅记录警告及以上，并输出到控制台。
@@ -92,7 +97,7 @@ try
     };
 
     // 负责认证、服务端通信、任务调度及资源上报的代理客户端，使用上述身份、求解器和配置运行。
-    var client = new CapacityAgentClient(serverUri, username, password, agentId, agentName, solvers, options);
+    var client = new CapacityAgentClient(serverUri, username, password, agentId, agentName, solvers, options, new CapacitySolverProcessExecutor());
     await client.RunAsync(cancellationSource.Token);
 }
 catch (Exception exception)

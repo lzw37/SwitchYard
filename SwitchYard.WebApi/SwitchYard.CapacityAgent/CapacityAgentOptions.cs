@@ -24,6 +24,8 @@ internal sealed class CapacityAgentOptions
     /// 向服务端显示的代理名称；默认为空，启动时使用当前操作系统用户名。
     /// </summary>
     public string AgentName { get; set; } = string.Empty;
+    /// <summary>本地结果队列及 JSON 归档根目录；空值使用程序目录下的 data。</summary>
+    public string StateDirectory { get; set; } = string.Empty;
     /// <summary>
     /// 代理同时执行的任务数量上限，默认为 2，允许范围为 1 至 128。
     /// </summary>

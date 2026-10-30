@@ -1,10 +1,11 @@
 <template>
+    <el-config-provider size="small">
     <section ref="workspaceElement" class="model-solving" :style="{ '--sidebar-width': sidebarWidth + 'px' }">
-        <SolveJobManager ref="jobManager" :instance-id="selectedInstanceId" :selected-job-id="selectedJobId" :busy="managementBusy || submitting || creatingTask" :auto-select="!draftMode" @new="startNewTask" @select="selectJob" @cancel="manageJob('cancel', $event)" @delete="manageJob('delete', $event)" />
+        <SolveJobManager ref="jobManager" :instance-id="selectedInstanceId" :selected-job-id="selectedJobId" :busy="managementBusy || submitting || creatingTask" :now="progressNow" :auto-select="!draftMode" @new="startNewTask" @select="selectJob" />
         <PaneDivider :model-value="sidebarWidth" :min="sidebarMin" :max="sidebarMax" :reset-value="defaultSidebarWidth" :label="t('modelSolving.workspace.resize')" @update:model-value="resizeSidebar" @reset="resetSidebar" />
         <main class="task-workspace">
             <el-card v-loading="pollingJob && !currentJob" class="configuration-card" shadow="never">
-                <template #header><div class="section-heading"><div><span class="section-eyebrow">{{ t('modelSolving.workspace.configuration') }}</span><h3>{{ currentJob?.name || t('modelSolving.workspace.newTask') }}</h3></div><ActionButton :icon="Connection" :label="t('modelSolving.sections.connections')" @click="agentManagerVisible = true; loadAgents(false)" /></div></template>
+                <template #header><div class="section-heading"><h3>{{ t('modelSolving.workspace.configuration') }}</h3><ActionButton :icon="Connection" :label="t('modelSolving.sections.connections')" @click="agentManagerVisible = true; loadAgents(false)" /></div></template>
                 <div v-if="currentJob" class="task-name-field"><span class="field-label">{{ t('modelSolving.workspace.taskName') }}</span><el-input v-model="taskName" :disabled="formLocked" maxlength="100" :placeholder="currentJob.name" @change="persistDraftNow" /><span v-if="currentJob.status === 'draft'" class="draft-save-state" :class="{ 'has-error': draftSaveState === 'error' }">{{ t('modelSolving.workspace.saveState.' + draftSaveState) }}<el-button v-if="draftSaveState === 'error'" link type="danger" @click="persistDraftNow">{{ t('modelSolving.workspace.retrySave') }}</el-button></span></div>
                 <div class="configuration-fields">            <div class="form-field">
                 <span class="field-label">{{ t('modelSolving.fields.stationScheme') }}</span>
@@ -48,27 +49,30 @@
                     </div></div>
                     <div class="form-field"><span class="field-label">{{ t('modelSolving.fields.model') }}</span><el-select v-model="selectedModelId" :disabled="formLocked || !availableModels.length" :placeholder="t('modelSolving.placeholders.model')"><el-option v-for="model in availableModels" :key="model.id" :label="model.name + ' (' + model.version + ')'" :value="model.id" /><el-option v-if="selectedModelId && !availableModels.some(model => model.id === selectedModelId)" :label="selectedModelId" :value="selectedModelId" /></el-select></div>
                 </div>
-                <SolverParametersForm v-if="selectedModelId && currentJob" v-model="solverSettings" :solver-name="selectedModelName" :disabled="formLocked" />
-                <div class="configuration-footer"><span class="configuration-hint">{{ !currentJob ? t('modelSolving.workspace.createFirst') : formLocked ? t('modelSolving.workspace.historyHint') : t('modelSolving.workspace.draftHint') }}</span><span v-if="selectedModelId" class="model-chip">{{ selectedModelName }}</span>
+                <SolverParametersForm v-if="selectedModelId && currentJob" :key="currentJob.jobId" v-model="solverSettings" :solver-name="selectedModelName" :disabled="formLocked" />
+                <div class="configuration-footer"><span class="configuration-hint">{{ !currentJob ? t('modelSolving.workspace.createFirst') : formLocked ? t('modelSolving.workspace.historyHint') : t('modelSolving.workspace.draftHint') }}</span>
                     <ActionButton v-if="!formLocked" :icon="MagicStick" :label="t('modelSolving.actions.generateInput')" :loading="generatingInput" :disabled="!canGenerateInput" @click="generateInput" />
                     <ActionButton v-if="!formLocked" type="primary" variant="icon-text" :icon="VideoPlay" :label="t('modelSolving.actions.solve')" :loading="submitting" :disabled="!canSubmit" @click="submitJob" />
                 </div>
             </el-card>
             <el-card class="job-information-card" shadow="never">
-                <template #header><div class="section-heading"><div class="information-heading"><h3>{{ t('modelSolving.workspace.information') }}</h3><el-tag v-if="currentJob" :type="jobTagType(currentJob.status)" size="small">{{ jobStatusText(currentJob.status) }}</el-tag></div>
-                    <div v-if="currentJob" class="job-actions"><ActionButton :icon="Refresh" :label="t('modelSolving.actions.refreshJob')" :loading="pollingJob" :disabled="managementBusy" @click="refreshCurrentJob()" />
+                <template #header><div class="section-heading"><div class="information-heading"><h3>{{ t('modelSolving.workspace.information') }}</h3><el-tag v-if="currentJob" :type="jobTagType(currentJob.status)" size="small">{{ jobStatusText(currentJob) }}</el-tag></div>
+                    <div v-if="currentJob" class="job-actions"><ActionButton v-if="currentJob.resultOperationPlanId" type="primary" variant="icon-text" :icon="View" :label="t('modelSolving.manager.viewPlan')" :disabled="creatingTask || managementBusy || !currentJob.stationSchemeId" @click="viewResultPlan" /><ActionButton :icon="Refresh" :label="t('modelSolving.actions.refreshJob')" :loading="pollingJob" :disabled="managementBusy" @click="refreshCurrentJob()" />
                         <el-button v-if="isSolveJobActive(currentJob.status)" type="warning" plain size="small" :disabled="managementBusy || currentJob.status === 'cancelling'" @click="manageJob('cancel')">{{ t('modelSolving.manager.cancel') }}</el-button>
                         <template v-else-if="currentJob.status !== 'draft'"><el-button size="small" :disabled="managementBusy" @click="manageJob('retry')">{{ t('modelSolving.manager.retry') }}</el-button><el-button type="danger" plain size="small" :disabled="managementBusy" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button></template><el-button v-if="currentJob.status === 'draft'" type="danger" plain size="small" :disabled="managementBusy || submitting" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button>
                     </div></div></template>
-                <template v-if="currentJob"><el-progress :percentage="currentJob.progress" :stroke-width="7" :status="currentJob.status === 'failed' ? 'exception' : currentJob.status === 'completed' ? 'success' : undefined" /><p class="job-progress-message">{{ currentJob.progressMessage }}</p>
+                <template v-if="currentJob"><div class="job-progress-row"><el-tooltip :content="t('modelSolving.progress.estimateHint')"><span class="job-progress-label">{{ t('modelSolving.progress.estimate') }}</span></el-tooltip><el-progress class="job-progress-track" :percentage="currentTiming?.percentage || 0" :stroke-width="4" :show-text="false" :status="currentJob.status === 'failed' ? 'exception' : currentJob.status === 'completed' ? 'success' : undefined" /><strong class="job-progress-percent">{{ currentTiming?.percentage || 0 }}%</strong><span v-if="currentTiming?.timeLimitSeconds" class="job-duration">{{ t('modelSolving.progress.budget', { elapsed: currentTiming.elapsedSeconds, limit: currentTiming.timeLimitSeconds }) }}</span></div><p v-if="currentJob.progressMessage" class="job-progress-message">{{ currentJob.progressMessage }}</p>
+                    <el-alert v-if="isSolveJobWaitingForAgent(currentJob)" class="recovery-alert" :title="t('modelSolving.recovery.title')" :description="t(currentJob.status === 'cancelling' ? 'modelSolving.recovery.cancelHint' : 'modelSolving.recovery.hint')" type="warning" :closable="false" show-icon />
+                    <el-alert v-else-if="solveJobDisplayStatus(currentJob) === 'awaitingReceipt'" class="recovery-alert" :title="t('modelSolving.jobs.awaitingReceipt')" :description="t('modelSolving.recovery.receiptHint')" type="info" :closable="false" show-icon />
                     <el-alert v-if="currentJob.error" :title="currentJob.error" type="error" :closable="false" show-icon />
-                    <div class="job-metadata"><div><span>{{ t('modelSolving.manager.jobId') }}</span><strong class="job-id">{{ currentJob.jobId }}</strong></div><div><span>{{ t(currentJob.status === 'draft' ? 'modelSolving.workspace.createdAt' : 'modelSolving.manager.submittedAt') }}</span><strong>{{ formatDateTime(currentJob.status === 'draft' ? currentJob.createdAt : currentJob.submittedAt) }}</strong></div><div><span>{{ t('modelSolving.manager.completedAt') }}</span><strong>{{ currentJob.completedAt ? formatDateTime(currentJob.completedAt) : '—' }}</strong></div><div v-if="currentJob.resultOperationPlanId"><span>{{ t('modelSolving.manager.resultPlan') }}</span><strong>{{ currentJob.resultOperationPlanName || currentJob.resultOperationPlanId }}</strong></div></div>
+                    <div class="job-metadata"><div><span>{{ t('modelSolving.manager.jobId') }}</span><strong class="job-id">{{ currentJob.jobId }}</strong></div><div><span>{{ t(currentJob.status === 'draft' ? 'modelSolving.workspace.createdAt' : 'modelSolving.manager.submittedAt') }}</span><strong>{{ formatDateTime(currentJob.status === 'draft' ? currentJob.createdAt : currentJob.submittedAt) }}</strong></div><div><span>{{ t('modelSolving.manager.completedAt') }}</span><strong>{{ currentJob.completedAt ? formatDateTime(currentJob.completedAt) : '—' }}</strong></div><div v-if="currentJob.requiresAcknowledgement"><span>{{ t('modelSolving.recovery.acceptedAt') }}</span><strong>{{ currentJob.acceptedAt ? formatDateTime(currentJob.acceptedAt) : t('modelSolving.recovery.unconfirmed') }}</strong></div><div v-if="currentJob.agentLastSeenAt"><span>{{ t('modelSolving.recovery.lastSeenAt') }}</span><strong>{{ formatDateTime(currentJob.agentLastSeenAt) }}</strong></div><div v-if="currentJob.resultOperationPlanId"><span>{{ t('modelSolving.manager.resultPlan') }}</span><strong>{{ currentJob.resultOperationPlanName || currentJob.resultOperationPlanId }}</strong></div></div>
                 </template>
                 <div v-else class="draft-information"><el-icon><Document /></el-icon><span>{{ selectedJobId ? t('modelSolving.workspace.loadingTask') : t('modelSolving.workspace.draftHint') }}</span></div>
             </el-card>
             <el-card class="data-card" shadow="never"><el-tabs v-model="activeDataTab" class="data-tabs">
                 <el-tab-pane :label="t('modelSolving.sections.input')" name="request"><div class="data-heading"><span>{{ formLocked ? t('modelSolving.workspace.originalRequest') : t('modelSolving.hints.editableJson') }}</span><el-button v-if="!formLocked" size="small" :icon="Edit" :disabled="!selectedInstanceId || generatingInput || submitting" @click="openInputEditor">{{ t('modelSolving.workspace.editInput') }}</el-button><el-button v-else-if="requestLoadError" size="small" :icon="Refresh" @click="loadJobInput(selectedJobId)">{{ t('modelSolving.workspace.reloadInput') }}</el-button></div><el-alert v-if="requestLoadError" :title="requestLoadError" type="error" :closable="false" show-icon /><JsonViewer :source="formLocked ? jobInputJson : inputJson" :loading="loadingJobInput || generatingInput" :empty-text="t('modelSolving.placeholders.input')" /></el-tab-pane>
                 <el-tab-pane :label="t('modelSolving.sections.result')" name="result"><div class="data-heading"><span>{{ resultSummary || t('modelSolving.placeholders.result') }}</span><ActionButton :icon="Download" :label="t('modelSolving.actions.downloadResult')" :disabled="!currentJob?.result" @click="downloadResult" /></div><JsonViewer :source="resultJson" :empty-text="t('modelSolving.placeholders.result')" /></el-tab-pane>
+                <el-tab-pane :label="t('modelSolving.logs.title')" name="logs" lazy><SolveJobLogs :job-id="currentJob?.jobId || ''" :instance-id="selectedInstanceId" :name="currentJob?.name" :status="currentJob?.status" :enabled="activeDataTab === 'logs'" /></el-tab-pane>
             </el-tabs></el-card>
         </main>
         <el-dialog v-model="agentManagerVisible" :title="t('modelSolving.sections.connections')" width="min(1120px, 94vw)"><div class="agent-dialog-heading"><el-tag :type="connectedAgents.length ? 'success' : 'info'">{{ t('modelSolving.connection.onlineCount', { count: connectedAgents.length }) }}</el-tag><ActionButton :icon="Refresh" :loading="loadingAgents" :label="t('modelSolving.actions.refreshConnections')" @click="loadAgents(false)" /></div>
@@ -89,9 +93,15 @@
                     </el-table-column>
                     <el-table-column prop="name" :label="t('modelSolving.fields.agent')" min-width="135" />
                     <el-table-column prop="username" :label="t('modelSolving.fields.account')" min-width="105" />
-                    <el-table-column :label="t('modelSolving.fields.workload')" width="105" align="center">
+                    <el-table-column :label="t('modelSolving.resources.slots')" min-width="220">
                         <template #default="scope">
-                            {{ agentWorkload(scope.row) }}
+                            <div class="agent-slot-summary">
+                                <span>{{ agentWorkload(scope.row) }}</span>
+                                <template v-if="scope.row.isConnected">
+                                    <small>{{ t('modelSolving.resources.availableSlots', { count: scope.row.resources.availableJobSlots }) }}</small>
+                                    <small class="slot-limiting-factors" :class="{ 'is-full': scope.row.resources.availableJobSlots === 0 }">{{ agentSlotLimitText(scope.row) }}</small>
+                                </template>
+                            </div>
                         </template>
                     </el-table-column>
                     <el-table-column :label="t('modelSolving.fields.cpu')" min-width="150">
@@ -151,6 +161,7 @@
                         <span>{{ t('modelSolving.resources.slots') }}</span>
                         <strong>{{ agentWorkload(selectedAgent) }}</strong>
                         <small>{{ t('modelSolving.resources.availableSlots', { count: selectedAgent.resources.availableJobSlots }) }}</small>
+                        <small v-if="selectedAgent.isConnected" class="slot-limiting-factors" :class="{ 'is-full': selectedAgent.resources.availableJobSlots === 0 }">{{ agentSlotLimitText(selectedAgent) }}</small>
                     </div>
                     <div class="resource-card">
                         <span>{{ t('modelSolving.resources.cpuUsage') }}</span>
@@ -171,21 +182,23 @@
         </el-dialog>
         <el-dialog v-model="inputEditorVisible" :title="t('modelSolving.workspace.editInput')" width="min(900px, 94vw)" :close-on-click-modal="false"><el-input v-model="editingInputJson" type="textarea" :rows="22" spellcheck="false" class="input-editor" /><template #footer><el-button @click="inputEditorVisible = false">{{ t('operationPlan.actions.cancel') }}</el-button><el-button type="primary" @click="saveInputEdit">{{ t('operationPlan.actions.save') }}</el-button></template></el-dialog>
     </section>
+    </el-config-provider>
 </template>
 
 <script setup lang="ts">
 import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
 import SolveJobManager from './components/SolveJobManager.vue'
+import SolveJobLogs from './components/SolveJobLogs.vue'
 import SolverParametersForm from './components/SolverParametersForm.vue'
 import { applySolveSettings, normalizeSolveSettings } from './solveSettings'
 import JsonViewer from '@/components/ui/JsonViewer.vue'
-import { isSolveJobActive, type SolveJob } from './solveJobs'
+import { isSolveJobActive, isSolveJobWaitingForAgent, solveJobDisplayStatus, solveJobTiming, type SolveJob } from './solveJobs'
 import { SolveDraftSaveQueue } from './solveDraftSaveQueue'
-import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay } from '@element-plus/icons-vue'
+import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
+import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useCapacityStore } from '@/stores/capacity'
-import { useStationSchemeSelection } from './useStationSchemeSelection'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
@@ -225,6 +238,7 @@ interface CapacityAgentResources {
     maxConcurrentJobs: number
     activeJobCount: number
     availableJobSlots: number
+    jobSlotLimitingFactors: string[]
     logicalCpuCores: number
     cpuCoresPerJob: number
     allocatedCpuCores: number
@@ -238,14 +252,15 @@ interface CapacityAgentResources {
     collectedAt: string
 }
 
-const props = defineProps<{ selectedInstanceId: string }>()
+const props = defineProps<{ selectedInstanceId: string; newTaskRequest?: PlanNavigationRequest | null }>()
+const emit = defineEmits<{ 'new-task-request-handled': [requestId: number]; 'view-plan': [scope: PlanNavigationScope] }>()
 const { t } = useI18n()
 
 const stationSchemes = ref<StationScheme[]>([])
 const operationPlans = ref<OperationPlan[]>([])
 const agents = ref<CapacityAgent[]>([])
 const capacityStore = useCapacityStore()
-const stationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId)
+const stationSchemeId = ref(capacityStore.stationSchemeId(props.selectedInstanceId))
 const operationPlanId = ref('')
 const selectedAgentId = ref('')
 const selectedModelId = ref('')
@@ -287,6 +302,9 @@ const generatingInput = ref(false)
 const submitting = ref(false)
 const pollingJob = ref(false)
 let pollingTimer: number | undefined
+let progressTimer: number | undefined
+const progressNow = ref(Date.now())
+const currentTiming = computed(() => currentJob.value ? solveJobTiming(currentJob.value, progressNow.value) : null)
 let schemeLoadVersion = 0
 let planLoadVersion = 0
 
@@ -381,7 +399,7 @@ async function loadStationSchemes() {
         if (!formLocked.value && requestedSchemeId === stationSchemeId.value && !stationSchemes.value.some(scheme => scheme.id === stationSchemeId.value)) {
             const firstScheme = stationSchemes.value[0]?.id
             if (firstScheme) stationSchemeId.value = firstScheme
-            else capacityStore.clearStationScheme(instanceID)
+            else stationSchemeId.value = ''
         }
     } catch (error) {
         if (loadVersion !== schemeLoadVersion || instanceID !== props.selectedInstanceId) return
@@ -453,7 +471,9 @@ function clearTaskSelection() {
     jobInputJson.value = ''; requestLoadError.value = ''
     pollingJob.value = false; loadingJobInput.value = false
 }
-async function startNewTask() {
+async function startNewTask(source?: PlanNavigationScope) {
+    const target = source ? normalizePlanNavigation(source, props.selectedInstanceId) : null
+    if (source && !target) return
     if (managementBusy.value || submitting.value || creatingTask.value || !props.selectedInstanceId) return
     const version = instanceVersion
     creatingTask.value = true
@@ -461,8 +481,8 @@ async function startNewTask() {
         await flushDraft()
         if (!isCurrentInstance(version)) return
         const { data } = await axios.post<SolveJob>('/api/capacity-agents/jobs/drafts', {
-            instanceId: props.selectedInstanceId, stationSchemeId: stationSchemeId.value,
-            operationPlanId: operationPlanId.value, agentId: selectedAgentId.value, modelId: selectedModelId.value,
+            instanceId: props.selectedInstanceId, stationSchemeId: target?.stationSchemeId || stationSchemeId.value,
+            operationPlanId: target?.operationPlanId || operationPlanId.value, agentId: selectedAgentId.value, modelId: selectedModelId.value,
         })
         if (!isCurrentInstance(version)) return
         clearTaskSelection(); inputJson.value = ''; currentJob.value = data; selectedJobId.value = data.jobId
@@ -471,6 +491,12 @@ async function startNewTask() {
     } catch (error) { if (isCurrentInstance(version)) ElMessage.error(apiErrorMessage(error, t('modelSolving.workspace.createFailed'))) }
     finally { creatingTask.value = false }
 }
+function viewResultPlan() {
+    const job = currentJob.value
+    if (!job?.resultOperationPlanId || !job.stationSchemeId || job.instanceId !== props.selectedInstanceId) return
+    emit('view-plan', { instanceId: job.instanceId, stationSchemeId: job.stationSchemeId, operationPlanId: job.resultOperationPlanId })
+}
+
 function syncJobFields(job: SolveJob) {
     solverSettings.value = normalizeSolveSettings(job.settings)
     taskName.value = job.name
@@ -554,7 +580,12 @@ async function refreshCurrentJob(silent = false) {
         if (response.data.instanceId !== props.selectedInstanceId) return
         if (response.data.revision < (currentJob.value?.revision ?? 0)) return
         const previousStatus = currentJob.value?.status
+        const previousPlanId = currentJob.value?.resultOperationPlanId
         currentJob.value = response.data
+        if (response.data.resultOperationPlanId && response.data.resultOperationPlanId !== previousPlanId && response.data.stationSchemeId) {
+            capacityStore.notifyOperationPlanSaved({ instanceID: props.selectedInstanceId, stationSchemeID: response.data.stationSchemeId, operationPlanID: response.data.resultOperationPlanId })
+            void loadOperationPlans()
+        }
         if (!previousStatus) syncJobFields(response.data)
         if (previousStatus && previousStatus !== response.data.status && response.data.status === 'completed') {
             ElMessage.success(t('modelSolving.messages.jobCompleted'))
@@ -582,7 +613,7 @@ async function selectJob(jobId: string) {
     catch (error) { ElMessage.error(apiErrorMessage(error, t('modelSolving.workspace.saveFailed'))); return }
     if (!isCurrentInstance(instance) || creatingTask.value || submitting.value) return
     clearTaskSelection(); draftQueue.forget(jobId)
-    selectedJobId.value = jobId; draftMode.value = false; activeDataTab.value = 'request'
+    selectedJobId.value = jobId; draftMode.value = false
     await Promise.all([refreshCurrentJob(), loadJobInput(jobId)])
     if (!isCurrentInstance(instance) || selectedJobId.value !== jobId || requestLoadError.value || !currentJob.value) return
     if (currentJob.value.status === 'draft') {
@@ -719,6 +750,20 @@ function agentWorkload(agent: CapacityAgent) {
     return `${agent.resources.activeJobCount}/${agent.resources.maxConcurrentJobs}`
 }
 
+function agentSlotLimitText(agent: CapacityAgent) {
+    const labels: Record<string, string> = {
+        concurrency: t('modelSolving.resources.slotFactors.concurrency'),
+        cpu: t('modelSolving.resources.slotFactors.cpu'),
+        memoryReservation: t('modelSolving.resources.slotFactors.memoryReservation'),
+        physicalMemory: t('modelSolving.resources.slotFactors.physicalMemory'),
+    }
+    const factors = agent.resources.jobSlotLimitingFactors
+        .map(factor => labels[factor]).filter((label): label is string => Boolean(label))
+    return factors.length
+        ? t('modelSolving.resources.limitedBy', { factors: factors.join(t('modelSolving.resources.factorSeparator')) })
+        : t('modelSolving.resources.limitUnknown')
+}
+
 function agentCpuSummary(agent: CapacityAgent) {
     return `${formatPercent(agent.resources.cpuUsagePercent)} · ${agent.resources.allocatedCpuCores}/${agent.resources.logicalCpuCores} CPU`
 }
@@ -739,6 +784,7 @@ function normalizeAgent(value: CapacityAgent): CapacityAgent {
             maxConcurrentJobs,
             activeJobCount,
             availableJobSlots: Math.max(0, Number(resources.availableJobSlots ?? maxConcurrentJobs - activeJobCount)),
+            jobSlotLimitingFactors: Array.isArray(resources.jobSlotLimitingFactors) ? resources.jobSlotLimitingFactors : [],
             logicalCpuCores: Math.max(1, Number(resources.logicalCpuCores || 1)),
             cpuCoresPerJob: Math.max(1, Number(resources.cpuCoresPerJob || 1)),
             allocatedCpuCores: Math.max(0, Number(resources.allocatedCpuCores || 0)),
@@ -770,8 +816,8 @@ function formatBytes(value: unknown) {
     return `${(bytes / 1024 ** 2).toFixed(0)} MB`
 }
 
-function jobStatusText(status: SolveJob['status']) {
-    return t(`modelSolving.jobs.${status}`)
+function jobStatusText(job: SolveJob) {
+    return t(`modelSolving.jobs.${solveJobDisplayStatus(job)}`)
 }
 
 function jobTagType(status: SolveJob['status']) {
@@ -803,6 +849,7 @@ watch(() => props.selectedInstanceId, () => {
     jobRequestVersion++
     selectedJobId.value = ''
     currentJob.value = null
+    stationSchemeId.value = capacityStore.stationSchemeId(props.selectedInstanceId)
     inputJson.value = ''
     inputEditorVisible.value = false
     inputLoadVersion++; loadingJobInput.value = false; requestLoadError.value = ''
@@ -816,6 +863,14 @@ watch(() => props.selectedInstanceId, () => void loadStationSchemes(), { immedia
 watch([() => props.selectedInstanceId, stationSchemeId], () => void loadOperationPlans(), { immediate: true })
 watch(operationPlanId, () => { if (draftReady.value && currentJob.value?.status === 'draft' && currentJob.value.instanceId === props.selectedInstanceId) inputJson.value = '' }, { flush: 'sync' })
 
+let lastNewTaskRequest = 0
+watch(() => props.newTaskRequest, async request => {
+    if (!request || request.requestId === lastNewTaskRequest) return
+    lastNewTaskRequest = request.requestId
+    try { await startNewTask(request) }
+    finally { emit('new-task-request-handled', request.requestId) }
+}, { immediate: true })
+
 onMounted(() => {
     resizeObserver = new ResizeObserver(entries => {
         const width = entries[0]?.contentRect.width || 0
@@ -825,6 +880,8 @@ onMounted(() => {
     })
     if (workspaceElement.value) resizeObserver.observe(workspaceElement.value)
     void loadAgents(false)
+    progressNow.value = Date.now()
+    progressTimer = window.setInterval(() => { progressNow.value = Date.now() }, 1000)
     pollingTimer = window.setInterval(() => {
         void loadAgents(true)
         if (selectedJobId.value && (!currentJob.value || isSolveJobActive(currentJob.value.status))) {
@@ -842,40 +899,51 @@ onBeforeUnmount(() => {
     schemeLoadVersion++
     planLoadVersion++
     if (pollingTimer !== undefined) window.clearInterval(pollingTimer)
+    if (progressTimer !== undefined) window.clearInterval(progressTimer)
 })
 </script>
 <style scoped>
+.model-solving :deep(.sy-action-button.el-button) { height: 24px; font-size: 12px; }
+.model-solving :deep(.sy-action-button--icon.el-button) { width: 24px; min-width: 24px; }
+.model-solving :deep(.sy-action-button.el-button:not(.sy-action-button--icon)) { padding: 0 8px; }
 .model-solving { height: 100%; width: 100%; min-height: 0; display: grid; grid-template-columns: var(--sidebar-width) 8px minmax(0, 1fr); padding: 12px; box-sizing: border-box; overflow: hidden; background: #f5f7fa; }
-.task-workspace { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; overflow: auto; padding-left: 10px; }
+.task-workspace { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 0; overflow: auto; padding-left: 8px; }
 .configuration-card, .job-information-card { flex-shrink: 0; border-radius: 8px; }
-.configuration-card :deep(.el-card__header), .job-information-card :deep(.el-card__header) { padding: 13px 18px; }
-.configuration-card :deep(.el-card__body), .job-information-card :deep(.el-card__body) { padding: 16px 18px; }
-.section-heading, .information-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.configuration-card :deep(.el-card__header), .job-information-card :deep(.el-card__header) { padding: 8px 12px; }
+.configuration-card :deep(.el-card__body), .job-information-card :deep(.el-card__body) { padding: 10px 12px; }
+.section-heading, .information-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .section-heading { flex-wrap: wrap; }
-h3 { font-size: 14px; font-weight: 600; color: #2b435b; margin: 0; }
-.section-eyebrow { display: block; color: #97a4b4; font-size: 10px; letter-spacing: 1px; margin-bottom: 5px; }
-.configuration-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
-.form-field, .toolbar-field { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+h3 { font-size: 13px; font-weight: 600; color: #2b435b; margin: 0; }
+.configuration-fields { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 12px; }
+.form-field, .toolbar-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .field-label { font-size: 12px; color: #5a6e84; }
 .agent-picker { display: flex; align-items: center; gap: 8px; }
 .agent-picker .el-select { flex: 1; min-width: 0; }
-.agent-lamp-box { display: flex; align-items: center; justify-content: center; flex: 0 0 30px; height: 30px; border: 1px solid #e6ebf1; border-radius: 6px; background: #fafbfd; }
+.agent-lamp-box { display: flex; align-items: center; justify-content: center; flex: 0 0 24px; height: 24px; border: 1px solid #e6ebf1; border-radius: 6px; background: #fafbfd; }
 .agent-lamp { width: 9px; height: 9px; border-radius: 50%; background: #a7b2c0; box-shadow: 0 0 0 3px #a7b2c017; }
 .agent-lamp.is-success { background: #38a675; box-shadow: 0 0 0 3px #38a67520; }
 .agent-lamp.is-warning { background: #e4a332; box-shadow: 0 0 0 3px #e4a33220; }
 .agent-lamp.is-danger { background: #d86666; box-shadow: 0 0 0 3px #d8666620; }
-.task-name-field { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }
+.task-name-field { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .task-name-field .el-input { max-width: 380px; }
 .draft-save-state { color: #7f91a5; font-size: 11px; }
 .draft-save-state.has-error { color: #df6464; }
-.configuration-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 16px; }
-.configuration-hint { flex: 1; min-width: 180px; color: #8a98aa; font-size: 11px; line-height: 1.7; }
-.model-chip { color: #70839b; background: #f1f5f9; border-radius: 4px; padding: 4px 8px; font-size: 11px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.configuration-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.configuration-hint { flex: 1; min-width: 180px; color: #8a98aa; font-size: 11px; line-height: 1.5; }
 .job-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .job-actions :deep(.el-button + .el-button) { margin-left: 0; }
-.job-progress-message { color: #718298; font-size: 12px; margin: 8px 0 12px; }
-.job-metadata { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 14px 22px; margin-top: 14px; }
-.job-metadata > div { display: flex; flex-direction: column; min-width: 0; gap: 6px; }
+.job-progress-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #718298; }
+.job-progress-label { cursor: help; }
+.job-progress-track { flex: 1; min-width: 80px; }
+.job-progress-percent { color: #477baa; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.job-duration { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.job-progress-message { color: #718298; font-size: 11px; line-height: 1.5; margin: 4px 0 0; }
+.recovery-alert { margin-top: 6px; }
+.job-information-card :deep(.el-alert) { padding: 6px 8px; margin-top: 6px; }
+.job-information-card :deep(.el-alert__description) { margin-top: 2px; }
+.job-metadata { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 16px; margin-top: 8px; }
+.job-metadata > div { display: flex; align-items: baseline; min-width: 0; gap: 6px; line-height: 1.5; }
+.job-metadata > div > span { flex-shrink: 0; }
 .job-metadata span { color: #94a1b1; font-size: 11px; }
 .job-metadata strong { color: #4d637a; font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
 .job-metadata .job-id { font-family: ui-monospace, Consolas, monospace; }
@@ -885,12 +953,16 @@ h3 { font-size: 14px; font-weight: 600; color: #2b435b; margin: 0; }
 .data-card :deep(.el-card__body) { display: flex; flex-direction: column; flex: 1; min-height: 0; padding: 0; }
 .data-tabs { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .data-tabs :deep(.el-tabs__header) { margin: 0; flex-shrink: 0; padding: 0 18px; }
-.data-tabs :deep(.el-tabs__item) { height: 46px; font-size: 13px; }
+.data-tabs :deep(.el-tabs__item) { height: 34px; font-size: 12px; }
 .data-tabs :deep(.el-tabs__nav-wrap::after) { height: 1px; }
 .data-tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; }
 .data-tabs :deep(.el-tab-pane) { height: 100%; min-height: 0; display: flex; flex-direction: column; padding: 12px 16px 16px; box-sizing: border-box; }
 .data-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 28px; margin-bottom: 10px; color: #8b99ab; font-size: 11px; }
 .agent-dialog-heading { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 16px; }
+.agent-slot-summary { display: flex; flex-direction: column; gap: 4px; }
+.agent-slot-summary small { color: #8b9bad; font-size: 11px; line-height: 1.5; }
+.agent-slot-summary .slot-limiting-factors, .resource-card .slot-limiting-factors { color: #60758c; overflow-wrap: anywhere; }
+.agent-slot-summary .slot-limiting-factors.is-full, .resource-card .slot-limiting-factors.is-full { color: var(--el-color-warning-dark-2); }
 .selection-row { display: flex; gap: 16px; margin-top: 18px; }
 .toolbar-field.grow { flex: 1; }
 .agent-resource-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
@@ -899,5 +971,5 @@ h3 { font-size: 14px; font-weight: 600; color: #2b435b; margin: 0; }
 .resource-card strong { color: #415c78; font-size: 13px; font-weight: 500; }
 .input-editor :deep(textarea) { font: 12px/1.7 ui-monospace, Consolas, monospace; }
 @media (max-width: 1100px) { .configuration-fields { grid-template-columns: 1fr 1fr; gap: 10px; } .job-metadata { grid-template-columns: 1fr 1fr; } .agent-resource-grid { grid-template-columns: 1fr 1fr; } }
-@media (max-width: 760px) { .model-solving { display: flex; flex-direction: column; gap: 12px; overflow: auto; } .model-solving > .solve-job-manager { height: 320px; flex-shrink: 0; } .model-solving > .sy-pane-divider { display: none; } .task-workspace { flex-shrink: 0; overflow: visible; padding-left: 0; } .configuration-fields { grid-template-columns: 1fr; } .data-card { height: 420px; flex: none; } }
+@media (max-width: 760px) { .model-solving { display: flex; flex-direction: column; gap: 12px; overflow: auto; } .model-solving > .solve-job-manager { height: 320px; flex-shrink: 0; } .model-solving > .sy-pane-divider { display: none; } .task-workspace { flex-shrink: 0; overflow: visible; padding-left: 0; } .configuration-fields, .job-metadata { grid-template-columns: 1fr; } .data-card { height: 420px; flex: none; } }
 </style>

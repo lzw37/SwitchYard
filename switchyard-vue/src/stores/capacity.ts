@@ -13,6 +13,7 @@ export const useCapacityStore = defineStore('capacity', {
         stationSchemeIdsByInstance: {} as Record<string, string>,
         calculationParameterSetIdsByScope: {} as Record<string, Record<string, string>>,
         routeOccupancyUpdate: null as RouteOccupancyUpdate | null,
+        operationPlanUpdate: null as { instanceID: string; stationSchemeID: string; operationPlanID: string; revision: number } | null,
     }),
     getters: {
         stationSchemeId: (state) => (instanceId: string | null | undefined): string => {
@@ -53,6 +54,10 @@ export const useCapacityStore = defineStore('capacity', {
             if (instance && scheme && this.calculationParameterSetIdsByScope[instance]) {
                 delete this.calculationParameterSetIdsByScope[instance][scheme]
             }
+        },
+        notifyOperationPlanSaved(update: { instanceID: string; stationSchemeID: string; operationPlanID: string }) {
+            if (!update.instanceID || !update.stationSchemeID || !update.operationPlanID) return
+            this.operationPlanUpdate = { ...update, revision: (this.operationPlanUpdate?.revision ?? 0) + 1 }
         },
         notifyRouteOccupancyUpdated(update: Omit<RouteOccupancyUpdate, 'revision'>) {
             const instanceID = update.instanceID.trim()

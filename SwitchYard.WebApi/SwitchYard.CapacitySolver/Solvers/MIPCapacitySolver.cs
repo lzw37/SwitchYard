@@ -85,6 +85,8 @@ public sealed class MIPCapacitySolver : ICapacitySolver
         cancellationToken.ThrowIfCancellationRequested();
 
         using var solver = CreateSolver(out var solverBackend);
+        // Native solver diagnostics must be emitted during Solve(), not only our final summary.
+        solver.EnableOutput();
 
         var input = problem.Input;
         var settings = problem.Settings ?? new StationCapacitySolveSettings();

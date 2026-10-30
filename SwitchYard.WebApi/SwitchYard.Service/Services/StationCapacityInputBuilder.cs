@@ -88,6 +88,7 @@ public sealed class StationCapacityInputBuilder
             var train = new StationCapacityTrainInput
             {
                 Id = trainId,
+                TrainNumber = trainRow.TrainNumber,
                 TrainType = trainRow.TrainType?.Trim() ?? string.Empty,
                 CalculationParameterSetId = parameterSets.Resolve(trainRow.CalculationParameterSetID)
             };

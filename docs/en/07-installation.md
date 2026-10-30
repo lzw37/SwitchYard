@@ -216,6 +216,7 @@ Example `capacity-agent.json` in the publish directory:
 ```json
 {
   "agentName": "workstation-a",
+  "stateDirectory": "",
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
@@ -233,6 +234,7 @@ Select another file with `dotnet SwitchYard.CapacityAgent.dll --config <private-
 | `maxConcurrentJobs` | 1–128; default 2 |
 | `cpuCoresPerJob` | 1–128; default 2; a per-job thread cap, not CPU affinity |
 | `memoryLimitMbPerJob` | 256–1048576; default 2048; SCIP internal limit; no separate working-set enforcement or equivalent CBC hard limit |
+| `stateDirectory` | Local outbox and JSON history root; empty uses application `data`, relative paths use the working directory. Preserve during upgrades. |
 | `statusReportIntervalSeconds` | 1–60; default 2 seconds |
 | `allowAllUsers` / `allowedUsers` | Sharing is restricted to administrator Agents; at most 500 usernames, each at most 100 characters |
 
@@ -249,6 +251,8 @@ Current ordinary-train inputs require at least model 2.4.0; process references r
 Each job runs inside the Agent process. The Agent assembles domain objects through the shared `CapacityProblem.Build(input)` and calls the Solver directly, with no Worker, temporary input/result files, or second serialization. CPU allowances limit solver threads. Memory allowances configure SCIP internally; there is no process working-set enforcement or equivalent per-job CBC hard memory limit. Resource status samples the current Agent process.
 
 The service reserves an available slot before dispatch. Jobs progress through `queued`, `running`, and finally `completed` or `failed`. `queued` is not a durable queue waiting for future resources. A `completed` job does not guarantee a feasible solution: inspect result `hasSolution` and solver `status`.
+
+The Agent automatically retains the latest 100 tasks in `data/json-history/<scope>/<task>/`, with `input.json`, `output.json`, and `task.json`. Input is saved on receipt; output on completion. Successful solver results remain raw JSON, while failures or cancellations without a result retain their response. Rotation uses the latest receipt/completion time and removes task groups together; the resolved directory is logged at startup. The history limit does not affect the unacknowledged result outbox.
 
 Cancellation tokens request OR-Tools interruption through `InterruptSolve` without terminating a process. `Ctrl+C` cancels all active Agent jobs and waits for model cleanup before exit. On connection loss, the Agent reconnects, registers active jobs, and resends unacknowledged results. Solver instances cannot be resumed after the process exits.
 

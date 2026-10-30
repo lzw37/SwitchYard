@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Globalization;
 using SwitchYard.Capacity;
 
 namespace SwitchYard.Service.Services;
@@ -15,6 +16,12 @@ public sealed class CapacitySolveJobStore
         db.ExecuteNonQuery($@"CREATE TABLE IF NOT EXISTS capacitysolvejob (
             JobID VARCHAR(50) NOT NULL PRIMARY KEY,
             RecordJSON {jsonType} NOT NULL)");
+        db.ExecuteNonQuery($@"CREATE TABLE IF NOT EXISTS capacitysolvejoblog (
+            JobID VARCHAR(50) NOT NULL,
+            LogSequence BIGINT NOT NULL,
+            LoggedAt VARCHAR(50) NOT NULL,
+            Message {jsonType} NOT NULL,
+            PRIMARY KEY (JobID, LogSequence))");
         return (db.Query<string>("SELECT RecordJSON FROM capacitysolvejob") ?? new())
             .Select(json => JsonSerializer.Deserialize<StoredCapacitySolveJob>(json, JsonOptions)
                 ?? throw new InvalidOperationException("求解任务记录无效。"))
@@ -29,8 +36,52 @@ public sealed class CapacitySolveJobStore
         Open().ExecuteNonQuery(sql, new { id = record.Job.JobId, json = JsonSerializer.Serialize(record, JsonOptions) });
     }
 
-    public void Delete(string jobId) =>
-        Open().ExecuteNonQuery("DELETE FROM capacitysolvejob WHERE JobID = @jobId", new { jobId });
+    public void Delete(string jobId)
+    {
+        var db = Open();
+        db.BeginTransaction();
+        try
+        {
+            db.ExecuteNonQuery("DELETE FROM capacitysolvejoblog WHERE JobID = @jobId", new { jobId });
+            db.ExecuteNonQuery("DELETE FROM capacitysolvejob WHERE JobID = @jobId", new { jobId });
+            db.Commit();
+        }
+        catch { db.Rollback(); throw; }
+    }
+
+    // The task lock serializes appends. Lost acknowledgements are safe to replay.
+    public long AppendLogs(string jobId, IReadOnlyList<CapacitySolveLogEntry> entries)
+    {
+        var db = Open();
+        var last = db.Query<long>("SELECT COALESCE(MAX(LogSequence), 0) FROM capacitysolvejoblog WHERE JobID=@jobId", new { jobId }).Single();
+        var pending = entries.Where(entry => entry.Sequence > last).ToList();
+        var expected = last;
+        foreach (var entry in pending)
+            if (entry.Sequence != ++expected) throw new InvalidOperationException("日志序号不连续，请从已确认的位置重传。");
+        if (pending.Count == 0) return last;
+        db.BeginTransaction();
+        try
+        {
+            foreach (var entry in pending)
+                db.ExecuteNonQuery("INSERT INTO capacitysolvejoblog (JobID, LogSequence, LoggedAt, Message) VALUES (@jobId, @sequence, @timestamp, @text)",
+                    new { jobId, sequence = entry.Sequence, timestamp = entry.Timestamp.ToString("O"), text = entry.Text });
+            db.Commit();
+        }
+        catch { db.Rollback(); throw; }
+        return expected;
+    }
+
+    public CapacitySolveLogPage GetLogs(string jobId, long after, int limit)
+    {
+        after = Math.Max(0, after);
+        limit = Math.Clamp(limit, 1, 1000);
+        var rows = Open().Query<LogRow>(@"SELECT LogSequence AS Sequence, LoggedAt AS Timestamp, Message AS Text FROM capacitysolvejoblog
+            WHERE JobID=@jobId AND LogSequence>@after ORDER BY LogSequence LIMIT @count", new { jobId, after, count = limit + 1 }) ?? new();
+        var entries = rows.Take(limit).Select(row => new CapacitySolveLogEntry { Sequence = row.Sequence, Timestamp = DateTimeOffset.Parse(row.Timestamp, CultureInfo.InvariantCulture), Text = row.Text }).ToList();
+        return new CapacitySolveLogPage { Entries = entries, NextSequence = entries.LastOrDefault()?.Sequence ?? after, HasMore = rows.Count > limit };
+    }
+
+    private sealed class LogRow { public long Sequence { get; set; } public string Timestamp { get; set; } = ""; public string Text { get; set; } = ""; }
 
     private static DBConnector Open() => DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName);
 }

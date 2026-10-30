@@ -90,11 +90,15 @@ public sealed class CapacityAgentHub : Hub
         await _jobs.DeliverCancellationsAsync(agentId);
     }
 
+    public Task<bool> AcknowledgeJob(string jobId) => Task.FromResult(_jobs.Acknowledge(Context.ConnectionId, jobId));
+
     public Task ReportProgress(CapacitySolveJobProgress progress)
     {
         _jobs.ReportProgress(Context.ConnectionId, progress);
         return Task.CompletedTask;
     }
+
+    public Task<long?> AppendLogs(CapacitySolveLogBatch batch) => Task.FromResult(_jobs.AppendLogs(Context.ConnectionId, batch));
 
     public Task CompleteJob(CapacitySolveJobCompletion completion)
     {

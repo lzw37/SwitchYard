@@ -216,6 +216,7 @@ Agent 向 `/api/capacity-agents/authenticate` 获取带客户端类型声明的�
 ```json
 {
   "agentName": "workstation-a",
+  "stateDirectory": "",
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
@@ -233,6 +234,7 @@ Agent 向 `/api/capacity-agents/authenticate` 获取带客户端类型声明的�
 | `maxConcurrentJobs` | 1–128，默认 2 |
 | `cpuCoresPerJob` | 1–128，默认 2；每任务线程上限，不是 CPU 绑核 |
 | `memoryLimitMbPerJob` | 256–1048576，默认 2048；SCIP 内部内存限制；不再监控独立工作集，CBC 无同等硬限制 |
+| `stateDirectory` | 本地结果队列和 JSON 归档根目录；空值默认程序目录的 `data`，相对路径基于工作目录；升级时保留 |
 | `statusReportIntervalSeconds` | 1–60，默认 2 秒 |
 | `allowAllUsers` / `allowedUsers` | 仅管理员 Agent 可开放共享；白名单最多 500 个用户名，每项最多 100 字符 |
 
@@ -249,6 +251,8 @@ Agent ID 由 Agent 名称和登录用户名计算；多台机器用同一组合�
 每个任务在 Agent 进程内运行。Agent 先调用共享库的 `CapacityProblem.Build(input)` 组装领域对象，再直接调用 Solver；没有 Worker、临时请求/结果文件或二次序列化。CPU 配额控制求解线程数；内存配置传给 SCIP 的内部限制参数，不再提供进程工作集硬限制，CBC 也没有同等的单任务内存硬限制。资源状态统计当前 Agent 进程的 CPU 和内存。
 
 服务端先保留空闲槽位再派发，状态经过 `queued`、`running`，最后为 `completed` 或 `failed`。`queued` 不是等待未来资源的持久队列。任务 `completed` 也不保证有可行解，须查看结果的 `hasSolution` 和求解器 `status`。
+
+Agent 在 `data/json-history/<scope>/<task>/` 中自动保留最近 100 个任务的 `input.json`、`output.json` 和 `task.json`。输入接收时保存，输出完成时保存；成功结果保留原始 JSON，无结果时保存失败或取消响应。上限按任务最后接收/完成时间计算，输入输出成组清理；实际目录会写入启动日志。该历史上限不影响待回传结果队列。
 
 任务取消通过取消令牌调用 OR-Tools 的 `InterruptSolve`，不终止进程。按 `Ctrl+C` 会取消该 Agent 的全部活动任务，等待模型完成清理后退出。网络断开时 Agent 会重连，并重新注册活动任务和补发尚未确认的结果；退出进程后不能恢复原来的求解器实例。
 

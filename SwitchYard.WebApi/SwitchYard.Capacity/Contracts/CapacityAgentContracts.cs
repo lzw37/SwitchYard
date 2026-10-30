@@ -69,6 +69,8 @@ public sealed class CapacityAgentResourceStatus
     public int MaxConcurrentJobs { get; set; } = 1;
     public int ActiveJobCount { get; set; }
     public int AvailableJobSlots { get; set; } = 1;
+    /// <summary>服务端按可用槽位计算得到的限制因素；并列最小值会全部返回。</summary>
+    public List<string> JobSlotLimitingFactors { get; set; } = new();
     public int LogicalCpuCores { get; set; } = 1;
     public int CpuCoresPerJob { get; set; } = 1;
     public int AllocatedCpuCores { get; set; }
@@ -124,6 +126,7 @@ public sealed class StationCapacityInputRequest
 
 public sealed class CapacitySolveCommand
 {
+    public bool RequiresAcknowledgement { get; set; }
     public string JobId { get; set; } = string.Empty;
     public string ModelId { get; set; } = string.Empty;
     public JsonElement Input { get; set; }
@@ -138,6 +141,26 @@ public sealed class CapacitySolveJobProgress
     public string Message { get; set; } = string.Empty;
 }
 
+public sealed class CapacitySolveLogEntry
+{
+    public long Sequence { get; set; }
+    public DateTimeOffset Timestamp { get; set; }
+    public string Text { get; set; } = string.Empty;
+}
+
+public sealed class CapacitySolveLogBatch
+{
+    public string JobId { get; set; } = string.Empty;
+    public List<CapacitySolveLogEntry> Entries { get; set; } = new();
+}
+
+public sealed class CapacitySolveLogPage
+{
+    public List<CapacitySolveLogEntry> Entries { get; set; } = new();
+    public long NextSequence { get; set; }
+    public bool HasMore { get; set; }
+}
+
 public sealed class CapacitySolveJobCompletion
 {
     public string JobId { get; set; } = string.Empty;
@@ -149,6 +172,10 @@ public sealed class CapacitySolveJobCompletion
 
 public sealed class CapacitySolveJob
 {
+    public bool RequiresAcknowledgement { get; set; }
+    public DateTimeOffset? AcceptedAt { get; set; }
+    public bool? AgentConnected { get; set; }
+    public DateTimeOffset? AgentLastSeenAt { get; set; }
     public string Name { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
     public long Revision { get; set; } = 1;
@@ -250,6 +277,9 @@ public sealed class StationCapacityRouteOccupationInput
 
 public sealed class StationCapacityTrainInput
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? TrainNumber { get; set; }
+
     public string CalculationParameterSetId { get; set; } = "";
 
     public string Id { get; set; } = string.Empty;

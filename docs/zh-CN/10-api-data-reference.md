@@ -257,6 +257,8 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 
 ## 代理通讯
 
-代理连接 `/hubs/capacity-agent`，调用 `RegisterAgent`、`ReportStatus`、`ReportProgress` 和 `CompleteJob`；服务端通过 `Solve` 分发任务。注册内容含模型、访问策略、资源容量和仍在执行的任务 ID。服务端通过 `CancelJob` 发送取消请求，Agent 将取消信号直接传给模型；停止代理会取消全部活动任务并等待模型清理。
+求解输入的列车条目使用 `id` 对应源计划列车，附带 `trainNumber`。Service 在任务开始前保存源计划快照，并在 `CompleteJob` 返回可行且完整的结果后事务性生成任务同名作业计划；结果列车/作业必须与输入逐一对应。任务响应的 `resultOperationPlanId`、`resultOperationPlanName` 指向生成的计划，重复完成回传不会新增第二份计划。
+
+代理连接 `/hubs/capacity-agent`，调用 `RegisterAgent`、`AcknowledgeJob`、`ReportStatus`、`ReportProgress` 和 `CompleteJob`；服务端通过 `Solve` 分发任务。注册内容含模型、访问策略、资源容量及运行中和待确认结果的任务 ID。`AcknowledgeJob(jobId)` 在接收任务后调用，返回是否继续执行；Service 持久化 `acceptedAt`，终态或取消中的任务不再执行。任务查询附带活动任务的 `agentConnected` 和 `agentLastSeenAt`，客户端据此显示等待恢复；`requiresAcknowledgement` 和 `acceptedAt` 用于区分待接收确认与已接收。服务端通过 `CancelJob` 发送取消请求，Agent 将取消信号直接传给模型；停止代理会取消全部活动任务并等待模型清理。
 
 代理注册、任务、结果和各模型输入结构见 [CapacityAgentContracts.cs](../../SwitchYard.WebApi/SwitchYard.Capacity/Contracts/CapacityAgentContracts.cs)，运行方式见[安装与首次启动](07-installation.md)。不要把 API 进程内存中的任务状态作为可备份、可恢复的数据库任务队列。

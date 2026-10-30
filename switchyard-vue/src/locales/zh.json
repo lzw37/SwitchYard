@@ -1435,10 +1435,38 @@
         }
     },
     "modelSolving": {
+        "logs": {
+            "title": "求解日志",
+            "live": "实时日志",
+            "history": "历史日志",
+            "follow": "跟随最新日志",
+            "refresh": "刷新日志",
+            "download": "下载日志",
+            "lineCount": "{count} 行",
+            "empty": "暂无求解日志，任务运行后会在此实时显示。",
+            "selectTask": "请选择一个求解任务以查看日志。",
+            "loadFailed": "加载求解日志失败，请刷新重试。"
+        },
+        "progress": {
+            "estimate": "预估进度",
+            "budget": "已用 {elapsed} 秒 / 时限 {limit} 秒",
+            "estimateHint": "按已求解时间 ÷ 求解时限估算。达到时限为 100%，最终状态以任务状态为准；提前完成也显示 100%。"
+        },
         "parameters": {
+            "summary": "{seconds} 秒 · {threads} 线程",
             "title": "求解参数",
             "hint": "时间容差分别设置允许提前和允许延后的秒数。参数随任务草稿自动保存，并同步到请求数据。",
             "readOnly": "本次任务使用的求解参数。"
+        },
+        "recovery": {
+            "offline": "Agent 离线",
+            "title": "Agent 离线，等待恢复",
+            "hint": "连接已中断，任务仍可能在 Agent 上继续求解。页面按已用时间继续估算进度，连接恢复后自动核对任务并接收结果。",
+            "cancelHint": "取消请求已保存，等待 Agent 重连后执行。在收到取消指令前，Agent 仍可能继续求解。",
+            "receiptHint": "任务已下发，正在等待 Agent 明确确认接收。",
+            "acceptedAt": "Agent 接收确认时间",
+            "unconfirmed": "待确认",
+            "lastSeenAt": "最近连接状态更新"
         },
         "workspace": {
             "configuration": "任务配置",
@@ -1519,6 +1547,15 @@
         "resources": {
             "slots": "任务槽位",
             "availableSlots": "可用 {count} 个槽位",
+            "limitedBy": "受限于：{factors}",
+            "limitUnknown": "限制因素暂不可用",
+            "factorSeparator": "、",
+            "slotFactors": {
+                "concurrency": "并发上限",
+                "cpu": "CPU 核数",
+                "memoryReservation": "内存配额余量",
+                "physicalMemory": "实际内存余量"
+            },
             "cpuUsage": "Agent CPU 使用率",
             "memoryUsage": "Agent 工作集内存",
             "perJob": "每任务资源上限",
@@ -1532,6 +1569,7 @@
             "editableJson": "求解参数在上方表单配置，其他请求数据可在 JSON 中调整。"
         },
         "manager": {
+            "viewPlan": "查看计划",
             "title": "求解任务管理",
             "hint": "仅显示当前实例的任务，关闭网页后可重新进入。",
             "all": "全部任务",
@@ -1559,6 +1597,8 @@
             "actionFailed": "任务操作失败"
         },
         "jobs": {
+            "waitingRecovery": "等待恢复",
+            "awaitingReceipt": "待接收确认",
             "draft": "草稿",
             "cancelling": "取消中",
             "cancelled": "已取消",
@@ -1624,6 +1664,11 @@
         }
     },
     "operationPlan": {
+        "solveNavigation": {
+            "finishEditing": "请先保存或取消当前编辑，再查看结果计划。",
+            "planMissing": "结果计划或站场方案不存在，请刷新后重试。",
+            "openFailed": "打开结果计划失败。"
+        },
         "schemeTemplates": "车站方案共享模板",
         "actions": {
             "refresh": "刷新",

@@ -169,7 +169,7 @@ public sealed class CapacityAgentsController : ControllerBase
     {
         var access = CheckJobAccess(jobId);
         if (access != null) return access;
-        var (job, error) = await _jobs.StartAsync(jobId, request.Revision, cancellationToken);
+        var (job, error) = await _jobs.StartAsync(jobId, request.Revision, cancellationToken, IsAdmin());
         if (job == null) return Conflict(new { message = error });
         if (error != null) return StatusCode(503, job);
         return AcceptedAtAction(nameof(GetJob), new { jobId = job.JobId }, job);
@@ -194,7 +194,7 @@ public sealed class CapacityAgentsController : ControllerBase
             return Unauthorized();
         }
 
-        var (job, error) = await _jobs.SubmitAsync(request, username, cancellationToken);
+        var (job, error) = await _jobs.SubmitAsync(request, username, cancellationToken, requestedByAdmin: IsAdmin());
         if (job == null)
         {
             return Conflict(new { message = error });
@@ -342,6 +342,14 @@ public sealed class CapacityAgentsController : ControllerBase
     {
         var access = CheckJobAccess(jobId);
         return access ?? Ok(_jobs.GetInput(jobId));
+    }
+
+    [Authorize]
+    [HttpGet("jobs/{jobId}/logs")]
+    public IActionResult GetJobLogs(string jobId, [FromQuery] long after = 0, [FromQuery] int limit = 500)
+    {
+        var access = CheckJobAccess(jobId);
+        return access ?? Ok(_jobs.GetLogs(jobId, after, limit));
     }
 
     private IActionResult? CheckJobAccess(string jobId)

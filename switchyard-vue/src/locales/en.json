@@ -1435,10 +1435,38 @@
         }
     },
     "modelSolving": {
+        "logs": {
+            "title": "Solver logs",
+            "live": "Live logs",
+            "history": "Log history",
+            "follow": "Follow latest",
+            "refresh": "Refresh logs",
+            "download": "Download logs",
+            "lineCount": "{count} lines",
+            "empty": "No solver logs yet. Output appears here when the task runs.",
+            "selectTask": "Select a solve task to view its logs.",
+            "loadFailed": "Failed to load solver logs. Refresh to retry."
+        },
+        "progress": {
+            "estimate": "Estimated progress",
+            "budget": "{elapsed}s elapsed / {limit}s limit",
+            "estimateHint": "Estimated as elapsed solve time / time limit. Reaching the limit or completing early shows 100%; the task status indicates completion."
+        },
         "parameters": {
+            "summary": "{seconds}s · {threads} threads",
             "title": "Solver parameters",
             "hint": "Set the permitted early and late shifts in seconds. Parameters are saved with the task draft and synchronized to the request.",
             "readOnly": "Parameters used for this task."
+        },
+        "recovery": {
+            "offline": "Agent offline",
+            "title": "Agent offline — waiting for recovery",
+            "hint": "The Agent may still be solving while disconnected. Time-based progress estimates continue; reconnection reconciles the task and receives its result.",
+            "cancelHint": "The cancellation request is saved and will be delivered after reconnecting. The Agent may continue solving until it receives the request.",
+            "receiptHint": "The task has been dispatched and is waiting for the Agent to confirm receipt.",
+            "acceptedAt": "Agent receipt confirmed",
+            "unconfirmed": "Awaiting confirmation",
+            "lastSeenAt": "Last connection update"
         },
         "workspace": {
             "configuration": "CONFIGURATION",
@@ -1519,6 +1547,15 @@
         "resources": {
             "slots": "Job Slots",
             "availableSlots": "{count} slots available",
+            "limitedBy": "Limited by: {factors}",
+            "limitUnknown": "Limiting factors unavailable",
+            "factorSeparator": ", ",
+            "slotFactors": {
+                "concurrency": "Concurrency limit",
+                "cpu": "CPU cores",
+                "memoryReservation": "Remaining memory quota",
+                "physicalMemory": "Available system memory"
+            },
             "cpuUsage": "Agent CPU Usage",
             "memoryUsage": "Agent Working Set",
             "perJob": "Per-job Limits",
@@ -1532,6 +1569,7 @@
             "editableJson": "Configure solver parameters in the form above; other request fields can be edited as JSON."
         },
         "manager": {
+            "viewPlan": "View plan",
             "title": "Solve task manager",
             "hint": "Tasks for this instance remain available after closing the page.",
             "all": "All tasks",
@@ -1559,6 +1597,8 @@
             "actionFailed": "Task operation failed"
         },
         "jobs": {
+            "waitingRecovery": "Waiting for recovery",
+            "awaitingReceipt": "Awaiting receipt",
             "draft": "Draft",
             "cancelling": "Cancelling",
             "cancelled": "Cancelled",
@@ -1624,6 +1664,11 @@
         }
     },
     "operationPlan": {
+        "solveNavigation": {
+            "finishEditing": "Save or cancel the current edit before viewing the result plan.",
+            "planMissing": "The result plan or station scheme no longer exists. Refresh and try again.",
+            "openFailed": "Failed to open the result plan."
+        },
         "schemeTemplates": "Shared station scheme templates",
         "actions": {
             "refresh": "Refresh",

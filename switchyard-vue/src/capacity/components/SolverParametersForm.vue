@@ -1,7 +1,7 @@
 <template>
-    <section class="solver-parameters" data-testid="solver-parameters">
-        <div class="parameters-heading"><h4>{{ t('modelSolving.parameters.title') }}</h4><span>{{ solverName }}</span></div>
-        <el-form label-position="top" :disabled="disabled" class="parameters-grid">
+    <details class="solver-parameters" data-testid="solver-parameters">
+        <summary class="parameters-heading" :title="solverName"><span>{{ t('modelSolving.parameters.title') }}</span><span class="parameters-summary">{{ t('modelSolving.parameters.summary', { seconds: modelValue.timeLimitSeconds, threads: modelValue.threadCount }) }}</span></summary>
+        <el-form size="small" label-position="top" :disabled="disabled" class="parameters-grid">
             <el-form-item :label="t('modelSolving.presets.fields.timeLimit')" for="solve-time-limit">
                 <el-input-number id="solve-time-limit" :model-value="modelValue.timeLimitSeconds" :min="1" :max="86400" :precision="0" controls-position="right" @update:model-value="update('timeLimitSeconds', $event)" />
             </el-form-item>
@@ -23,7 +23,7 @@
             </el-form-item>
         </el-form>
         <p class="parameters-hint">{{ t(disabled ? 'modelSolving.parameters.readOnly' : 'modelSolving.parameters.hint') }}</p>
-    </section>
+    </details>
 </template>
 
 <script setup lang="ts">
@@ -39,15 +39,19 @@ function update(key: keyof SolveSettings, value: number | string | undefined) {
 </script>
 
 <style scoped>
-.solver-parameters { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--el-border-color-lighter); }
-.parameters-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
-.parameters-heading h4 { margin: 0; font-size: 14px; }
-.parameters-heading span, .parameters-hint { color: var(--el-text-color-secondary); font-size: 12px; }
-.parameters-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 16px; }
-.parameters-grid :deep(.el-form-item) { margin-bottom: 12px; min-width: 0; }
+.solver-parameters { margin-top: 8px; border-top: 1px solid var(--el-border-color-lighter); }
+.parameters-heading { display: flex; align-items: center; gap: 6px; min-height: 30px; color: var(--el-text-color-regular); font-size: 12px; cursor: pointer; list-style: none; }
+.parameters-heading::-webkit-details-marker { display: none; }
+.parameters-heading::before { content: '›'; font-size: 18px; line-height: 1; transition: transform .15s; }
+.solver-parameters[open] .parameters-heading::before { transform: rotate(90deg); }
+.parameters-heading:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: -2px; }
+.parameters-summary { color: var(--el-text-color-secondary); margin-left: auto; font-size: 11px; }
+.parameters-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 12px; padding-top: 4px; }
+.parameters-grid :deep(.el-form-item) { margin-bottom: 8px; min-width: 0; }
+.parameters-grid :deep(.el-form-item__label) { font-size: 12px; margin-bottom: 4px; line-height: 18px; }
 .parameters-grid :deep(.el-input-number), .parameters-grid :deep(.el-select) { width: 100%; }
 .parameters-grid :deep(.el-input__inner) { text-align: left; }
-.parameters-hint { margin: 0; line-height: 1.6; }
+.parameters-hint { color: var(--el-text-color-secondary); font-size: 11px; margin: 0 0 6px; line-height: 1.5; }
 @media (max-width: 1100px) { .parameters-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .parameters-grid { grid-template-columns: 1fr; } }
 </style>

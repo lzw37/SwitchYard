@@ -9,7 +9,7 @@
                     filterable
                     class="operation-plan-scheme-select"
                     :loading="loadingStationSchemes"
-                    :disabled="!selectedInstanceId || loadingStationSchemes || loadingTrainTemplates || savingTrainOperationPlanMovement || cellOccupancyImportBusy || refreshingCellOccupancyImport"
+                    :disabled="!selectedInstanceId || loadingStationSchemes || loadingTrainTemplates || savingTrainOperationPlanMovement || cellOccupancyImportBusy || refreshingCellOccupancyImport || openingResultPlan"
                     :placeholder="t('stationLayout.placeholders.selectStationScheme')"
                     :aria-label="t('stationLayout.menu.stationScheme')"
                 >
@@ -23,28 +23,9 @@
                 </el-select>
             </div>
             <div v-if="!isSchemeTemplateTab" class="operation-plan-solve-controls">
-                <el-select
-                    v-model="selectedSaturatedPresetId"
-                    size="small"
-                    filterable
-                    class="operation-plan-saturated-preset-select"
-                    :loading="loadingSolvePresets"
-                    :disabled="generatingSaturatedPlan"
-                    :placeholder="t('operationPlan.saturatedPlan.placeholders.preset')"
-                >
-                    <el-option
-                        v-for="preset in solvePresets"
-                        :key="preset.presetId"
-                        :label="preset.name"
-                        :value="preset.presetId"
-                    />
-                </el-select>
-                <ActionButton
-                    :icon="MagicStick"
-                    type="success"
-                    :loading="generatingSaturatedPlan"
-                    :disabled="!canGenerateSaturatedPlan"
-                    @click="generateSaturatedPlan" :label="saturatedPlanButtonText" />
+                <ActionButton :icon="MagicStick" type="primary" variant="icon-text"
+                    :loading="creatingSolveTask" :disabled="!canOpenModelSolving"
+                    :label="t('capacityMain.tabs.modelSolving')" @click="startModelSolving" />
             </div>
         </div>
 
@@ -2139,6 +2120,7 @@ import axios from '@/utils/axios'
 import { createClientId } from '@/utils/clientId'
 import { useCapacityStore } from '@/stores/capacity'
 import { useStationSchemeSelection } from './useStationSchemeSelection'
+import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import { useCalculationParameterSets } from './calculationParameterSets'
 import CalculationParameterSetSelect from './components/CalculationParameterSetSelect.vue'
 import OperationPlanSelector from './components/OperationPlanSelector.vue'
@@ -2171,23 +2153,6 @@ interface StationOperationPlan {
     createdDate?: string
     updatedDate?: string
     isDraft?: boolean
-}
-
-interface SolvePresetOption {
-    presetId: string
-    name: string
-    agentId: string
-    modelId: string
-}
-
-interface SaturatedPlanJob {
-    jobId: string
-    status: 'queued' | 'running' | 'cancelling' | 'cancelled' | 'completed' | 'failed'
-    progress: number
-    progressMessage: string
-    error?: string
-    resultOperationPlanId?: string
-    resultOperationPlanName?: string
 }
 
 interface StationRouteOption {
@@ -2520,7 +2485,10 @@ const routePickerMinLayoutHeight = 220
 const routePickerSplitterHeight = 10
 const props = defineProps<{
     selectedInstanceId: string
+    viewPlanRequest?: PlanNavigationRequest | null
+    creatingSolveTask?: boolean
 }>()
+const emit = defineEmits<{ 'model-solve': [scope: PlanNavigationScope]; 'view-plan-request-handled': [requestId: number] }>()
 
 const { t } = useI18n()
 
@@ -2528,6 +2496,11 @@ const defaultOperationPlanID = 'default'
 const operationOccupationTimeDefaultSubTableCount = 3
 const capacityStore = useCapacityStore()
 const currentStationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId)
+watch(() => capacityStore.operationPlanUpdate, update => {
+    if (update && update.instanceID === props.selectedInstanceId && update.stationSchemeID === currentStationSchemeId.value) {
+        void loadOperationPlans()
+    }
+})
 const { sets: calculationParameterSets, loading: loadingParameterSets, error: parameterSetLoadError, reload: reloadParameterSets } = useCalculationParameterSets(() => props.selectedInstanceId, () => currentStationSchemeId.value)
 const trainGenerationDialogVisible = ref(false)
 const templateParameterSetIDs = ref<Record<string, string>>({})
@@ -2540,6 +2513,7 @@ function parameterSetLabel(id: string) {
 }
 function openTrainGenerationDialog() { trainGenerationDialogVisible.value = true; void reloadParameterSets() }
 const currentOperationPlanId = ref('')
+const openingResultPlan = ref(false)
 const activeOperationPlanWorkspace = ref<OperationPlanWorkspace>('templates')
 const activeTemplateView = ref<OperationTemplateView>('trainTemplate')
 const activePlanSection = ref<OperationPlanSection>('trainOperationPlan')
@@ -2594,9 +2568,6 @@ const selectedStationSchemeName = computed(() => {
     return option ? formatStationSchemeLabel(option) : t('operationPlan.unnamedStationScheme')
 })
 const operationPlanOptions = ref<StationOperationPlan[]>([])
-const solvePresets = ref<SolvePresetOption[]>([])
-const selectedSaturatedPresetId = ref('')
-const saturatedPlanJob = ref<SaturatedPlanJob | null>(null)
 const stationRouteOptions = ref<StationRouteOption[]>([])
 const stationRouteEndOptions = ref<StationRouteEndOption[]>([])
 const stationLayoutCells = ref<OperationPlanChartCell[]>([])
@@ -2728,7 +2699,6 @@ const operationBottleneckRoutePickerFilters = ref<OperationBottleneckRoutePicker
 
 const loadingStationSchemes = ref(false)
 const loadingOperationPlans = ref(false)
-const loadingSolvePresets = ref(false)
 const loadingStationRoutes = ref(false)
 const loadingStationRouteEnds = ref(false)
 const loadingTrainTemplates = ref(false)
@@ -2756,7 +2726,6 @@ const savingTrainOperationPlanTrain = ref(false)
 const savingTrainOperationPlanMovement = ref(false)
 const savingOperationBottleneckSummaryCategories = ref(false)
 const generatingTrainOperationPlan = ref(false)
-const generatingSaturatedPlan = ref(false)
 const cellOccupancyImportVisible = ref(false)
 const cellOccupancyImportBusy = ref(false)
 const refreshingCellOccupancyImport = ref(false)
@@ -2851,7 +2820,8 @@ let trainSelectionVersion = 0
 let trainBatchDeleteVersion = 0
 let operationPlanChartLoadVersion = 0
 let operationPlanChartSaveVersion = 0
-let saturatedPlanRunVersion = 0
+let resultPlanNavigationVersion = 0
+let stationScopeReady: Promise<void> = Promise.resolve()
 let processTrainSourceRequestVersion = 0
 let processTrainGenerationVersion = 0
 let processPlanSourceRequestVersion = 0
@@ -2892,7 +2862,7 @@ const operationPlanInlineActive = computed(() => trainTemplateInlineActive.value
 const operationPlanSelectorProps = computed(() => ({
     options: operationPlanOptions.value.map(option => ({ value: option.operationPlanID, label: formatOperationPlanLabel(option) })),
     loading: loadingOperationPlans.value,
-    disabled: !currentStationSchemeId.value || loadingOperationPlans.value || operationPlanInlineActive.value || savingTrainOperationPlanMovement.value || cellOccupancyImportBusy.value || refreshingCellOccupancyImport.value,
+    disabled: !currentStationSchemeId.value || loadingOperationPlans.value || operationPlanInlineActive.value || savingTrainOperationPlanMovement.value || cellOccupancyImportBusy.value || refreshingCellOccupancyImport.value || openingResultPlan.value,
     manageDisabled: !props.selectedInstanceId || !currentStationSchemeId.value,
     refreshDisabled: !canLoadTemplates.value || operationPlanInlineActive.value,
 }))
@@ -2926,7 +2896,7 @@ const canGeneratePlanFromProcess = computed(() => (
     hasScope.value && !operationPlanInlineActive.value && !operationPlanObjectInlineActive.value &&
     !loadingTrainOperationPlan.value && !savingTrainOperationPlanTrain.value && !savingTrainOperationPlanMovement.value &&
     !generatingTrainOperationPlan.value && !generatingPlanFromProcess.value && !generatingTrainFromProcess.value &&
-    !generatingSaturatedPlan.value && !loadingProcessPlanSources.value
+    !loadingProcessPlanSources.value
 ))
 const validProcessPlanParameters = computed(() => (
     processPlanBatch.value !== null &&
@@ -2936,7 +2906,7 @@ const canGenerateTrainFromProcess = computed(() => (
     canEditTrainTemplates.value && !operationPlanInlineActive.value &&
     !loadingTrainTemplates.value && !loadingMovementTemplates.value && !savingMovementTemplate.value &&
     !loadingProcessTrainSources.value && !generatingTrainFromProcess.value &&
-    !generatingTrainOperationPlan.value && !generatingSaturatedPlan.value && !generatingPlanFromProcess.value
+    !generatingTrainOperationPlan.value && !generatingPlanFromProcess.value
 ))
 const canLoadMovementTemplates = computed(() => hasSchemeScope.value && selectedTrainTemplate.value !== null && !loadingMovementTemplates.value && !deletingTrainOperationPlanTrains.value)
 const canEditMovementTemplates = computed(() => canLoadMovementTemplates.value && !savingMovementTemplate.value && !trainTemplateInlineActive.value)
@@ -2965,8 +2935,7 @@ const canExportCapacityReport = computed(() => (
     !loadingOperationBottleneckSummaryCategories.value && !loadingOperationOccupationTimeSubTableSettings.value &&
     !loadingProcessConstraintCatalog.value && !savingTrainOperationPlanTrain.value &&
     !savingOperationPlanObject.value && !generatingTrainOperationPlan.value && !generatingPlanFromProcess.value &&
-    !generatingTrainFromProcess.value && !generatingSaturatedPlan.value &&
-    !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
+    !generatingTrainFromProcess.value && !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
     !savingStationPlanSettings.value && !stationPlanSettingsVisible.value && !stationPlanSettingsSaveError.value &&
     !savingOperationBottleneckSummaryCategories.value && !savingOperationOccupationTimeSubTableSettings.value &&
     !operationBottleneckRoutePickerVisible.value && !operationOccupationTimeSubTableDialogVisible.value &&
@@ -3109,23 +3078,14 @@ const canGenerateTrainOperationPlan = computed(() => (
     !loadingTrainOperationPlan.value &&
     !operationPlanInlineActive.value
 ))
-const canGenerateSaturatedPlan = computed(() => (
-    hasScope.value &&
-    !stationProcessTrainSaving.value &&
-    !recalculatingCellOccupations.value &&
-    !deletingTrainOperationPlanTrains.value &&
-    !generatingPlanFromProcess.value &&
-    Boolean(selectedSaturatedPresetId.value) &&
-    !loadingSolvePresets.value &&
-    !generatingSaturatedPlan.value &&
-    !savingTrainOperationPlanMovement.value &&
-    operationPlanChartDrag.value === null &&
-    !operationPlanInlineActive.value
-))
-const saturatedPlanButtonText = computed(() => (
-    generatingSaturatedPlan.value && saturatedPlanJob.value
-        ? t('operationPlan.saturatedPlan.actions.generating', { progress: saturatedPlanJob.value.progress })
-        : t('operationPlan.saturatedPlan.actions.generate')
+const canOpenModelSolving = computed(() => (
+    hasScope.value && !props.creatingSolveTask && !openingResultPlan.value &&
+    !loadingStationSchemes.value && !loadingOperationPlans.value && !loadingTrainOperationPlan.value &&
+    !stationProcessTrainSaving.value && !stationPlanCreationSaving.value &&
+    !recalculatingCellOccupations.value && !deletingTrainOperationPlanTrains.value &&
+    !generatingPlanFromProcess.value && !generatingTrainOperationPlan.value &&
+    !savingTrainOperationPlanMovement.value && !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
+    operationPlanChartDrag.value === null && !operationPlanInlineActive.value
 ))
 const canEditTrainOperationPlan = computed(() => (
     hasScope.value &&
@@ -3142,7 +3102,7 @@ const canEditTrainOperationPlan = computed(() => (
 const canEditOperationPlanChart = computed(() => (
     canEditTrainOperationPlan.value && !operationPlanInlineActive.value && !operationPlanObjectInlineActive.value &&
     !loadingOperationPlanChart.value && !loadingStationRoutes.value && !loadingStationRouteEnds.value &&
-    !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value && !generatingSaturatedPlan.value
+    !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value
 ))
 const canRecalculateCellOccupations = computed(() => (
     canEditOperationPlanChart.value && !stationPlanCreationActive.value && !stationProcessTrainVisible.value && operationPlanChartDrag.value === null && !stationPlanActions.busy &&
@@ -3161,7 +3121,7 @@ const canDeleteSelectedTrainOperationPlanTrains = computed(() => (
     !loadingStationSchemes.value && !loadingOperationPlans.value && !loadingOperationPlanChart.value &&
     !loadingTrainTemplates.value && !loadingMovementTemplates.value &&
     !savingTrainTemplate.value && !savingMovementTemplate.value && !savingOperationPlanObject.value &&
-    !generatingTrainFromProcess.value && !generatingSaturatedPlan.value
+    !generatingTrainFromProcess.value
 ))
 const canImportCellOccupancy = computed(() => (
     canDeleteSelectedTrainOperationPlanTrains.value && !confirmingTrainBatchDelete.value &&
@@ -6654,119 +6614,46 @@ async function loadProcessConstraintCatalog() {
     }
 }
 
-async function loadSolvePresets() {
-    const previousPresetId = selectedSaturatedPresetId.value
-    loadingSolvePresets.value = true
-    try {
-        const response = await axios.get('/api/capacity-agents/presets')
-        solvePresets.value = (Array.isArray(response.data) ? response.data : [])
-            .map((item: any): SolvePresetOption => ({
-                presetId: String(item?.presetId || '').trim(),
-                name: String(item?.name || '').trim(),
-                agentId: String(item?.agentId || '').trim(),
-                modelId: String(item?.modelId || '').trim(),
-            }))
-            .filter((item: SolvePresetOption) => (
-                item.presetId && item.modelId.toLowerCase() === 'station-capacity-v1'
-            ))
-        selectedSaturatedPresetId.value = solvePresets.value.some((item) => item.presetId === previousPresetId)
-            ? previousPresetId
-            : (solvePresets.value[0]?.presetId || '')
-    } catch (error) {
-        console.error('Failed to load capacity solve presets:', error)
-        solvePresets.value = []
-        selectedSaturatedPresetId.value = ''
-        ElMessage.error(getApiErrorMessage(error, t('operationPlan.saturatedPlan.messages.loadPresetsFailed')))
-    } finally {
-        loadingSolvePresets.value = false
-    }
+function startModelSolving() {
+    if (!canOpenModelSolving.value) return
+    emit('model-solve', { instanceId: props.selectedInstanceId, stationSchemeId: currentStationSchemeId.value, operationPlanId: currentOperationPlanId.value })
 }
 
-async function generateSaturatedPlan() {
-    const { instanceID, stationSchemeID, operationPlanID } = getOperationPlanScope()
-    const preset = solvePresets.value.find((item) => item.presetId === selectedSaturatedPresetId.value)
-    if (!instanceID || !stationSchemeID || !operationPlanID || !preset) return
-
-    const sourcePlanName = operationPlanOptions.value.find((item) => item.operationPlanID === operationPlanID)?.name
-        || operationPlanID
+async function openRequestedResultPlan(request: PlanNavigationRequest) {
+    const target = normalizePlanNavigation(request, props.selectedInstanceId)
+    if (!target) return
+    const version = ++resultPlanNavigationVersion
+    const isCurrent = () => !operationPlanDisposed && version === resultPlanNavigationVersion &&
+        props.viewPlanRequest?.requestId === request.requestId && props.selectedInstanceId === target.instanceId
+    openingResultPlan.value = true
     try {
-        await ElMessageBox.confirm(
-            t('operationPlan.saturatedPlan.messages.confirm', {
-                plan: sourcePlanName,
-                preset: preset.name,
-            }),
-            t('operationPlan.saturatedPlan.actions.generate'),
-            {
-                type: 'warning',
-                confirmButtonText: t('operationPlan.saturatedPlan.actions.generate'),
-                cancelButtonText: t('operationPlan.actions.cancel'),
-            },
-        )
-    } catch {
-        return
-    }
-
-    const runVersion = ++saturatedPlanRunVersion
-    generatingSaturatedPlan.value = true
-    saturatedPlanJob.value = null
-    try {
-        const response = await axios.post<SaturatedPlanJob>('/api/capacity-agents/saturated-plan-jobs', {
-            presetId: preset.presetId,
-            instanceId: instanceID,
-            stationSchemeId: stationSchemeID,
-            operationPlanId: operationPlanID,
-        })
-        saturatedPlanJob.value = response.data
-
-        while (
-            runVersion === saturatedPlanRunVersion &&
-            saturatedPlanJob.value &&
-            (saturatedPlanJob.value.status === 'queued' || saturatedPlanJob.value.status === 'running' || saturatedPlanJob.value.status === 'cancelling')
-        ) {
-            await waitForSaturatedPlanPoll()
-            if (runVersion !== saturatedPlanRunVersion || !saturatedPlanJob.value) return
-            const jobResponse: { data: SaturatedPlanJob } = await axios.get<SaturatedPlanJob>(
-                `/api/capacity-agents/jobs/${saturatedPlanJob.value.jobId}`,
-            )
-            saturatedPlanJob.value = jobResponse.data
-        }
-
-        if (runVersion !== saturatedPlanRunVersion || !saturatedPlanJob.value) return
-        if (saturatedPlanJob.value.status === 'cancelled') {
-            ElMessage.info(t('modelSolving.jobs.cancelled'))
+        if (operationPlanInlineActive.value || savingTrainOperationPlanMovement.value || cellOccupancyImportBusy.value ||
+            refreshingCellOccupancyImport.value || stationProcessTrainSaving.value || stationPlanCreationSaving.value ||
+            recalculatingCellOccupations.value || deletingTrainOperationPlanTrains.value || generatingPlanFromProcess.value ||
+            generatingTrainOperationPlan.value || stationPlanActions.busy || operationPlanChartDrag.value !== null) {
+            ElMessage.warning(t('operationPlan.solveNavigation.finishEditing'))
             return
         }
-        if (saturatedPlanJob.value.status === 'failed') {
-            throw new Error(saturatedPlanJob.value.error || t('operationPlan.saturatedPlan.messages.generateFailed'))
-        }
-
-        const resultPlanId = String(saturatedPlanJob.value.resultOperationPlanId || '').trim()
-        if (!resultPlanId) {
-            throw new Error(t('operationPlan.saturatedPlan.messages.missingResultPlan'))
-        }
-
+        currentStationSchemeId.value = target.stationSchemeId
+        let ready: Promise<void>
+        do { ready = stationScopeReady; await ready } while (isCurrent() && ready !== stationScopeReady)
+        if (!isCurrent()) return
+        if (currentStationSchemeId.value !== target.stationSchemeId) throw new Error(t('operationPlan.solveNavigation.planMissing'))
         await loadOperationPlans()
-        currentOperationPlanId.value = resultPlanId
-        activeOperationPlanTab.value = 'trainOperationPlan'
-        await handleOperationPlanChange()
-        ElMessage.success(t('operationPlan.saturatedPlan.messages.generated', {
-            name: saturatedPlanJob.value.resultOperationPlanName || resultPlanId,
-        }))
-    } catch (error) {
-        console.error('Failed to generate saturated operation plan:', error)
-        const message = (error as any)?.response
-            ? getApiErrorMessage(error, t('operationPlan.saturatedPlan.messages.generateFailed'))
-            : (error instanceof Error ? error.message : t('operationPlan.saturatedPlan.messages.generateFailed'))
-        ElMessage.error(message)
-    } finally {
-        if (runVersion === saturatedPlanRunVersion) {
-            generatingSaturatedPlan.value = false
+        if (!isCurrent()) return
+        if (!operationPlanOptions.value.some(plan => plan.operationPlanID === target.operationPlanId)) {
+            throw new Error(t('operationPlan.solveNavigation.planMissing'))
         }
+        clearTrainOperationPlan()
+        currentOperationPlanId.value = target.operationPlanId
+        activeOperationPlanTab.value = 'stationPlanView'
+        await nextTick()
+        if (isCurrent()) await handleOperationPlanChange()
+    } catch (error) {
+        if (isCurrent()) ElMessage.error(getApiErrorMessage(error, error instanceof Error ? error.message : t('operationPlan.solveNavigation.openFailed')))
+    } finally {
+        if (version === resultPlanNavigationVersion) openingResultPlan.value = false
     }
-}
-
-function waitForSaturatedPlanPoll() {
-    return new Promise<void>((resolve) => window.setTimeout(resolve, 1500))
 }
 
 function getApiErrorMessage(error: any, fallback: string) {
@@ -9157,7 +9044,7 @@ watch(routePickerEndpointFilterKey, () => {
 watch(activeOperationPlanTab, (tab) => {
     if (tab !== 'stationPlanView') { resetStationPlanCreation(); resetStationProcessTrain() }
     cancelOperationPlanChartDrag()
-    if (isOperationPlanChartDataTab(tab)) {
+    if (!openingResultPlan.value && isOperationPlanChartDataTab(tab)) {
         void loadOperationPlanChartData()
     }
 })
@@ -9299,14 +9186,12 @@ watch(
     { deep: true },
 )
 
-void loadSolvePresets()
-
 watch(
     [() => props.selectedInstanceId, currentStationSchemeId],
     ([instanceID, schemeID], [previousInstanceID, previousSchemeID]) => {
         // The instance loader refreshes once after validating the shared selection.
         if (instanceID === previousInstanceID && schemeID !== previousSchemeID && !loadingStationSchemes.value) {
-            void handleStationSchemeChange()
+            stationScopeReady = handleStationSchemeChange()
         }
     },
     { flush: 'sync' },
@@ -9314,17 +9199,29 @@ watch(
 
 watch(
     () => props.selectedInstanceId,
-    async instanceID => {
-        const changeVersion = ++stationSchemeChangeVersion
-        clearOperationPlans()
-        stationRouteOptions.value = []
-        clearTrainTemplates()
-        await loadStationSchemes()
-        if (operationPlanDisposed || changeVersion !== stationSchemeChangeVersion || instanceID !== props.selectedInstanceId) return
-        await handleStationSchemeChange()
+    instanceID => {
+        resultPlanNavigationVersion++
+        openingResultPlan.value = false
+        stationScopeReady = (async () => {
+            const changeVersion = ++stationSchemeChangeVersion
+            clearOperationPlans()
+            stationRouteOptions.value = []
+            clearTrainTemplates()
+            await loadStationSchemes()
+            if (operationPlanDisposed || changeVersion !== stationSchemeChangeVersion || instanceID !== props.selectedInstanceId) return
+            await handleStationSchemeChange()
+        })()
     },
     { immediate: true },
 )
+
+let lastViewPlanRequest = 0
+watch(() => props.viewPlanRequest, async request => {
+    if (!request || request.requestId === lastViewPlanRequest) return
+    lastViewPlanRequest = request.requestId
+    try { await openRequestedResultPlan(request) }
+    finally { emit('view-plan-request-handled', request.requestId) }
+}, { immediate: true, flush: 'post' })
 
 onBeforeUnmount(() => {
     void analysisSaveQueue.flush()
@@ -9349,7 +9246,7 @@ onBeforeUnmount(() => {
     processPlanSourceRequestVersion++
     processPlanGenerationVersion++
     processConstraintCatalogVersion++
-    saturatedPlanRunVersion += 1
+    resultPlanNavigationVersion++
     processTrainSourceRequestVersion++
     processTrainGenerationVersion++
     if (operationBottleneckSummaryCategorySaveTimer) {
@@ -9417,10 +9314,6 @@ onBeforeUnmount(() => {
     min-width: 0;
 }
 
-.operation-plan-saturated-preset-select {
-    width: clamp(110px, 13vw, 180px);
-    min-width: 0;
-}
 
 .operation-plan-object-dialog :deep(.el-dialog__body) {
     padding-top: 8px;
@@ -10327,9 +10220,6 @@ onBeforeUnmount(() => {
         width: 88px;
     }
 
-    .operation-plan-saturated-preset-select {
-        width: 104px;
-    }
 
     .train-operation-plan-toolbar,
     .train-operation-plan-time-range {

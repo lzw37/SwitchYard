@@ -32,7 +32,8 @@ internal sealed class CapacityAgentResources
         var activeJobs = resources.ToList();
         var logicalCpuCores = Math.Max(1, Environment.ProcessorCount);
         using var currentProcess = Process.GetCurrentProcess();
-        var totalCpuTime = currentProcess.TotalProcessorTime;
+        var workers = CapacitySolverProcessExecutor.ResourceUsage();
+        var totalCpuTime = currentProcess.TotalProcessorTime + workers.Cpu;
         var now = DateTimeOffset.UtcNow;
         double cpuUsagePercent;
         lock (_resourceSampleLock)
@@ -57,7 +58,7 @@ internal sealed class CapacityAgentResources
         var memoryLoadBytes = Math.Max(0, gcInfo.MemoryLoadBytes);
         var allocatedCpuCores = activeJobs.Sum(job => job.CpuCoreCount);
         var allocatedMemoryBytes = activeJobs.Sum(job => job.MemoryLimitBytes);
-        var processWorkingSetBytes = Math.Max(0, currentProcess.WorkingSet64);
+        var processWorkingSetBytes = Math.Max(0, currentProcess.WorkingSet64 + workers.Memory);
         var agentMemoryCapacity = allocatedMemoryBytes > 0
             ? allocatedMemoryBytes
             : options.MemoryLimitBytesPerJob;

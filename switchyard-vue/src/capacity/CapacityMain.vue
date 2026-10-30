@@ -65,13 +65,13 @@
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.operationPlan')" name="operationPlan">
                     <div v-if="hasSelectedInstance" class="operation-plan-pane">
-                        <OperationPlan :selected-instance-id="selectedInstance || ''" />
+                        <OperationPlan :selected-instance-id="selectedInstance || ''" :view-plan-request="viewPlanRequest" :creating-solve-task="!!newSolveTaskRequest" @model-solve="openModelSolving" @view-plan-request-handled="finishViewPlanRequest" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.modelSolving')" name="modelSolving" lazy>
                     <div class="model-solving-pane">
-                        <ModelSolving :selected-instance-id="selectedInstance || ''" />
+                        <ModelSolving :selected-instance-id="selectedInstance || ''" :new-task-request="newSolveTaskRequest" @new-task-request-handled="finishNewTaskRequest" @view-plan="openResultPlan" />
                     </div>
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.resultAnalysis')" name="resultAnalysis">
@@ -104,7 +104,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
@@ -120,6 +120,7 @@ import CalculationParameters from './CalculationParameters.vue'
 import OperationPlan from './OperationPlan.vue'
 import OperationSimulation from './OperationSimulation.vue'
 import ModelSolving from './ModelSolving.vue'
+import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import CapacityInstanceManager from './CapacityInstanceManager.vue'
 import UserManagement from '@/views/UserManagement.vue'
 
@@ -139,6 +140,31 @@ interface CapacityInstance {
 
 const activeTab = ref('stationLayout')
 const selectedInstance = ref<string | null>(null)
+const newSolveTaskRequest = ref<PlanNavigationRequest | null>(null)
+const viewPlanRequest = ref<PlanNavigationRequest | null>(null)
+let planNavigationSequence = 0
+function openModelSolving(scope: PlanNavigationScope) {
+    const target = normalizePlanNavigation(scope, selectedInstance.value || '')
+    if (!target || newSolveTaskRequest.value) return
+    viewPlanRequest.value = null
+    newSolveTaskRequest.value = { ...target, requestId: ++planNavigationSequence }
+    activeTab.value = 'modelSolving'
+}
+function openResultPlan(scope: PlanNavigationScope) {
+    const target = normalizePlanNavigation(scope, selectedInstance.value || '')
+    if (!target) return
+    newSolveTaskRequest.value = null
+    viewPlanRequest.value = { ...target, requestId: ++planNavigationSequence }
+    activeTab.value = 'operationPlan'
+}
+function finishNewTaskRequest(requestId: number) {
+    if (newSolveTaskRequest.value?.requestId === requestId) newSolveTaskRequest.value = null
+}
+function finishViewPlanRequest(requestId: number) {
+    if (viewPlanRequest.value?.requestId === requestId) viewPlanRequest.value = null
+}
+watch(selectedInstance, () => { newSolveTaskRequest.value = null; viewPlanRequest.value = null }, { flush: 'sync' })
+
 const instances = ref<CapacityInstance[]>([])
 const showInstanceManager = ref(false)
 const showUserManagement = ref(false)
