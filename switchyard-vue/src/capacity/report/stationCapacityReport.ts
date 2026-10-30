@@ -92,7 +92,7 @@ export interface StationCapacityReportInput {
 }
 
 const activityNames: Record<string, string> = {
-    Arrival: '接车', Departure: '发车', Shunting: '调车', Locomotive: '机车出入段', Dwelling: '停留',
+    Arrival: '接车', Departure: '发车', Through: '通过', Shunting: '调车', Locomotive: '机车出入段', Dwelling: '停留',
 }
 const missing = '—'
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
@@ -189,7 +189,7 @@ export function buildStationCapacityReport(input: StationCapacityReportInput): W
     if (!input.processes.length) {
         paragraph('当前没有可用的作业过程模板或计划采用的过程快照。本章保留数据缺失说明，无法据此推断活动衔接关系、时序约束或资源选择。已生成的列车作业仍在下一章完整列示。')
     } else {
-        paragraph(`本章列示 ${input.processes.length} 个作业过程记录，包括提供给报告的共享模板及计划采用的过程版本。活动定义接车、停留、发车等作业环节，事件表示作业边界，次序约束限定事件之间的最小间隔。模板中的时间均为相对于模板起点的分钟数，不能直接视为实际列车时刻。不同版本分别保留，避免用较新的模板覆盖原计划依据。`)
+        paragraph(`本章列示 ${input.processes.length} 个作业过程记录，包括提供给报告的共享模板及计划采用的过程版本。活动定义接车、停留、发车、通过等作业环节，事件表示作业边界，次序约束限定事件之间的最小间隔。模板中的时间均为相对于模板起点的分钟数，不能直接视为实际列车时刻。不同版本分别保留，避免用较新的模板覆盖原计划依据。`)
         table('作业过程记录概览', ['过程名称', '版本', '活动数', '事件数', '次序约束数'], input.processes.map(process => [
             objectName(process.name, process.id, '未命名过程'), number(process.revision, 0), String(process.activities.length), String(process.events.length), String(process.precedences.length),
         ]))

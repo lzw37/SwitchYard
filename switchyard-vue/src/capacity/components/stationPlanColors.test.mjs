@@ -27,6 +27,18 @@ const snapshots = trains.map((train, index) => ({
 const build = (r = routes, s = snapshots) => buildStationPlanTrains(trains, movements, r, s)
 const colorFor = (groups, train, mode, movementID) => groups.find(group => group.key === stationPlanColorKey(train, mode, movementID))?.color
 
+test('through route aliases and saved through activities share a dedicated legend color', () => {
+    for (const type of ['Through', ' through ', 'pass', '通过', '通过进路']) {
+        const built = build(routes.map(route => ({ ...route, type })))
+        const groups = stationPlanColorGroups(built, 'routeType')
+        assert.deepEqual(groups.map(group => group.value), ['Through'])
+        assert.equal(groups[0].color, '#0891b2')
+    }
+    const legacy = buildStationPlanTrains(trains, movements.map(movement => ({ ...movement, routeIDList: '', startNodeID: 'A', endNodeID: 'B' })), [],
+        snapshots.map(snapshot => ({ ...snapshot, process: { ...snapshot.process, activities: snapshot.process.activities.map(activity => ({ ...activity, type: 'Through' })) } })))
+    assert.deepEqual(stationPlanColorGroups(legacy, 'routeType').map(group => group.value), ['Through'])
+})
+
 test('同一来源过程跨列车、版本和改名同色；同名但不同来源的过程分色，输入顺序不影响颜色', () => {
     const built = build(), groups = stationPlanColorGroups(built, 'process')
     assert.equal(groups.length, 2)

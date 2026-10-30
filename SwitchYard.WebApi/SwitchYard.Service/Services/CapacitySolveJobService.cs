@@ -51,6 +51,13 @@ public sealed class CapacitySolveJobService
 
     public static bool IsTerminal(string status) => status is "completed" or "failed" or "cancelled";
 
+    // Called only after the project-copy transaction commits. Copies are immediately visible;
+    // registering them never reserves an Agent or starts a solve.
+    public void RegisterCopiedJobs(IEnumerable<StoredCapacitySolveJob> records)
+    {
+        foreach (var record in records) _jobs.TryAdd(record.Job.JobId, record);
+    }
+
     public (CapacitySolveJob? Job, string? Error) CreateDraft(CapacitySolveDraftRequest request, string requestedBy)
     {
         var instanceId = request.InstanceId?.Trim() ?? string.Empty;

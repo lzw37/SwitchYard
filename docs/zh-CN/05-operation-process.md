@@ -10,7 +10,7 @@
 
 | 对象 | 业务含义 | 主要字段 |
 | --- | --- | --- |
-| 活动 Activity | 接车、发车、调车、机车、停留中的一项作业 | `type、minDuration、maxDuration、startEvent、endEvent、routeList` |
+| 活动 Activity | 接车、发车、通过、调车、机车、停留中的一项作业 | `type、minDuration、maxDuration、startEvent、endEvent、routeList` |
 | 事件 Event | 作业开始或结束的时间/地点边界，也可为独立事件 | `time、nodeList、anchorList` |
 | 次序 Precedence | 两事件之间的时间约束 | `leadingEvent、followingEvent、interval、isExact` |
 | 锚 Anchor | 每列车统一选择的停留地点 | `routeIDs、dwellingActivityID` |
@@ -19,7 +19,9 @@
 
 模板中的时刻、时长和间隔单位为**相对分钟**；实际计划和求解输入使用秒。传统 Movement 的最小时长以整数秒保存，转换时向上取整，完整过程快照仍保留原始精度与最大时长。
 
-五种活动统一选择当前方案的真实 StationRoute：`Arrival、Departure、Shunting、Locomotive、Dwelling`。停留活动也用停留进路，不使用物理 Link 作为执行资源。实际所选进路统一保存为 `selectedRouteIDs`。
+六种活动统一选择当前方案的真实 StationRoute：`Arrival、Departure、Through、Shunting、Locomotive、Dwelling`。停留活动也用停留进路，不使用物理 Link 作为执行资源。实际所选进路统一保存为 `selectedRouteIDs`。
+
+新增“通过”活动（`Through`，2026-10-30）选择通过进路，可独立组成不停车通过的过程，也可与其他活动按既有事件与次序约束连接。其开始和结束节点分别为两端进站信号机；不会自动创建停留活动或停留锚。保存、复制、导入导出、生成计划、图表和求解均保留此类型。牵引结果写入计算参数后，入口制动接近和出口一离去对应的占用会随参数参与计划计算。
 
 ## 编排一个过程
 

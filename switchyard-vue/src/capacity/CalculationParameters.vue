@@ -571,12 +571,16 @@ const routePaneWidth = ref(320)
 const paramPaneWidth = ref(300)
 const layoutPaneHeight = ref(0)
 
-const routeHighlightColors = { arrival: '#ef4444', departure: '#2563eb', locomotive: '#16a34a', shunting: '#facc15', dwelling: '#a855f7' }
-const routeTypeOptions = ['Arrival', 'Departure', 'Shunting', 'Locomotive', 'Dwelling']
+const routeHighlightColors = { arrival: '#ef4444', departure: '#2563eb', through: '#0891b2', locomotive: '#16a34a', shunting: '#facc15', dwelling: '#a855f7' }
+const routeTypeOptions = ['Arrival', 'Departure', 'Through', 'Shunting', 'Locomotive', 'Dwelling']
 const stationRouteTypeLabelKeys: Record<string, string> = {
     arrival: 'routeDesign.stationRoute.types.arrival',
     '接车': 'routeDesign.stationRoute.types.arrival',
     '接车进路': 'routeDesign.stationRoute.types.arrival',
+    through: 'routeDesign.stationRoute.types.through',
+    pass: 'routeDesign.stationRoute.types.through',
+    '通过': 'routeDesign.stationRoute.types.through',
+    '通过进路': 'routeDesign.stationRoute.types.through',
     departure: 'routeDesign.stationRoute.types.departure',
     '发车': 'routeDesign.stationRoute.types.departure',
     '发车进路': 'routeDesign.stationRoute.types.departure',
@@ -803,6 +807,7 @@ function getStationRouteHighlightColor(type: string) {
     const normalizedType = normalizeStationRouteType(type)
     if (normalizedType === 'arrival' || normalizedType === '接车' || normalizedType === '接车进路') return routeHighlightColors.arrival
     if (normalizedType === 'departure' || normalizedType === '发车' || normalizedType === '发车进路') return routeHighlightColors.departure
+    if (['through', 'pass', '通过', '通过进路'].includes(normalizedType)) return routeHighlightColors.through
     if (normalizedType === 'locomotive' || normalizedType === '机车出入段' || normalizedType === '机车出入段进路' || normalizedType === '机车走行') return routeHighlightColors.locomotive
     if (normalizedType === 'dwelling' || normalizedType === '停留' || normalizedType === '停留进路') return routeHighlightColors.dwelling
     return routeHighlightColors.shunting

@@ -6,7 +6,7 @@ namespace SwitchYard.Service.Services;
 public static class OperationProcessValidator
 {
     private static readonly HashSet<string> Types = new(StringComparer.Ordinal)
-        { "Arrival", "Departure", "Shunting", "Locomotive", "Dwelling" };
+        { "Arrival", "Departure", "Through", "Shunting", "Locomotive", "Dwelling" };
 
     /// <summary>Drafts may have unfinished names, resources, references and constraints.</summary>
     public static List<string> ValidateForStorage(OperationProcessTemplate template)

@@ -335,14 +335,7 @@ public sealed class OperationProcessController : ControllerBase
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private static string NormalizeRouteType(string? value) => value?.Trim().ToLowerInvariant() switch {
-        "arrival" or "接车" or "接车进路" => "Arrival",
-        "departure" or "发车" or "发车进路" => "Departure",
-        "shunting" or "调车" or "调车进路" => "Shunting",
-        "locomotive" or "机车出入段" or "机车出入段进路" or "机车走行" => "Locomotive",
-        "dwelling" or "停留" or "停留进路" => "Dwelling",
-        _ => value?.Trim() ?? ""
-    };
+    private static string NormalizeRouteType(string? value) => StationRouteTypeRules.Normalize(value);
 
     private static List<object> Entities(OperationProcessTemplate template, string collection) => collection switch {
         "activities" => template.Activities.Cast<object>().ToList(),

@@ -48,6 +48,7 @@
             "routeTypes": {
                 "Arrival": "接车",
                 "Departure": "发车",
+                "Through": "通过",
                 "Shunting": "调车",
                 "Locomotive": "机车出入段",
                 "Dwelling": "停留"
@@ -1386,6 +1387,11 @@
         }
     },
     "capacityInstanceManagement": {
+        "ownerHint": "保存后，项目归新所有者，访问权限和项目列表同步更新。",
+        "validation": {
+            "ownerRequired": "请输入项目所有者",
+            "ownerNotFound": "该所有者账号不存在，请检查用户名或用户 ID"
+        },
         "dialogs": {
             "copyTitle": "复制能力计算实例"
         },
@@ -1393,10 +1399,11 @@
             "source": "原实例",
             "newName": "新实例名称",
             "defaultName": "{name}副本",
-            "generatedIdHint": "新实例编号将由系统自动生成"
+            "generatedIdHint": "完整复制项目及全部子数据，自动生成新编号并更新关联。运行中的求解任务将复制为草稿。"
         },
         "placeholder": {
-            "newName": "请输入新实例名称"
+            "newName": "请输入新实例名称",
+            "owner": "请输入所有者的用户名或用户 ID"
         },
         "messages": {
             "copySuccess": "实例复制成功，新实例编号：{id}",
@@ -1951,7 +1958,7 @@
                 "routeAnchors": "进路端点锚",
                 "startAnchor": "起点锚",
                 "endAnchor": "终点锚",
-                "types": { "Arrival": "接车", "Departure": "发车", "Shunting": "调车", "Locomotive": "机车出入段", "Dwelling": "停留" }
+                "types": { "Arrival": "接车", "Departure": "发车", "Through": "通过", "Shunting": "调车", "Locomotive": "机车出入段", "Dwelling": "停留" }
             },
             "empty": "暂无列车作业计划",
             "timeRange": "总时间范围",
@@ -2844,6 +2851,7 @@
             "types": {
                 "arrival": "接车进路",
                 "departure": "发车进路",
+                "through": "通过进路",
                 "locomotive": "机车出入段进路",
                 "shunting": "调车进路",
                 "dwelling": "停留进路"
@@ -2928,6 +2936,7 @@
                 "selectCandidate": "请先选择一条候选进路",
                 "candidateApplied": "已带入候选进路，请补充进路字段后保存",
                 "startEndRequired": "StartNodeID 和 EndNodeID 不能为空",
+                "throughEndpointsRequired": "通过进路的起终点必须为两处不同的进站信号机（车站出入口）。",
                 "typeRequired": "进路类别不能为空",
                 "descriptionGenerated": "进路描述已生成",
                 "descriptionGenerateFailed": "生成进路描述失败",
@@ -2971,6 +2980,7 @@
             "typeDescriptions": {
                 "arrival": "接车",
                 "departure": "发车",
+                "through": "通过",
                 "shunting": "调车",
                 "locomotive": "机车出入段"
             },
@@ -3194,6 +3204,7 @@
             "routes": {
                 "arrival": "西咽喉 → Ⅰ道接车",
                 "departure": "Ⅰ道 → 东咽喉发车",
+                "through": "西咽喉 → 东咽喉通过",
                 "shunting": "牵出线 → Ⅰ道调车",
                 "locomotive": "机务段 → 牵出线",
                 "dwelling": "Ⅰ道停留进路"

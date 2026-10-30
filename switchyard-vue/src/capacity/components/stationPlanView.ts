@@ -1,4 +1,6 @@
 import type { MovementCellOccupation } from '../movementCellOccupation.ts'
+import { isThroughRouteType } from '../routeTypes.ts'
+import { stationPlanThroughTracks, type StationPlanThroughTrack } from './stationPlanThrough.ts'
 
 export interface StationPlanAxisRow {
     key: string
@@ -199,6 +201,7 @@ export interface StationPlanTrain {
     color: string
     trainType?: string
     movementRouteTypes?: Record<string, string>
+    throughTracks?: Record<string, StationPlanThroughTrack[]>
     visits: StationPlanVisit[]
     movementOrder?: string[]
     /** Undefined for legacy plans; an empty list means the process has no precedence links. */
@@ -253,6 +256,7 @@ export interface StationPlanRoute {
     type?: string
     cellIDs: string[]
     linkIDs?: string[]
+    nodeIDs?: string[]
     startNodeID: string
     endNodeID: string
 }
@@ -298,12 +302,15 @@ export function buildStationPlanTrains(
     movements: StationPlanMovement[],
     routes: StationPlanRoute[],
     processConstraints: StationPlanProcessConstraints[] = [],
+    tracks: StationPlanTrack[] = [],
 ): StationPlanTrain[] {
     const routeMap = new Map(routes.map(route => [route.id, route]))
+    const throughByRoute = new Map<string, StationPlanThroughTrack[]>()
     const processMap = new Map(processConstraints.map(snapshot => [snapshot.trainID, snapshot]))
     return trains.map(train => {
         const visits: StationPlanVisit[] = []
         const movementRouteTypes: Record<string, string> = {}
+        const throughTracks: Record<string, StationPlanThroughTrack[]> = {}
         const snapshot = processMap.get(train.id)
         const activityByMovement = new Map(snapshot?.process.activities.map(activity => [snapshot.activityMovementMap[activity.id], activity]))
         const ordered = sortStationPlanMovementSequence(movements, train.id)
@@ -318,6 +325,11 @@ export function buildStationPlanTrains(
             const activity = activityByMovement.get(movement.movementID)
             // Keep coloring metadata in the train snapshot so offscreen report rendering uses the same route types.
             movementRouteTypes[movement.movementID] = route?.type?.trim() || activity?.type?.trim() || ''
+            if (route && isThroughRouteType(movementRouteTypes[movement.movementID]!)) {
+                let passages = throughByRoute.get(route.id)
+                if (!passages) { passages = stationPlanThroughTracks(route, tracks); throughByRoute.set(route.id, passages) }
+                if (passages.length) throughTracks[movement.movementID] = passages
+            }
             for (const edge of ['start', 'end'] as const) {
                 const time = edge === 'start' ? movement.startMinutes : movement.endMinutes
                 const anchors: StationPlanTimeAnchor[] = [{ movementID: movement.movementID, kind: 'movement', edge }]
@@ -327,10 +339,25 @@ export function buildStationPlanTrains(
                     arriveAnchors: anchors, departAnchors: anchors })
             }
         }
-        return { ...train, movementRouteTypes, movementOrder: [...(train.movementOrder || ordered.map(movement => movement.movementID))], visits,
+        return { ...train, movementRouteTypes, throughTracks, movementOrder: [...(train.movementOrder || ordered.map(movement => movement.movementID))], visits,
             ...(snapshot ? { processConstraints: snapshot,
                 precedences: (snapshot.precedences ?? snapshot.process.precedences).map(item => ({ ...item })) } : {}) }
     }).filter(train => train.visits.length > 0)
+}
+
+/** A chart showing a through movement's two boundaries also needs its traversed track rows. */
+export function includeStationPlanThroughRows(selected: StationPlanAxisRow[], available: StationPlanAxisRow[], trains: StationPlanTrain[]) {
+    const visible = new Set(selected.flatMap(row => row.nodeIDs || [row.sourceID]))
+    const trackIDs = new Set<string>(), nodeIDs = new Set<string>()
+    for (const train of trains) for (let index = 0; index < train.visits.length; index += 2) {
+        const from = train.visits[index]!, to = train.visits[index + 1]
+        if (!to || !visible.has(from.rowKey.slice(5)) || !visible.has(to.rowKey.slice(5))) continue
+        for (const track of train.throughTracks?.[from.movementID || ''] || []) {
+            trackIDs.add(track.trackID); nodeIDs.add(track.startNodeID); nodeIDs.add(track.endNodeID)
+        }
+    }
+    const selectedKeys = new Set(selected.map(row => row.key))
+    return available.filter(row => selectedKeys.has(row.key) || (row.kind === 'track' ? trackIDs.has(row.sourceID) : nodeIDs.has(row.sourceID)))
 }
 
 export function stationPlanTimeLabel(minutes: number, hoursOnly = false) {
@@ -400,6 +427,7 @@ export function stationPlanChartPadding(trains: StationPlanTrain[]) {
 /** Draw each movement between its node/time endpoints, without merging adjacent movements. */
 export function stationPlanTrainPath(train: StationPlanTrain, rows: StationPlanAxisRow[], start: number, pixelsPerMinute: number, rowPitch: number, padding = { x: 12, y: 16 }, mode: StationPlanLineMode = 'straight') {
     const rowIndexes = new Map(rows.map((row, index) => [row.key, index]))
+    const visibleNodeKeys = new Set(rows.filter(row => row.kind === 'node').map(row => row.key))
     const trackNodeKeys = new Set(rows.filter(row => row.kind === 'node' && row.isTrackNode).map(row => row.key))
     rows.forEach((row, index) => {
         if (row.kind !== 'track') return
@@ -438,42 +466,58 @@ export function stationPlanTrainPath(train: StationPlanTrain, rows: StationPlanA
             lastVerticalDirection = direction
         }
     }
+    const leg = (x1: number, y1: number, x2: number, y2: number, startIsTrack: boolean, endIsTrack: boolean) => {
+        includeDirection(y1, y2)
+        if (mode === 'orthogonal' && !(startIsTrack && endIsTrack) && x1 !== x2 && y1 !== y2) {
+            horizontalSegments.push({ x1, x2, y: startIsTrack ? y2 : y1 })
+            return startIsTrack ? `L ${x1} ${y2} L ${x2} ${y2} ` : `L ${x2} ${y1} L ${x2} ${y2} `
+        }
+        if (y1 === y2) horizontalSegments.push({ x1, x2, y: y1 })
+        return `L ${x2} ${y2} `
+    }
     for (let index = 0; index < train.visits.length; index += 2) {
         const from = train.visits[index], to = train.visits[index + 1]
         const startAnchor = from?.arriveAnchors?.find(anchor => anchor.kind === 'movement' && anchor.edge === 'start')
         const endAnchor = to?.arriveAnchors?.find(anchor => anchor.kind === 'movement' && anchor.edge === 'end')
-        if (!from || !to || !startAnchor || !endAnchor || startAnchor.movementID !== endAnchor.movementID ||
-            !rowIndexes.has(from.rowKey) || !rowIndexes.has(to.rowKey)) {
+        if (!from || !to || !startAnchor || !endAnchor || startAnchor.movementID !== endAnchor.movementID) {
             // Hidden endpoints must not create a new connection across omitted movements.
             point = null
             continue
         }
+        const through = train.throughTracks?.[startAnchor.movementID] || []
+        const endpointsVisible = rowIndexes.has(from.rowKey) && rowIndexes.has(to.rowKey)
+        if (!through.length && !endpointsVisible) { point = null; continue }
         const x1 = x(from.arriveMinutes), y1 = y(from.rowKey), x2 = x(to.arriveMinutes), y2 = y(to.rowKey)
         // Legacy plans imply a sequence; process plans connect only their saved event precedences.
-        if (train.precedences === undefined && point && (point.x !== x1 || point.y !== y1)) {
+        if (train.precedences === undefined && point && rowIndexes.has(from.rowKey) && (point.x !== x1 || point.y !== y1)) {
             connectorPaths.push({ path: `M ${point.x} ${point.y} L ${x1} ${y1} ` })
             includeDirection(point.y, y1)
         }
-        const startIsTrack = trackNodeKeys.has(from.rowKey), endIsTrack = trackNodeKeys.has(to.rowKey)
-        const orthogonal = mode === 'orthogonal' && !(startIsTrack && endIsTrack) && x1 !== x2 && y1 !== y2
-        let movementPath: string
-        if (orthogonal) {
-            // Put the horizontal leg on the non-track endpoint, preferring the start when both qualify.
-            const horizontalY = startIsTrack ? y2 : y1
-            movementPath = startIsTrack
-                ? `M ${x1} ${y1} L ${x1} ${y2} L ${x2} ${y2} `
-                : `M ${x1} ${y1} L ${x2} ${y1} L ${x2} ${y2} `
-            horizontalSegments.push({ x1, x2, y: horizontalY })
-        } else movementPath = `M ${x1} ${y1} L ${x2} ${y2} `
+        const waypoint = (rowKey: string, time: number, track = trackNodeKeys.has(rowKey)) => ({ rowKey, time, track })
+        const waypoints = [waypoint(from.rowKey, from.arriveMinutes), ...through.flatMap(track => {
+            const trackKey = `track:${track.trackID}`
+            const key = (nodeID: string) => rowIndexes.has(trackKey) ? trackKey
+                : visibleNodeKeys.has(`node:${nodeID}`) ? `node:${nodeID}` : `hidden-track:${track.trackID}:${nodeID}`
+            const time = (ratio: number) => from.arriveMinutes + (to.arriveMinutes - from.arriveMinutes) * ratio
+            return [waypoint(key(track.startNodeID), time(track.startRatio), true), waypoint(key(track.endNodeID), time(track.endRatio), true)]
+        }), waypoint(to.rowKey, to.arriveMinutes)]
+        let movementPath = '', connected = false
+        for (let part = 1; part < waypoints.length; part++) {
+            const a = waypoints[part - 1]!, b = waypoints[part]!
+            if (!rowIndexes.has(a.rowKey) || !rowIndexes.has(b.rowKey)) { connected = false; continue }
+            const ax = x(a.time), ay = y(a.rowKey), bx = x(b.time), by = y(b.rowKey)
+            if (!connected) movementPath += `M ${ax} ${ay} `
+            movementPath += leg(ax, ay, bx, by, a.track, b.track)
+            connected = true
+        }
         path += movementPath
-        movementPaths.push({ movementID: startAnchor.movementID, path: movementPath })
-        includeDirection(y1, y2)
-        editableSegments.push({ movementID: startAnchor.movementID, detail: from.detail,
+        if (movementPath) movementPaths.push({ movementID: startAnchor.movementID, path: movementPath })
+        // The inserted track waypoints are schematic, so only the real event endpoints are editable.
+        if (endpointsVisible) editableSegments.push({ movementID: startAnchor.movementID, detail: from.detail,
             startRowKey: from.rowKey, endRowKey: to.rowKey, rowKey: from.rowKey, visitIndexes: [index, index + 1],
             startMinutes: from.arriveMinutes, endMinutes: to.arriveMinutes, startAnchors: [startAnchor], endAnchors: [endAnchor],
             x1, x2, y1, y2, y: y1 })
-        if (y1 === y2) horizontalSegments.push({ x1, x2, y: y1 })
-        point = { x: x2, y: y2 }
+        point = rowIndexes.has(to.rowKey) ? { x: x2, y: y2 } : null
     }
     if (train.precedences !== undefined) {
         const eventPoints = new Map<string, StationPlanPoint>()

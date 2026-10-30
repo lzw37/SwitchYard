@@ -48,6 +48,7 @@
             "routeTypes": {
                 "Arrival": "Arrival",
                 "Departure": "Departure",
+                "Through": "Through",
                 "Shunting": "Shunting",
                 "Locomotive": "Locomotive",
                 "Dwelling": "Dwelling"
@@ -1386,6 +1387,11 @@
         }
     },
     "capacityInstanceManagement": {
+        "ownerHint": "Saving transfers the project to the new owner and updates project access and listings.",
+        "validation": {
+            "ownerRequired": "Enter the project owner",
+            "ownerNotFound": "Owner account not found. Check the username or user ID."
+        },
         "dialogs": {
             "copyTitle": "Copy Capacity Instance"
         },
@@ -1393,10 +1399,11 @@
             "source": "Source Instance",
             "newName": "New Instance Name",
             "defaultName": "{name} Copy",
-            "generatedIdHint": "The new instance ID will be generated automatically"
+            "generatedIdHint": "Copies the entire project and its data with new IDs and updated references. Active solve jobs become drafts."
         },
         "placeholder": {
-            "newName": "Please enter a new instance name"
+            "newName": "Please enter a new instance name",
+            "owner": "Enter the owner's username or user ID"
         },
         "messages": {
             "copySuccess": "Instance copied successfully. New ID: {id}",
@@ -1951,7 +1958,7 @@
                 "routeAnchors": "Route endpoint anchors",
                 "startAnchor": "Start anchor",
                 "endAnchor": "End anchor",
-                "types": { "Arrival": "Arrival", "Departure": "Departure", "Shunting": "Shunting", "Locomotive": "Locomotive", "Dwelling": "Dwelling" }
+                "types": { "Arrival": "Arrival", "Departure": "Departure", "Through": "Through", "Shunting": "Shunting", "Locomotive": "Locomotive", "Dwelling": "Dwelling" }
             },
             "empty": "No train operation plan",
             "timeRange": "Total time range",
@@ -2844,6 +2851,7 @@
             "types": {
                 "arrival": "Arrival Route",
                 "departure": "Departure Route",
+                "through": "Through Route",
                 "locomotive": "Locomotive Depot Route",
                 "shunting": "Shunting Route",
                 "dwelling": "Dwelling Route"
@@ -2928,6 +2936,7 @@
                 "selectCandidate": "Select a candidate route first",
                 "candidateApplied": "Candidate route applied. Complete the route fields and save.",
                 "startEndRequired": "StartNodeID and EndNodeID are required",
+                "throughEndpointsRequired": "A through route must connect two distinct home signals (station boundaries).",
                 "typeRequired": "Route Type is required",
                 "descriptionGenerated": "Route description generated",
                 "descriptionGenerateFailed": "Failed to generate route description",
@@ -2971,6 +2980,7 @@
             "typeDescriptions": {
                 "arrival": "arrival",
                 "departure": "departure",
+                "through": "through",
                 "shunting": "shunting",
                 "locomotive": "locomotive movement"
             },
@@ -3194,6 +3204,7 @@
             "routes": {
                 "arrival": "West throat → Track I arrival",
                 "departure": "Track I → East throat departure",
+                "through": "West throat → East throat through",
                 "shunting": "Headshunt → Track I shunting",
                 "locomotive": "Locomotive depot → Headshunt",
                 "dwelling": "Track I dwelling route"

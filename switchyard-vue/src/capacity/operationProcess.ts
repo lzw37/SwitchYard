@@ -2,10 +2,10 @@ import axios from 'axios'
 import { createClientId } from '@/utils/clientId'
 
 /** Durations and event times are in minutes; time is relative to the template origin. */
-export const activityTypes = ['Arrival', 'Departure', 'Shunting', 'Locomotive', 'Dwelling'] as const
+export const activityTypes = ['Arrival', 'Departure', 'Through', 'Shunting', 'Locomotive', 'Dwelling'] as const
 export type ActivityType = typeof activityTypes[number]
 export const activityLabels: Record<ActivityType, string> = {
-    Arrival: '接车', Departure: '发车', Shunting: '调车', Locomotive: '机车出入段', Dwelling: '停留',
+    Arrival: '接车', Departure: '发车', Through: '通过', Shunting: '调车', Locomotive: '机车出入段', Dwelling: '停留',
 }
 export interface ProcessScope { instanceID: string; stationSchemeID: string }
 export interface ProcessActivity {
@@ -204,6 +204,7 @@ export function createDemoCatalog(translate?: ProcessTranslate): ProcessCatalog 
             { id: 'R2', name: text('routes.departure', 'Ⅰ道 → 东咽喉发车'), type: 'Departure', startNodeID: 'N3', endNodeID: 'N4' },
             { id: 'R3', name: text('routes.shunting', '牵出线 → Ⅰ道调车'), type: 'Shunting', startNodeID: 'N6', endNodeID: 'N2' },
             { id: 'R4', name: text('routes.locomotive', '机务段 → 牵出线'), type: 'Locomotive', startNodeID: 'N5', endNodeID: 'N6' },
+            { id: 'RThrough', name: text('routes.through', '西咽喉 → 东咽喉通过'), type: 'Through', startNodeID: 'N1', endNodeID: 'N4' },
             { id: 'R5', name: text('routes.dwelling', 'Ⅰ道停留进路'), type: 'Dwelling', startNodeID: 'N2', endNodeID: 'N3' },
         ],
     }

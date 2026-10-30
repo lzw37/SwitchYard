@@ -11,6 +11,7 @@ export const CANDIDATE_LINE_HEIGHT = 18
 export const processTypeColors: Record<ActivityType, { fill: string; border: string; ink: string }> = {
     Arrival: { fill: '#edf5ff', border: '#a4c5ee', ink: '#3374c8' },
     Departure: { fill: '#eef9f4', border: '#a5d6bf', ink: '#268263' },
+    Through: { fill: '#ecfeff', border: '#67c8d9', ink: '#0891b2' },
     Shunting: { fill: '#fff7e9', border: '#e7c992', ink: '#ad7b24' },
     Locomotive: { fill: '#f4f0ff', border: '#c6b6eb', ink: '#8360c1' },
     Dwelling: { fill: '#f0f5fa', border: '#b9c8d8', ink: '#657e98' },

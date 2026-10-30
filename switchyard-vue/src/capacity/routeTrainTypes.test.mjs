@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { allowedRouteTrainTypes, changeRouteTrainTypes, inferRouteTrainTypes, readRouteTrainTypes } from './routeTrainTypes.ts'
 
-test('arrival and departure aliases only offer trains; all other routes only offer rolling stock', () => {
-    for (const type of ['Arrival', ' ARR ', '接车', '接车进路', 'Departure', 'dep', '发车', '发车进路']) {
+test('arrival, departure and through aliases only offer trains; all other routes only offer rolling stock', () => {
+    for (const type of ['Arrival', ' ARR ', '接车', '接车进路', 'Departure', 'dep', '发车', '发车进路', 'Through', ' THROUGH ', 'pass', '通过', '通过进路']) {
         assert.deepEqual(allowedRouteTrainTypes(type), ['PassengerTrain', 'FreightTrain'])
     }
     for (const type of ['Shunting', 'Locomotive', 'Dwelling', '调车进路', '停留进路', 'custom', '']) {
@@ -31,6 +31,20 @@ test('changing route categories resets incompatible choices, while same-category
 })
 
 const track = (id, name, arrowType, fromNodeID, toNodeID) => ({ id, name, arrowType, fromNodeID, toNodeID })
+
+test('through routes retain train selections and respect every classified track on the entire path', () => {
+    assert.deepEqual(changeRouteTrainTypes(['FreightTrain'], 'Arrival', 'Through'), ['FreightTrain'])
+    assert.deepEqual(changeRouteTrainTypes([], 'Through', 'Departure'), [])
+    assert.deepEqual(readRouteTrainTypes(null, 'Through'), ['PassengerTrain', 'FreightTrain'])
+    assert.deepEqual(readRouteTrainTypes('["FreightTrain","FreightCar"]', 'Through'), ['FreightTrain'])
+    const tracks = [track('one', '1', 'PF', 'a', 'b'), track('two', '2', 'F', 'b', 'c'), track('outside', '3', 'P', 'x', 'a')]
+    for (const type of ['Through', ' THROUGH ', 'pass', '通过', '通过进路']) {
+        assert.deepEqual(inferRouteTrainTypes(type, ['one', 'two'], 'a', tracks), ['FreightTrain'])
+    }
+    tracks[0].arrowType = 'P'
+    assert.deepEqual(inferRouteTrainTypes('Through', ['one', 'two'], 'a', tracks), [])
+    assert.equal(inferRouteTrainTypes('Through', [], 'a', tracks), null)
+})
 
 test('arrivals inherit the types of named tracks on their own path, ignoring unnamed and unrelated tracks', () => {
     const tracks = [

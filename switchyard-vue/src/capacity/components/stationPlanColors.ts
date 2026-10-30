@@ -7,11 +7,12 @@ export const stationPlanConstraintColor = '#64748b'
 
 const processColors = ['#2563eb', '#16a34a', '#9333ea', '#ea580c', '#0891b2', '#db2777', '#a16207', '#4f46e5']
 const routeColors: Record<string, string> = {
-    Arrival: '#3374c8', Departure: '#268263', Shunting: '#ad7b24', Locomotive: '#8360c1', Dwelling: '#657e98',
+    Arrival: '#3374c8', Departure: '#268263', Through: '#0891b2', Shunting: '#ad7b24', Locomotive: '#8360c1', Dwelling: '#657e98',
 }
 const routeAliases: Record<string, string> = {
     arrival: 'Arrival', arr: 'Arrival', '接车': 'Arrival', '接车进路': 'Arrival',
     departure: 'Departure', dep: 'Departure', '发车': 'Departure', '发车进路': 'Departure',
+    through: 'Through', pass: 'Through', '通过': 'Through', '通过进路': 'Through',
     shunting: 'Shunting', shunt: 'Shunting', '调车': 'Shunting', '调车进路': 'Shunting',
     locomotive: 'Locomotive', loco: 'Locomotive', '机车出入段': 'Locomotive', '机车出入段进路': 'Locomotive', '机车走行': 'Locomotive',
     dwelling: 'Dwelling', dw: 'Dwelling', '停留': 'Dwelling', '停留进路': 'Dwelling',

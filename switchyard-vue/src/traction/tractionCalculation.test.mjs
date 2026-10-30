@@ -66,6 +66,25 @@ test('fresh shunting routes select the shunting mode while saved movement defaul
     assert.equal(models.defaultRunOptions('through').finalSpeedKmh, 40)
 })
 
+test('standalone through routes enable both extension inputs without requiring a continuation', () => {
+    for (const type of ['Through', ' through ', 'PASS', ' pass ', '通过', '通过进路']) {
+        const mode = models.tractionModeForRoute(type)
+        assert.equal(mode, 'through')
+        const run = { ...models.defaultRunOptions(mode), brakingDistanceM: 125, departureSectionLengthM: 850,
+            brakingMaxSpeedKmh: 60, departureSectionMaxSpeedKmh: 90 }
+        const input = profile(), before = structuredClone(input)
+        const request = buildTractionApiRequest(input, models.defaultTrainParameters(), models.defaultSignalParameters(), run)
+        assert.equal(request.options.initialSpeedKmh, 40)
+        assert.equal(request.options.finalSpeedKmh, 40)
+        assert.equal(request.options.brakingDistanceM, 125)
+        assert.equal(request.options.departureSectionLengthM, 850)
+        assert.equal(request.options.brakingMaxSpeedKmh, 60)
+        assert.equal(request.options.departureSectionMaxSpeedKmh, 90)
+        assert.equal(request.profile.lengthM, 1000, 'the server receives original station coordinates')
+        assert.deepEqual(input, before)
+    }
+})
+
 test('request snapshot preserves engineering units, all missing inputs and circuit-boundary flags', () => {
     const train = models.defaultTrainParameters(), run = models.defaultRunOptions()
     run.stops.push({ positionM: 333.3, dwellS: 42 })

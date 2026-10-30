@@ -140,6 +140,32 @@ test('through routes reserve from setting using separate start and end event ref
     assert.deepEqual(f, before, 'preview and conversion preserve the saved physical events')
 })
 
+test('a standalone Through route reserves all station circuits from setting and excludes the synthetic departure circuit from writeback', () => {
+    const f = fixture()
+    f.routes = [{ id: 'T', type: 'Through', startNodeID: 'N0', endNodeID: 'N2', linkList: 'L1,L2', cellList: 'A,B,C' }]
+    f.profile.routeIds = ['T']
+    const extension = departureSectionCell(f.profile, 100)
+    Object.assign(f.result, { approachDistanceM: 50, departureSectionLengthM: 100, lengthM: 350 })
+    f.result.samples = [0, 50, 250, 350].map(positionM => ({ positionM, timeS: 18 + positionM / 10, speedKmh: 36, limitKmh: 80 }))
+    f.result.cellOccupancies = [...f.profile.cells, extension].map(cell => ({ ...cell,
+        startM: cell.startM + 50, endM: cell.endM + 50,
+        entryTimeS: 18 + (cell.startM + 50) / 10,
+        exitTimeS: 18 + (cell.endM + 60) / 10,
+        releaseTimeS: 23 + (cell.endM + 60) / 10 }))
+    const [update] = calculate(f)
+    assert.equal(update.routeID, 'T')
+    assert.equal(update.startTimeS, 23, 'station entrance follows preparation and braking approach')
+    assert.equal(update.endTimeS, 43, 'movement endpoint is the opposite entrance signal, before the first departure circuit ends')
+    assert.deepEqual(update.times.map(time => time.cellID), ['A', 'B', 'C'])
+    for (const time of update.times) {
+        const occupancy = f.result.cellOccupancies.find(cell => cell.id === `${time.cellID}@1`)
+        assert.equal(update.startTimeS + time.startOccupationShift, 0)
+        assert.equal(update.endTimeS + time.endOccupationShift, occupancy.releaseTimeS)
+        assert.equal(cellTotalOccupancyInterval(f.result, occupancy, defaultSignalParameters()).startTimeS, 0)
+    }
+    assert.equal(cellTotalOccupancyInterval(f.result, f.result.cellOccupancies.at(-1), defaultSignalParameters()).endTimeS, 59)
+})
+
 test('through reservation with zero preparation still starts at route setting', () => {
     const f = fixture()
     f.result.motionStartS = 0

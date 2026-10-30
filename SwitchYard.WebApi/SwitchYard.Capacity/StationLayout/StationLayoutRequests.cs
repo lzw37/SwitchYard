@@ -189,6 +189,8 @@ namespace SwitchYard.Capacity
 
     public sealed class StationRouteSearchResult
     {
+        public string Type { get; set; } = string.Empty;
+
         public string Direction { get; set; } = string.Empty;
 
         public List<string> NodeIds { get; set; } = new();

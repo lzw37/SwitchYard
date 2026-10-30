@@ -232,6 +232,8 @@ Capacity train, movement, and process templates belong to the **station scheme's
 
 A process train's `trainprocesssnapshot` is keyed by instance, scheme, plan, and train. It stores the source template ID and revision, complete process copy, origin in seconds, activity-to-movement mapping, event times, `SelectedRouteIDs`, and execution precedence. Dwelling activities now reference real StationRoute records. `SelectedTrackIDs` and temporary dwelling resources in older reviews describe an earlier implementation.
 
+Through routes use `stationroute.Type="Through"` and process activity `type="Through"`, with distinct home-signal boundaries. Route writes validate both endpoints and the complete connecting path. `TrainTypes` uses `PassengerTrain` and `FreightTrain`, as for arrivals and departures; existing text columns require no new type column. Search results include a string `type`, and generic scheme/process copying and import/export preserve it. Traction uses lowercase mode `through`, applying both the entry braking distance and exit `departureSectionLengthM` while retaining the original station route event boundaries.
+
 Base schemas are in [Database](../../SwitchYard.WebApi/SwitchYard.Service/Database). Further schema and legacy data changes are handled by [OperationPlanSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationPlanSchemaMigration.cs), [StationLayoutSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/StationLayout/StationLayoutSchemaMigration.cs), and [OperationProcessRouteMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessRouteMigration.cs). Running only the base SQL does not complete every upgrade. See [deployment and operations](08-deployment-operations.md) for migration and rollback.
 
 ## Deletion and related data
@@ -249,7 +251,7 @@ The application primarily maintains relationships using transactions and scoped 
 | Delete a sketch scheme | Removes the scheme and facilities, routes, workflows, and settings within its JSON; requires the matching revision |
 | Delete a user | The current user deletion service deletes the user record; it is not a cascade across business data in all three databases |
 
-Capacity instance “copy” currently copies instance metadata, not all child schemes and plans. Use the appropriate scheme or plan copy function when duplicating those objects. Hump instances have a dedicated copy service; the scope of “copy” differs across modules.
+Capacity instance copy uses `CapacityInstanceCopyService` to duplicate all project data in one transaction, including layouts, templates, plans, analysis, traction, solve records, and logs. Object IDs are reassigned by entity type and ownership scope; relational references, JSON dictionary keys and values, and composite segment references are remapped together, preventing collisions between reused legacy short IDs. Active solve jobs become drafts and appear in the job list immediately after commit; account-level solver preset references are retained. Any failure rolls back the entire copy, leaving no empty project or partial child data.
 
 Check ownership before deletion and back up or copy usable schemes when needed. If an analysis becomes empty after editing or deleting data, check whether related results were invalidated and need recalculation. [hump-orphan-cleanup.sql](../../SwitchYard.WebApi/SwitchYard.Service/Database/hump-orphan-cleanup.sql) is an administrator maintenance tool for historical orphan data, not an ordinary user workflow.
 

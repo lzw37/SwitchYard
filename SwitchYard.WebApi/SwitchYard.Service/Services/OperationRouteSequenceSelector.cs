@@ -20,7 +20,7 @@ public static class OperationRouteSequenceSelector
         for (var index = viable.Count - 2; index >= 0; index--)
             viable[index].RemoveAll(route => !viable[index + 1].Any(next => Connects(route, next)));
         if (viable.Any(choices => choices.Count == 0))
-            throw new ArgumentException("作业模板的备选进路无法连续衔接，请检查接车、停留和发车进路。");
+            throw new ArgumentException("作业模板的备选进路无法连续衔接，请检查各作业进路的起终点。");
         var selected = new List<ProcessCatalogRoute>();
         foreach (var choices in viable)
             selected.Add(choices.First(route => selected.Count == 0 || Connects(selected[^1], route)));

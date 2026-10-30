@@ -232,6 +232,8 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 
 过程列车的 `trainprocesssnapshot` 使用实例、方案、计划和列车联合定位，保存源模板 ID 与版本、完整过程副本、基准秒数、活动到移动映射、事件时刻、`SelectedRouteIDs` 及执行次序。当前停留活动同样引用真实 StationRoute，旧审阅记录中的 `SelectedTrackIDs` 和临时停留资源是历史实现。
 
+通过进路使用 `stationroute.Type="Through"`，对应过程活动 `type="Through"`；其起终点为不同的进站信号机边界。进路写接口同时校验两端及完整连接路径。`TrainTypes` 使用 `PassengerTrain`、`FreightTrain`，与接发车一致；既有表的文本类型列即可保存，无需新增类型列。搜索结果提供字符串 `type`，站场及过程的通用复制、导入导出保留该值。牵引运行方式使用小写 `through`，同时应用入口制动距离与出口 `departureSectionLengthM`，保留原站内进路事件边界。
+
 数据库基础结构在 [Database](../../SwitchYard.WebApi/SwitchYard.Service/Database) 下；后续结构和旧数据转换还由 [OperationPlanSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationPlanSchemaMigration.cs)、[StationLayoutSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/StationLayout/StationLayoutSchemaMigration.cs) 和 [OperationProcessRouteMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessRouteMigration.cs) 管理。只执行基础 SQL 不等同于完成全部升级。迁移与回滚见[部署与运维](08-deployment-operations.md)。
 
 ## 删除与关联数据维护
@@ -249,7 +251,7 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 | 删除布置图方案 | 删除该方案及其 JSON 内部设施、进路、流程和设置；需匹配 revision |
 | 删除用户 | 当前用户删除服务只删除用户记录，不代表跨三库业务资料已级联删除 |
 
-能力实例的“复制”当前复制的是实例元信息，并不会复制其全部子方案与计划。需要复制具体布局或计划时使用对应的方案、计划复制功能。驼峰实例复制有专门的复制服务，不能假设各模块“复制”的范围完全一致。
+能力实例“复制”通过 `CapacityInstanceCopyService` 在单一事务内复制全部项目数据，包括站场、模板、计划、分析、牵引与求解记录及日志。内部对象按类型和所属范围重新分配 ID，关系字段、JSON 字典键值及复合区段引用同步转换，避免历史数据中相同短 ID 相互混淆。正在执行的求解任务复制为草稿，提交后立即进入任务列表；账号级求解预设保留引用。任一步骤失败均回滚，不保留空项目或不完整子数据。
 
 删除前应确认对象归属，必要时先备份或复制可用方案。删除或修改后出现空分析结果，先检查是否已按关联规则失效并需要重新计算。历史遗留孤立数据的清理 SQL 位于 [hump-orphan-cleanup.sql](../../SwitchYard.WebApi/SwitchYard.Service/Database/hump-orphan-cleanup.sql)；它是管理员维护工具，不是普通用户操作步骤。
 

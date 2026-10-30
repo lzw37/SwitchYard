@@ -71,12 +71,12 @@ public sealed class CellOccupancyImportBuilder
                     || rows.Any(r => mappings[r.SourceCell] == id && IsTrack(r.SourceCell))).ToList();
                 // A single-cell Dw movement identifies its platform even when the station uses a custom name.
                 if (type == "Dwelling" && wanted.Count == 1) tracks = wanted.ToList();
-                if (tracks.Count != 1 || (type == "Dwelling" && wanted.Count != 1))
+                if (type != "Through" && (tracks.Count != 1 || (type == "Dwelling" && wanted.Count != 1)))
                 {
                     preview.Errors.Add($"{label} 必须能确定唯一股道；Dw 停留作业必须仅占用一条股道。");
                     continue;
                 }
-                var track = tracks[0];
+                var track = tracks.FirstOrDefault() ?? "";
                 var key = type + "|" + string.Join(",", wanted.OrderBy(x => x, StringComparer.Ordinal));
                 if (!pathCache.TryGetValue(key, out var path))
                 {
@@ -87,7 +87,10 @@ public sealed class CellOccupancyImportBuilder
                 if (path == null) continue;
                 // Departure locking can precede actual departure. Anchor to the platform-cell entry,
                 // retaining earlier throat occupation as a negative offset, exactly as in the CSV.
-                var start = type == "Departure" ? rows.Single(r => mappings[r.SourceCell] == track).Start : rows.Max(r => r.Start);
+                // A through movement has no platform arrival/departure event to anchor it.
+                // Use the first recorded reservation; offsets still reproduce every CSV interval.
+                var start = type == "Through" ? rows.Min(r => r.Start)
+                    : type == "Departure" ? rows.Single(r => mappings[r.SourceCell] == track).Start : rows.Max(r => r.Start);
                 var end = rows.Max(r => r.End);
                 if (end < start) { preview.Errors.Add($"{label} 结束时刻早于作业开始时刻。"); continue; }
                 if (previousEnd.HasValue && start < previousEnd.Value)
@@ -112,7 +115,9 @@ public sealed class CellOccupancyImportBuilder
                         var suffix = 0;
                         while (occupiedRouteIds.Contains(routeId)) routeId = "CO_" + Hash(signature + "|" + ++suffix)[..32];
                         occupiedRouteIds.Add(routeId);
-                        route = topology.MakeRoute(routeId, type, path, $"CellOccupancy导入·{topology.Cells[track].Name}·{TypeLabel(type)}");
+                        var location = type == "Through"
+                            ? $"{path.Nodes[0]}→{path.Nodes[^1]}" : topology.Cells[track].Name;
+                        route = topology.MakeRoute(routeId, type, path, $"CellOccupancy导入·{location}·{TypeLabel(type)}");
                         result.NewRoutes.Add(route);
                         foreach (var shift in shifts)
                         {
@@ -254,8 +259,8 @@ public sealed class CellOccupancyImportBuilder
                 || fields.Take(4).Any(f => f.Any(char.IsControl)))
             { errors.Add($"CSV 第 {line} 行标识符过长或含控制字符。"); continue; }
             var type = NormalizeType(fields[2]);
-            if (type is not ("Arrival" or "Departure" or "Dwelling"))
-            { errors.Add($"CSV 第 {line} 行 MovementType 必须为 Arr、Dep 或 Dw。"); continue; }
+            if (type is not ("Arrival" or "Departure" or "Through" or "Dwelling"))
+            { errors.Add($"CSV 第 {line} 行 MovementType 必须为 Arr、Dep、Through（通过）或 Dw。"); continue; }
             if (!TryTime(fields[4], out var start) || !TryTime(fields[5], out var end))
             { errors.Add($"CSV 第 {line} 行时间必须为同一天的 HH:mm:ss 整秒时刻；不支持小数秒或跨日。"); continue; }
             if (end < start) { errors.Add($"CSV 第 {line} 行结束时间早于开始时间，不支持隐式跨日。"); continue; }
@@ -313,8 +318,9 @@ public sealed class CellOccupancyImportBuilder
     }
 
     private static string NormalizeType(string? type) => (type ?? "").Trim().ToLowerInvariant() switch
-    { "arr" or "arrival" => "Arrival", "dep" or "departure" => "Departure", "dw" or "dwelling" => "Dwelling", _ => "" };
-    private static string TypeLabel(string type) => type == "Arrival" ? "接车" : type == "Departure" ? "发车" : "停留";
+    { "arr" or "arrival" => "Arrival", "dep" or "departure" => "Departure",
+        "through" or "pass" or "通过" or "通过进路" => "Through", "dw" or "dwelling" => "Dwelling", _ => "" };
+    private static string TypeLabel(string type) => type == "Arrival" ? "接车" : type == "Departure" ? "发车" : type == "Through" ? "通过" : "停留";
     private static long MovementOrder(string value) => long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var number) ? number : long.MaxValue;
     private static bool IsTrack(string value) => Regex.IsMatch(value.Trim(), "^(?:[0-9]+|[IVXLCDMⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩ]+)G$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     private static HashSet<string> SwitchNumbers(string value) => Regex.Matches(value, "[0-9]+").Select(m => m.Value.TrimStart('0')).ToHashSet(StringComparer.Ordinal);
@@ -430,7 +436,11 @@ public sealed class CellOccupancyImportBuilder
             {
                 var p = ReadPath(new CellOccupancyRoute { NodeList = JsonSerializer.Serialize(n), LinkList = JsonSerializer.Serialize(l) });
                 if (p == null || !p.Cells.ToHashSet().SetEquals(wanted) || !DirectionMatches(p, track, type)) return;
-                if (endpoints.Count > 0 && (!endpoints.Contains(n[0]) || !endpoints.Contains(n[^1]))) return;
+                if (type == "Through")
+                {
+                    if (!IsStationBoundary(n[0]) || !IsStationBoundary(n[^1])) return;
+                }
+                else if (endpoints.Count > 0 && (!endpoints.Contains(n[0]) || !endpoints.Contains(n[^1]))) return;
                 // A stationary Dw path has no travel direction. Deduplicate its reverse while
                 // retaining the stored route's orientation so a compatible existing route is reused.
                 var reverseKey = type == "Dwelling" && string.CompareOrdinal(n[0], n[^1]) > 0;
@@ -457,7 +467,7 @@ public sealed class CellOccupancyImportBuilder
             {
                 var allowed = links.Keys.Where(id => owners.TryGetValue(id, out var cells) && cells.Count == 1 && wanted.Contains(cells[0])).ToHashSet();
                 var starts = allowed.SelectMany(id => new[] { links[id].FromNodeID, links[id].ToNodeID }).Distinct()
-                    .Where(n => endpoints.Count == 0 || endpoints.Contains(n)).OrderBy(n => n, StringComparer.Ordinal).ToList();
+                    .Where(n => type == "Through" ? IsStationBoundary(n) : endpoints.Count == 0 || endpoints.Contains(n)).OrderBy(n => n, StringComparer.Ordinal).ToList();
                 var explored = 0;
                 foreach (var first in starts)
                 {
@@ -543,7 +553,15 @@ public sealed class CellOccupancyImportBuilder
             SwitchList = JsonSerializer.Serialize(path.Nodes.SelectMany(n => catalog.Switches.Where(s => s.BindingNodeID == n).Select(s => s.ID)).Distinct()),
             SignalList = JsonSerializer.Serialize(path.Nodes.SelectMany(n => catalog.Signals.Where(s => s.BindingNodeID == n).Select(s => s.ID)).Distinct())
         };
-        private static bool DirectionMatches(Path path, string track, string type) => type == "Arrival" ? path.Cells[^1] == track
+        private bool IsStationBoundary(string nodeID)
+        {
+            var configured = catalog.RouteEnds.FirstOrDefault(e => e.BindingNodeID == nodeID);
+            if (!string.IsNullOrWhiteSpace(configured?.Type))
+                return SwitchYard.Capacity.StationRouteTypeRules.IsStationBoundary(configured.Type);
+            return catalog.Signals.Any(s => s.BindingNodeID == nodeID
+                && SwitchYard.Capacity.StationRouteTypeRules.IsHomeSignal(s.Type));
+        }
+        private static bool DirectionMatches(Path path, string track, string type) => type == "Through" ? true : type == "Arrival" ? path.Cells[^1] == track
             : type == "Departure" ? path.Cells[0] == track : path.Cells.Count == 1 && path.Cells[0] == track;
         private static bool Connects(CellOccupancyLink link, string a, string b) => (link.FromNodeID == a && link.ToNodeID == b) || (link.FromNodeID == b && link.ToNodeID == a);
         private static string Other(CellOccupancyLink link, string node) => link.FromNodeID == node ? link.ToNodeID : link.FromNodeID;

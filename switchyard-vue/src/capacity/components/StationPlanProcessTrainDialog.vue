@@ -215,6 +215,7 @@ function handleDialogClose(done: () => void) {
 .process-train-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .process-type-arrival { --el-tag-text-color: #3374c8; --el-tag-border-color: #a4c5ee; --el-tag-bg-color: #edf5ff; }
 .process-type-departure { --el-tag-text-color: #268263; --el-tag-border-color: #a5d6bf; --el-tag-bg-color: #eef9f4; }
+.process-type-through { --el-tag-text-color: #0891b2; --el-tag-border-color: #67c8d9; --el-tag-bg-color: #ecfeff; }
 .process-type-shunting { --el-tag-text-color: #ad7b24; --el-tag-border-color: #e7c992; --el-tag-bg-color: #fff7e9; }
 .process-type-locomotive { --el-tag-text-color: #8360c1; --el-tag-border-color: #c6b6eb; --el-tag-bg-color: #f4f0ff; }
 .process-type-dwelling { --el-tag-text-color: #657e98; --el-tag-border-color: #b9c8d8; --el-tag-bg-color: #f0f5fa; }

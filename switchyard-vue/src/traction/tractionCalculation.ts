@@ -125,7 +125,8 @@ export function defaultRunOptions(mode: TractionMode = 'arrival'): TractionRunOp
 /** Select a new route's movement default without changing existing saved records. */
 export function tractionModeForRoute(type: string, hasContinuation = false): TractionMode {
     if (hasContinuation) return 'through'
-    const normalized = type.trim().toLowerCase()
+    const normalized = type.replace(/\s+/g, '').toLowerCase()
+    if (['through', 'pass', '通过', '通过进路'].includes(normalized)) return 'through'
     if (['dep', 'departure', '发车', '发车进路'].includes(normalized)) return 'departure'
     if (['arr', 'arrival', '接车', '接车进路'].includes(normalized)) return 'arrival'
     if (['shunt', 'shunting', '调车', '调车进路'].includes(normalized)) return 'shunting'

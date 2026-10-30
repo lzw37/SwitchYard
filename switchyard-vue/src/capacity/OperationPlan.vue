@@ -2099,7 +2099,7 @@ import StationPlanProcessTrainDialog from './components/StationPlanProcessTrainD
 import { createProcessTrainSelections, validateProcessTrainSelections, type ProcessTrainActivitySelection, type ProcessTrainCreationForm } from './components/processTrainCreation'
 import { createStationPlanDraftMovements, rematchStationPlanDraftMovement, canConfirmStationPlanDraft, parseStationPlanDraftTime,
     type StationPlanDraftMovement, type StationPlanDraftPoint } from './components/stationPlanCreation'
-import { buildStationPlanAxisGroups, buildStationPlanTrains, resolveStationPlanMovementRouteID, stationPlanDomain, stationPlanTimeLabel, type StationPlanAxisRow, type StationPlanMovement, type StationPlanSegmentEdit, type StationPlanTrack, type StationPlanTrackEdit } from './components/stationPlanView'
+import { buildStationPlanAxisGroups, buildStationPlanTrains, includeStationPlanThroughRows, resolveStationPlanMovementRouteID, stationPlanDomain, stationPlanTimeLabel, type StationPlanAxisRow, type StationPlanMovement, type StationPlanSegmentEdit, type StationPlanTrack, type StationPlanTrackEdit } from './components/stationPlanView'
 import { editStationPlanSegment, editStationPlanTrack, StationPlanEditingError, StationPlanTrackEditingError } from './components/stationPlanEditing'
 import { alignStationPlanEvents, StationPlanAlignmentError } from './components/stationPlanAlignment'
 import { operationPlanCellTracks, resolveOperationPlanTrackSource, planOperationPlanTrackEdit, OperationPlanTrackEditingError, type OperationPlanTrackSource } from './components/operationPlanTrackEditing'
@@ -2971,8 +2971,8 @@ async function exportCapacityReport() {
         const activeFigure = stationPlanViewRef.value?.exportReportFigure(stationPlanCharts.value.find(chart => chart.chartID === activeStationPlanChartID.value)?.chartName || '', planLabels)
         const charts = stationPlanChartsConfigured.value ? stationPlanCharts.value.map(chart => {
             const selected = new Set(chart.endpointNodeIDs)
-            const rows = buildStationPlanAxisGroups(stationPlanNodeOptions.value, stationPlanTracks.value, chart.endpointNodeIDs)
-                .filter(row => stationPlanRowNodeIDs(row).some(id => selected.has(id)))
+            const available = buildStationPlanAxisGroups(stationPlanNodeOptions.value, stationPlanTracks.value, chart.endpointNodeIDs)
+            const rows = includeStationPlanThroughRows(available.filter(row => stationPlanRowNodeIDs(row).some(id => selected.has(id))), available, stationPlanTrains.value)
             return { name: chart.chartName, rows, chartID: chart.chartID }
         }) : [{ name: stationPlanCharts.value[0]?.chartName || t('operationPlan.stationPlanCharts.defaultName'), rows: stationPlanRows.value, chartID: activeStationPlanChartID.value }]
         // Copy before the first await. Editing the screen during generation cannot change this report.
@@ -3427,7 +3427,8 @@ function isStationPlanRowUsed(row: StationPlanAxisRow) {
 }
 const stationPlanRows = computed<StationPlanAxisRow[]>(() => {
     const selected = new Set(stationPlanSettings.value.nodeIDs || [])
-    return stationPlanAxisOptions.value.filter(row => (!stationPlanChartsConfigured.value && isStationPlanRowUsed(row)) || stationPlanRowNodeIDs(row).some(id => selected.has(id)))
+    const available = stationPlanAxisOptions.value
+    return includeStationPlanThroughRows(available.filter(row => (!stationPlanChartsConfigured.value && isStationPlanRowUsed(row)) || stationPlanRowNodeIDs(row).some(id => selected.has(id))), available, stationPlanTrains.value)
 })
 const stationPlanAxisDraft = computed(() => {
     const order = new Map(stationPlanAxisOrderDraft.value.map((key, index) => [key, index]))
@@ -3500,6 +3501,7 @@ const stationPlanMovements = computed(() => trainOperationPlanMovements.value.fl
 const stationPlanEditRoutes = computed(() => stationRouteOptions.value.map(route => ({
     id: route.id, name: route.name, type: route.type, cellIDs: parseRouteReferenceList(route.cellList),
     linkIDs: route.linkList?.trim() ? parseRouteReferenceList(route.linkList) : undefined,
+    nodeIDs: route.nodeList?.trim() ? parseRouteReferenceList(route.nodeList) : undefined,
     startNodeID: route.startNodeID, endNodeID: route.endNodeID,
 })))
 const stationPlanDwellingMovementIDs = computed<Record<string, string[]>>(() => Object.fromEntries(trainProcessConstraints.value.map(snapshot => [
@@ -3525,9 +3527,12 @@ const stationPlanTrains = computed(() => {
     return buildStationPlanTrains(ids.map(id => ({ id, label: trainOperationPlanTrainMap.value.get(id)?.trainNumber || id,
         trainType: trainOperationPlanTrainMap.value.get(id)?.trainType || '',
         color: getOperationPlanChartTrainColor(id), movementOrder: movementOrder.get(id) || [] })),
-        movements, stationPlanEditRoutes.value, trainProcessConstraints.value)
+        movements, stationPlanEditRoutes.value, trainProcessConstraints.value, stationPlanTracks.value)
 })
-const stationPlanUsedNodeIDs = computed(() => new Set(stationPlanTrains.value.flatMap(train => train.visits.map(visit => visit.rowKey.slice(5)))))
+const stationPlanUsedNodeIDs = computed(() => new Set(stationPlanTrains.value.flatMap(train => [
+    ...train.visits.map(visit => visit.rowKey.slice(5)),
+    ...Object.values(train.throughTracks || {}).flatMap(tracks => tracks.flatMap(track => [track.startNodeID, track.endNodeID])),
+])))
 const stationPlanUnresolvedMovements = computed(() => {
     const drawn = new Set(stationPlanTrains.value.flatMap(train => train.visits.map(visit => `${train.id}\0${visit.movementID}`)))
     return trainOperationPlanMovements.value.filter(movement => !movement.isDraft && !drawn.has(`${movement.trainID}\0${movement.movementID}`))
@@ -5803,6 +5808,7 @@ function getStationRouteHighlightColor(type: string) {
     const normalizedType = normalizeStationRouteType(type)
     if (normalizedType === 'arrival' || normalizedType === '接车' || normalizedType === '接车进路') return '#ef4444'
     if (normalizedType === 'departure' || normalizedType === '发车' || normalizedType === '发车进路') return '#2563eb'
+    if (['through', 'pass', '通过', '通过进路'].includes(normalizedType)) return '#0891b2'
     if (
         normalizedType === 'locomotive' ||
         normalizedType === '机车出入段' ||

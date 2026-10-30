@@ -15,15 +15,18 @@ namespace SwitchYard.Service.Controllers
         private readonly ILogger<CapacityController> _logger;
         private readonly SnowflakeIdGenerator _snowflakeIdGenerator;
         private readonly UserService _userService;
+        private readonly CapacitySolveJobService? _solveJobs;
 
         public CapacityController(
             ILogger<CapacityController> logger,
             SnowflakeIdGenerator snowflakeIdGenerator,
-            UserService userService)
+            UserService userService,
+            CapacitySolveJobService? solveJobs = null)
         {
             _logger = logger;
             _snowflakeIdGenerator = snowflakeIdGenerator;
             _userService = userService;
+            _solveJobs = solveJobs;
         }
 
         [HttpGet]
@@ -220,21 +223,11 @@ namespace SwitchYard.Service.Controllers
                     IsActive = NormalizeIsActive(sourceInstance.IsActive)
                 };
 
-                var result = dbConnector.ExecuteNonQuery(
-                    "INSERT INTO capacityinstance (ID, Name, Owner, CreatedDate, IsActive) VALUES (@ID, @Name, @Owner, @CreatedDate, @IsActive)",
-                    copiedInstance);
-
-                if (result > 0)
-                {
-                    _logger.LogInformation(
-                        "Copied CapacityInstance from {SourceInstanceID} to {TargetInstanceID}.",
-                        sourceInstanceID,
-                        copiedInstance.ID);
-                    return Ok(copiedInstance);
-                }
-
-                _logger.LogWarning("Failed to copy CapacityInstance from {SourceInstanceID}.", sourceInstanceID);
-                return StatusCode(500, "Failed to copy instance.");
+                var jobs = new CapacityInstanceCopyService(dbConnector, _snowflakeIdGenerator)
+                    .Copy(sourceInstanceID, copiedInstance, sourceInstance.Owner);
+                _solveJobs?.RegisterCopiedJobs(jobs);
+                _logger.LogInformation("Copied complete CapacityInstance from {SourceInstanceID} to {TargetInstanceID}.", sourceInstanceID, copiedInstance.ID);
+                return Ok(copiedInstance);
             }
             catch (Exception ex)
             {
@@ -269,25 +262,23 @@ namespace SwitchYard.Service.Controllers
                 var dbConnector = GetCapacityDbConnector();
                 var trimmedName = instance.Name.Trim();
                 var normalizedIsActive = NormalizeIsActive(instance.IsActive);
-
-                int result;
-                if (isAdmin)
+                if (GetCapacityInstanceById(dbConnector, instance.ID) is null)
                 {
-                    if (!TryNormalizeOwnerForPersistence(instance.Owner, out var normalizedOwner, out var ownerError))
-                    {
-                        return BadRequest(ownerError);
-                    }
-
-                    result = dbConnector.ExecuteNonQuery(
-                        "UPDATE capacityinstance SET Name = @Name, Owner = @Owner, IsActive = @IsActive WHERE ID = @ID",
-                        new { Name = trimmedName, Owner = normalizedOwner, IsActive = normalizedIsActive, ID = instance.ID });
+                    return NotFound("Instance not found.");
                 }
-                else
+                // Older non-admin clients omitted Owner when editing only the name/status.
+                var ownerInput = instance.Owner ?? (isAdmin ? null : username);
+                if (!TryNormalizeOwnerForPersistence(ownerInput, out var normalizedOwner, out var ownerError))
                 {
-                    result = dbConnector.ExecuteNonQuery(
-                        "UPDATE capacityinstance SET Name = @Name, IsActive = @IsActive WHERE ID = @ID AND Owner = @Owner",
-                        new { Name = trimmedName, IsActive = normalizedIsActive, ID = instance.ID, Owner = username });
+                    return BadRequest(ownerError);
                 }
+
+                // Recheck the current owner in the write itself: a stale editor cannot take
+                // a project back after another request has transferred it.
+                var result = dbConnector.ExecuteNonQuery(
+                    "UPDATE capacityinstance SET Name = @Name, Owner = @Owner, IsActive = @IsActive WHERE ID = @ID"
+                        + (isAdmin ? "" : " AND Owner = @CurrentOwner"),
+                    new { Name = trimmedName, Owner = normalizedOwner, IsActive = normalizedIsActive, ID = instance.ID, CurrentOwner = username });
 
                 if (result > 0)
                 {
@@ -296,7 +287,7 @@ namespace SwitchYard.Service.Controllers
                 }
 
                 _logger.LogWarning("Failed to update CapacityInstance with ID {InstanceID}.", instance.ID);
-                return StatusCode(500, "Failed to update instance.");
+                return Conflict("Instance changed. Reload before editing.");
             }
             catch (Exception ex)
             {

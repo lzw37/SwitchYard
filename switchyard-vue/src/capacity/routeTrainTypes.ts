@@ -10,7 +10,7 @@ export interface RouteTrainTypeTrack {
 
 export function allowedRouteTrainTypes(routeType: string): RouteTrainType[] {
     const type = routeType.replace(/\s+/g, '').toLowerCase()
-    return ['arrival', 'arr', '接车', '接车进路', 'departure', 'dep', '发车', '发车进路'].includes(type)
+    return ['arrival', 'arr', '接车', '接车进路', 'departure', 'dep', '发车', '发车进路', 'through', 'pass', '通过', '通过进路'].includes(type)
         ? ['PassengerTrain', 'FreightTrain']
         : ['PassengerCar', 'FreightCar']
 }
@@ -53,7 +53,7 @@ export function inferRouteTrainTypes(
     const routeLinks = new Set(linkIds.map(id => id.trim()).filter(Boolean))
     if (!routeLinks.size) return null
 
-    if (['arrival', 'arr', '接车', '接车进路'].includes(type)) {
+    if (['arrival', 'arr', '接车', '接车进路', 'through', 'pass', '通过', '通过进路'].includes(type)) {
         const categories = tracks
             .filter(track => track.name.trim() && routeLinks.has(track.id))
             .map(trackTrainTypes)

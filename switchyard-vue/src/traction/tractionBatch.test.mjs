@@ -114,6 +114,28 @@ test('existing route parameters load as isolated drafts and line edits preserve 
     assert.deepEqual(tractionBatchIssues(context, job.workspace), [])
 })
 
+test('a standalone Through route is calculated and reloaded with both extension parameters', async t => {
+    const context = fixture()
+    context.routes[0].type = 'Through'
+    Object.assign(context.seed.settings.run, { brakingDistanceM: 125, departureSectionLengthM: 850,
+        brakingMaxSpeedKmh: 60, departureSectionMaxSpeedKmh: 90 })
+    const server = mockServer(t, context)
+    const candidate = tractionBatchCandidates(context.routes, [])[0]
+    const job = await loadTractionBatchJob(context, candidate)
+    assert.equal(job.workspace.settings.run.mode, 'through')
+    assert.equal(job.workspace.settings.continuationId, '')
+    assert.deepEqual(tractionBatchIssues(context, job.workspace), [])
+    await runTractionBatch(context, [job], () => false)
+    assert.equal(job.status, 'success')
+    const request = server.calls.find(call => call.url.endsWith('/calculate')).body.request
+    assert.equal(request.options.mode, 'through')
+    assert.equal(request.options.brakingDistanceM, 125)
+    assert.equal(request.options.departureSectionLengthM, 850)
+    assert.equal(request.profile.lengthM, 100)
+    const reloaded = await loadTractionBatchJob(context, { ...candidate, record: { id: job.caseId } })
+    assert.deepEqual(reloaded.workspace.settings.run, job.workspace.settings.run)
+})
+
 test('common train selection uses the project library and preserves route-specific stops and geometry', () => {
     const context = fixture(), target = clone(context.seed), common = clone(context.seed)
     target.settings.run = { ...defaultRunOptions('arrival'), stops: [{ positionM:25,dwellS:7 }] }

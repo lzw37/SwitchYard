@@ -156,7 +156,7 @@ public partial class OperationPlanController
             Nodes = LoadCellImportRows<CellOccupancyNode>(db, "node", "ID", scope, locking, false),
             Switches = LoadCellImportRows<CellOccupancyBoundItem>(db, "switch", "ID", scope, locking, false),
             Signals = LoadCellImportRows<CellOccupancyBoundItem>(db, "signal", "ID", scope, locking, false),
-            RouteEnds = db.Query<CellOccupancyBoundItem>($"SELECT ID, ID AS Name, BindingNodeID FROM stationrouteend WHERE {CellImportStationFilter} ORDER BY ID{suffix}", scope) ?? new(),
+            RouteEnds = db.Query<CellOccupancyBoundItem>($"SELECT ID, ID AS Name, BindingNodeID, Type FROM stationrouteend WHERE {CellImportStationFilter} ORDER BY ID{suffix}", scope) ?? new(),
             Routes = LoadCellImportRows<CellOccupancyRoute>(db, "stationroute", "ID", scope, locking, false),
             RouteTimes = LoadCellImportRows<CellOccupancyRouteTime>(db, "stationroutetime", "RouteID,TrainTypeID,CellID", scope, locking, false).Where(row => (row.CalculationParameterSetID ?? "default") == parameterSetID).ToList()
         };

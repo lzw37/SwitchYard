@@ -235,7 +235,8 @@ namespace SwitchYard.Service.Controllers
                         return BadRequest($"End node {request.EndNodeId} does not exist.");
                     }
 
-                    var routeSearcher = new StationRouteSearcher(nodes, links);
+                    var routeEnds = LoadStationRouteEnds(dbConnector, normalizedInstanceID, normalizedStationSchemeID);
+                    var routeSearcher = new StationRouteSearcher(nodes, links, routeEnds, signals);
                     var routes = routeSearcher.Search(startNode, endNode);
                     var response = new StationRouteSearchResponse
                     {
@@ -277,6 +278,7 @@ namespace SwitchYard.Service.Controllers
 
                             return new StationRouteSearchResult
                             {
+                                Type = route.Type.ToString(),
                                 Direction = route.Direction.ToString(),
                                 NodeIds = route.Nodes.Select(node => node.ID).ToList(),
                                 LinkIds = route.Links.Select(link => link.ID).ToList(),
@@ -477,6 +479,9 @@ namespace SwitchYard.Service.Controllers
 
                 var dwellingError = ValidateStationDwellingRoute(dbConnector, route);
                 if (dwellingError != null) return dwellingError;
+
+                var throughError = ValidateStationThroughRoute(dbConnector, route);
+                if (throughError != null) return throughError;
 
                 EnsureStationRouteDescription(dbConnector, route);
 
@@ -861,6 +866,9 @@ namespace SwitchYard.Service.Controllers
 
                 var dwellingError = ValidateStationDwellingRoute(dbConnector, route);
                 if (dwellingError != null) return dwellingError;
+
+                var throughError = ValidateStationThroughRoute(dbConnector, route);
+                if (throughError != null) return throughError;
 
                 EnsureStationRouteDescription(dbConnector, route);
 
@@ -2030,7 +2038,7 @@ namespace SwitchYard.Service.Controllers
                 InstanceID = instanceID,
                 StationSchemeID = stationSchemeID,
                 ID = id,
-                Type = NormalizeNullableRouteEndField(request.Type),
+                Type = NormalizeNullableRouteEndField(StationRouteTypeRules.Normalize(request.Type)),
                 TrainTypes = trainTypes,
                 Description = NormalizeNullableRouteEndField(request.Description),
                 NodeList = NormalizeNullableRouteEndField(request.NodeList),
@@ -2753,6 +2761,7 @@ namespace SwitchYard.Service.Controllers
             {
                 "ARRIVAL" => "接车",
                 "DEPARTURE" => "发车",
+                "THROUGH" => "通过",
                 "SHUNTING" => "调车",
                 "LOCOMOTIVE" => "机车出入段",
                 "DWELLING" => "停留",

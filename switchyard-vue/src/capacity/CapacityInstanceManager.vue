@@ -61,6 +61,10 @@
                 <el-form-item :label="t('capacityInstance.columns.name')" prop="name">
                     <el-input v-model="formData.name" :placeholder="t('capacityInstance.placeholder.name')" />
                 </el-form-item>
+                <el-form-item v-if="dialogMode === 'edit'" :label="t('capacityInstance.columns.owner')" prop="owner">
+                    <el-input v-model="formData.owner" :placeholder="t('capacityInstanceManagement.placeholder.owner')" />
+                    <div class="owner-hint">{{ t('capacityInstanceManagement.ownerHint') }}</div>
+                </el-form-item>
                 <el-form-item :label="t('capacityInstance.columns.isActive')" prop="isActive">
                     <el-switch
                         v-model="formData.isActive"
@@ -172,6 +176,7 @@ const rules = reactive<FormRules>({
         { required: true, message: t('capacityInstance.validation.nameRequired'), trigger: 'blur' },
         { min: 2, max: 100, message: t('capacityInstance.validation.nameLength'), trigger: 'blur' },
     ],
+    owner: [{ required: true, whitespace: true, message: t('capacityInstanceManagement.validation.ownerRequired'), trigger: 'blur' }],
 })
 
 const copyRules = reactive<FormRules>({
@@ -263,7 +268,7 @@ const openCopy = (row: CapacityInstance) => {
 }
 
 const handleSubmit = async () => {
-    if (!formRef.value) return
+    if (!formRef.value || saving.value) return
 
     try {
         await formRef.value.validate()
@@ -284,7 +289,7 @@ const handleSubmit = async () => {
 }
 
 const handleCopy = async () => {
-    if (!copyFormRef.value) return
+    if (!copyFormRef.value || copying.value) return
 
     try {
         await copyFormRef.value.validate()
@@ -298,7 +303,7 @@ const handleCopy = async () => {
             sourceInstanceID: copyForm.sourceInstanceID,
             newInstanceName: copyForm.newInstanceName.trim(),
             owner: copyForm.owner || authStore.username.trim(),
-        })
+        }, { timeout: 0 }) // Full copies can include large saved traction curves; await the transaction result.
 
         pagination.pageNumber = 1
         ElMessage.success(t('capacityInstanceManagement.messages.copySuccess', { id: response.data?.id || '-' }))
@@ -336,7 +341,7 @@ const editInstance = async () => {
         await axios.put('/Capacity/EditInstance', {
             id: formData.id,
             name: formData.name.trim(),
-            owner: formData.owner,
+            owner: formData.owner?.trim(),
             isActive: formData.isActive,
         })
         ElMessage.success(t('capacityInstance.messages.editSuccess'))
@@ -345,7 +350,11 @@ const editInstance = async () => {
         emit('instancesChanged')
     } catch (error: any) {
         console.error('Failed to edit capacity instance:', error)
-        ElMessage.error(t('capacityInstance.messages.editError'))
+        const reason = error.response?.data
+        ElMessage.error(t(reason === 'Owner does not exist.'
+            ? 'capacityInstanceManagement.validation.ownerNotFound'
+            : reason === 'Owner is required.' ? 'capacityInstanceManagement.validation.ownerRequired'
+                : 'capacityInstance.messages.editError'))
     }
 }
 
@@ -422,5 +431,12 @@ onMounted(() => {
 
 .copy-hint {
     margin-top: 8px;
+}
+
+.owner-hint {
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+    line-height: 1.5;
+    margin-top: 4px;
 }
 </style>

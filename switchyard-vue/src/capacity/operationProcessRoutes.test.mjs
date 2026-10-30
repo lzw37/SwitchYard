@@ -11,6 +11,28 @@ function fixture() {
     const stop = source.activities.find(activity => activity.type === 'Dwelling')
     return { catalog, source, stop }
 }
+
+test('through activities survive serialization, validate, expose both boundary nodes and select only through routes', () => {
+    const { source, catalog } = fixture()
+    const activity = source.activities[0]
+    activity.type = 'Through'; activity.name = '列车通过'; activity.routeList = ['RThrough']; activity.selectedRoute = 'RThrough'
+    source.activities = [activity]
+    source.events = source.events.filter(event => event.id === activity.startEvent || event.id === activity.endEvent)
+    source.events.forEach(event => { event.anchorList = []; event.selectedAnchor = null; event.nodeID = null })
+    source.anchors = []; source.routeAnchors = []; source.precedences = []
+    const saved = JSON.parse(JSON.stringify(source))
+    assert.deepEqual(validateTemplate(saved, catalog), [])
+    const nodes = deriveEventNodeLists(saved, catalog)
+    assert.deepEqual(nodes.get(activity.startEvent), ['N1'])
+    assert.deepEqual(nodes.get(activity.endEvent), ['N4'])
+    const selections = createProcessTrainSelections(saved, catalog)
+    assert.deepEqual(selections, [{ activityID: activity.id, routeID: 'RThrough' }])
+    assert.deepEqual(validateProcessTrainSelections(saved, catalog, selections), [])
+    assert.deepEqual(processTrainActivityRows(saved, catalog, selections)[0].routeOptions.map(route => route.id), ['RThrough'])
+    saved.activities[0].routeList = ['R1']; saved.activities[0].selectedRoute = 'R1'
+    assert.ok(validateTemplate(saved, catalog).some(message => message.includes('进路类型必须与活动类型一致')))
+    assert.ok(validateProcessTrainSelections(saved, catalog, [{ activityID: activity.id, routeID: 'R1' }]).length)
+})
 test('all five activity types use real routes and dwelling endpoints participate in event locations', () => {
     const { source, catalog, stop } = fixture()
     assert.deepEqual(validateTemplate(source, catalog), [])

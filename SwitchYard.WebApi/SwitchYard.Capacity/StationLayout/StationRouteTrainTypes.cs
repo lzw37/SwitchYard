@@ -12,8 +12,8 @@ public static class StationRouteTrainTypes
 
     public static string[] AllowedFor(string? routeType)
     {
-        var type = string.Concat((routeType ?? "").Where(c => !char.IsWhiteSpace(c))).ToLowerInvariant();
-        return type is "arrival" or "arr" or "接车" or "接车进路" or "departure" or "dep" or "发车" or "发车进路"
+        var type = StationRouteTypeRules.Normalize(routeType);
+        return type is "Arrival" or "Departure" or "Through"
             ? [PassengerTrain, FreightTrain]
             : [PassengerCar, FreightCar];
     }

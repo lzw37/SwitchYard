@@ -26,6 +26,7 @@ namespace SwitchYard.Capacity
         Shunting,
         Locomotive,
         Dwelling,
+        Through,
     }
 
     public enum RouteEndTypes
@@ -53,15 +54,21 @@ namespace SwitchYard.Capacity
 
         private readonly Dictionary<string, StationLinkRow> _stationLinkByID;
 
+        private readonly IReadOnlyCollection<StationRouteEndRow>? _routeEnds;
+        private readonly IReadOnlyCollection<StationSignalRow>? _signals;
+
         public List<DirectiveGraph> directiveGraphs { get; set; } = new();
 
-        public StationRouteSearcher(List<StationNodeRow> stationNodes, List<StationLinkRow> stationLinks) 
+        public StationRouteSearcher(List<StationNodeRow> stationNodes, List<StationLinkRow> stationLinks,
+            IReadOnlyCollection<StationRouteEndRow>? routeEnds = null, IReadOnlyCollection<StationSignalRow>? signals = null)
         {
             ArgumentNullException.ThrowIfNull(stationNodes);
             ArgumentNullException.ThrowIfNull(stationLinks);
 
             _stationNodeByID = BuildStationNodeLookup(stationNodes);
             _stationLinkByID = BuildStationLinkLookup(stationLinks);
+            _routeEnds = routeEnds;
+            _signals = signals;
 
             var builder = new DirectiveGraphBuilder();
             directiveGraphs = builder.BuildDirectiveGraphs(stationNodes, stationLinks);
@@ -210,7 +217,9 @@ namespace SwitchYard.Capacity
                 StartNode = _stationNodeByID[startNodeID],
                 EndNode = _stationNodeByID[endNodeID],
                 Links = stationLinks,
-                Nodes = stationNodes
+                Nodes = stationNodes,
+                Type = _routeEnds is null && _signals is null ? StationRouteTypes.None
+                    : StationRouteTypeRules.Infer(startNodeID, endNodeID, _routeEnds ?? [], _signals ?? [])
             };
         }
     }

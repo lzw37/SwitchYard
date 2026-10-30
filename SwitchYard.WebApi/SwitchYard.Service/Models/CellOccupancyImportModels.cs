@@ -94,6 +94,7 @@ public sealed class CellOccupancyBoundItem
     public string ID { get; set; } = "";
     public string Name { get; set; } = "";
     public string BindingNodeID { get; set; } = "";
+    public string Type { get; set; } = "";
 }
 
 public sealed class CellOccupancyRoute

@@ -10,7 +10,7 @@ Open Capacity → Operation plan → Operation process. Select an instance and s
 
 | Object | Meaning | Main fields |
 | --- | --- | --- |
-| Activity | Arrival, departure, shunting, locomotive, or dwelling work | `type`, `minDuration`, `maxDuration`, `startEvent`, `endEvent`, `routeList` |
+| Activity | Arrival, departure, through, shunting, locomotive, or dwelling work | `type`, `minDuration`, `maxDuration`, `startEvent`, `endEvent`, `routeList` |
 | Event | A time/location boundary, normally an activity endpoint; standalone events are also possible | `time`, `nodeList`, `anchorList` |
 | Precedence | A time relationship between two events | `leadingEvent`, `followingEvent`, `interval`, `isExact` |
 | Anchor | A dwelling location selected consistently for one train | `routeIDs`, `dwellingActivityID` |
@@ -19,7 +19,9 @@ Open Capacity → Operation plan → Operation process. Select an instance and s
 
 Template times, durations, and intervals use **relative minutes**. Actual plans and solver input use seconds. A traditional Movement stores its minimum duration as integer seconds, rounded upward during conversion; the complete snapshot retains original precision and maximum duration.
 
-All five activity types use actual StationRoutes from the current scheme: `Arrival`, `Departure`, `Shunting`, `Locomotive`, and `Dwelling`. Dwelling also uses a dwelling route; a physical Link is not an execution resource. Selected resources are consistently stored as `selectedRouteIDs`.
+All six activity types use actual StationRoutes from the current scheme: `Arrival`, `Departure`, `Through`, `Shunting`, `Locomotive`, and `Dwelling`. Dwelling also uses a dwelling route; a physical Link is not an execution resource. Selected resources are consistently stored as `selectedRouteIDs`.
+
+The Through activity (`Through`, added 2026-10-30) selects through routes and can form a standalone nonstopping process or connect to other activities using the existing event and precedence constraints. Its start and end nodes are the two home-signal boundaries; it creates no automatic dwelling activity or anchor. Saving, copying, import/export, plan generation, charts and solving retain this type. After traction results are applied to calculation parameters, station-circuit occupation reflects entry braking approach and exit departure-section clearance.
 
 ## Build a process
 

@@ -243,7 +243,7 @@ const colorGroups = computed(() => stationPlanColorGroups(props.trains, colorMod
 const colorsByGroup = computed(() => new Map(colorGroups.value.map(group => [group.key, group.color])))
 function colorGroupName(group: StationPlanColorGroup) {
     if (!group.value) return t(`stationPlanView.colors.unassigned.${colorMode.value}`)
-    if (colorMode.value === 'routeType' && ['Arrival', 'Departure', 'Shunting', 'Locomotive', 'Dwelling'].includes(group.value))
+    if (colorMode.value === 'routeType' && ['Arrival', 'Departure', 'Through', 'Shunting', 'Locomotive', 'Dwelling'].includes(group.value))
         return t(`stationPlanView.colors.routeTypes.${group.value}`)
     return group.name || t('stationPlanView.colors.unnamedProcess')
 }
