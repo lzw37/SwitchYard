@@ -8,6 +8,7 @@ import { cloneTrainPresetCatalog, type TrainPresetCatalog } from './trainPresets
 import { useProjectTrains, type ProjectTrains } from './projectTrains'
 import TrainParametersDialog from './TrainParametersDialog.vue'
 import LineParametersDialog from './LineParametersDialog.vue'
+import { commitSignalTime } from './signalParameters'
 
 const workspace = defineModel<TractionWorkspaceContent>({ required: true })
 const props = defineProps<{ context: TractionBatchContext; disabled?: boolean; common?: boolean; fields?: TractionBatchField[] }>()
@@ -86,9 +87,9 @@ function addStop() {
             </el-collapse-item>
             <el-collapse-item v-if="show('signal')" name="signal" :title="ui('信号时间', 'Signal timing')">
                 <div class="batch-grid">
-                    <label class="batch-field">{{ ui('进路办理 (s)', 'Route setting (s)') }}<el-input-number v-model="settings.signal.routeSettingS" :min="0" :max="86400" :precision="1" controls-position="right" /></label>
-                    <label class="batch-field">{{ ui('反应时间 (s)', 'Reaction (s)') }}<el-input-number v-model="settings.signal.reactionS" :min="0" :max="86400" :precision="1" controls-position="right" /></label>
-                    <label class="batch-field">{{ ui('释放延迟 (s)', 'Release delay (s)') }}<el-input-number v-model="settings.signal.clearanceS" :min="0" :max="86400" :precision="1" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('进路办理 (s)', 'Route setting (s)') }}<el-input-number :model-value="settings.signal.routeSettingS" :value-on-clear="settings.signal.routeSettingS" :min="0" :max="86400" :precision="1" controls-position="right" @change="commitSignalTime(settings.signal, 'routeSettingS', $event)" /></label>
+                    <label class="batch-field">{{ ui('反应时间 (s)', 'Reaction (s)') }}<el-input-number :model-value="settings.signal.reactionS" :value-on-clear="settings.signal.reactionS" :min="0" :max="86400" :precision="1" controls-position="right" @change="commitSignalTime(settings.signal, 'reactionS', $event)" /></label>
+                    <label class="batch-field">{{ ui('释放延迟 (s)', 'Release delay (s)') }}<el-input-number :model-value="settings.signal.clearanceS" :value-on-clear="settings.signal.clearanceS" :min="0" :max="86400" :precision="1" controls-position="right" @change="commitSignalTime(settings.signal, 'clearanceS', $event)" /></label>
                 </div>
             </el-collapse-item>
             <el-collapse-item v-if="show('line')" name="line" :title="ui('线路与距离', 'Line and distance')">

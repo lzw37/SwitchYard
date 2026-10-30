@@ -9,7 +9,7 @@
                     filterable
                     class="operation-plan-scheme-select"
                     :loading="loadingStationSchemes"
-                    :disabled="!selectedInstanceId || loadingStationSchemes || loadingTrainTemplates || savingTrainOperationPlanMovement || cellOccupancyImportBusy || refreshingCellOccupancyImport || openingResultPlan"
+                    :disabled="!selectedInstanceId || loadingStationSchemes || savingTrainOperationPlanMovement || cellOccupancyImportBusy || refreshingCellOccupancyImport || openingResultPlan"
                     :placeholder="t('stationLayout.placeholders.selectStationScheme')"
                     :aria-label="t('stationLayout.menu.stationScheme')"
                 >
@@ -173,59 +173,14 @@
             </div>
         </el-dialog>
 
-        <el-dialog
-            v-model="processTrainDialogVisible"
-            :title="t('operationPlan.train.fromProcess.title')"
-            width="600px"
-            :close-on-click-modal="false"
-            :close-on-press-escape="!generatingTrainFromProcess"
-            :show-close="!generatingTrainFromProcess"
-        >
-            <div class="operation-process-generation-dialog">
-                <p class="operation-process-generation-help">{{ t('operationPlan.train.fromProcess.description') }}</p>
-                <el-alert v-if="processTrainLoadError" :title="processTrainLoadError" type="error" show-icon :closable="false" />
-                <el-alert v-if="processTrainGenerateError" :title="processTrainGenerateError" type="error" show-icon :closable="false" />
-                <el-form label-position="top" size="small" :disabled="loadingProcessTrainSources || generatingTrainFromProcess">
-                    <el-form-item :label="t('operationPlan.train.fromProcess.sourceLabel')">
-                        <el-select v-model="processTrainSourceID" filterable :loading="loadingProcessTrainSources" :placeholder="t('operationPlan.train.fromProcess.placeholder')" class="operation-process-generation-select">
-                            <el-option v-for="source in processTrainSources" :key="source.id" :value="source.id" :label="source.name" />
-                        </el-select>
-                    </el-form-item>
-                </el-form>
-                <p v-if="selectedProcessTrainSource?.description" class="operation-process-generation-help">{{ selectedProcessTrainSource.description }}</p>
-                <el-empty v-if="!loadingProcessTrainSources && !processTrainLoadError && processTrainSources.length === 0" :image-size="64" :description="t('operationPlan.train.fromProcess.empty')" />
-                <el-alert :title="t('operationPlan.train.fromProcess.mapping')" type="info" show-icon :closable="false" />
-            </div>
-            <template #footer>
-                <div class="dialog-actions">
-                    <ActionButton variant="text" :icon="Refresh" :disabled="loadingProcessTrainSources || generatingTrainFromProcess" @click="loadProcessTrainSources" :label="t('operationPlan.train.fromProcess.reload')" />
-                    <ActionButton variant="text" :disabled="generatingTrainFromProcess" @click="processTrainDialogVisible = false" :icon="Close" :label="t('operationPlan.actions.cancel')" />
-                    <ActionButton variant="text" type="primary" :icon="MagicStick" :loading="generatingTrainFromProcess" :disabled="!selectedProcessTrainSource || loadingProcessTrainSources || !canGenerateTrainFromProcess" @click="generateTrainFromProcess" :label="t('operationPlan.train.fromProcess.generate')" />
-                </div>
-            </template>
-        </el-dialog>
-
-        <el-dialog v-model="trainGenerationDialogVisible" :title="t('calculationParameterSets.generationTitle')" width="min(760px, 94vw)" :close-on-click-modal="false" :show-close="!generatingTrainOperationPlan" :close-on-press-escape="!generatingTrainOperationPlan">
-            <p>{{ t('calculationParameterSets.fallbackHelp') }}</p>
-            <el-alert v-if="parameterSetLoadError" :title="t('calculationParameterSets.failed')" type="error" :closable="false" />
-            <el-table :data="trainTemplates.filter(row => !row.isDraft && (row.number || 0) > 0)" size="small" max-height="400">
-                <el-table-column prop="name" :label="t('operationPlan.train.fromProcess.sourceLabel')" min-width="180" />
-                <el-table-column prop="number" :label="t('operationPlan.trainOperationPlan.fromProcess.trainCount')" width="100" />
-                <el-table-column :label="t('calculationParameterSets.title')" min-width="240">
-                    <template #default="{ row }"><CalculationParameterSetSelect v-model="templateParameterSetIDs[row.trainTemplateID]" :sets="calculationParameterSets" :disabled="generatingTrainOperationPlan || loadingParameterSets" /></template>
-                </el-table-column>
-            </el-table>
-            <template #footer><el-button :disabled="generatingTrainOperationPlan" @click="trainGenerationDialogVisible = false">{{ t('calculationParameterSets.cancel') }}</el-button><el-button type="primary" :loading="generatingTrainOperationPlan" :disabled="loadingParameterSets || !!parameterSetLoadError" @click="generateTrainOperationPlan">{{ t('calculationParameterSets.generate') }}</el-button></template>
-        </el-dialog>
-
         <el-dialog v-model="processPlanDialogVisible" :title="t('operationPlan.trainOperationPlan.fromProcess.title')" width="min(900px, 94vw)" :close-on-click-modal="false" :close-on-press-escape="!generatingPlanFromProcess" :show-close="!generatingPlanFromProcess">
             <div class="operation-process-generation-dialog">
                 <el-alert :title="t('operationPlan.trainOperationPlan.fromProcess.appendHint')" type="info" show-icon :closable="false" />
                 <el-alert v-if="processPlanLoadError" :title="processPlanLoadError" type="error" show-icon :closable="false" />
                 <el-alert v-if="processPlanGenerateError" :title="processPlanGenerateError" type="error" show-icon :closable="false" />
                 <el-form label-position="top" size="small" :disabled="loadingProcessPlanSources || generatingPlanFromProcess">
-                    <el-table :data="processPlanSources" row-key="id" size="small" border :max-height="360" v-loading="loadingProcessPlanSources" :empty-text="t('operationPlan.train.fromProcess.empty')">
-                        <el-table-column prop="name" :label="t('operationPlan.train.fromProcess.sourceLabel')" min-width="180" show-overflow-tooltip />
+                    <el-table :data="processPlanSources" row-key="id" size="small" border :max-height="360" v-loading="loadingProcessPlanSources" :empty-text="t('operationPlan.trainOperationPlan.fromProcess.empty')">
+                        <el-table-column prop="name" :label="t('operationPlan.trainOperationPlan.fromProcess.sourceLabel')" min-width="180" show-overflow-tooltip />
                         <el-table-column prop="description" :label="t('operationPlan.planObject.fields.description')" min-width="200" show-overflow-tooltip />
                         <el-table-column prop="revision" :label="t('operationPlan.trainOperationPlan.fromProcess.revision')" width="90" align="center" />
                         <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.activities')" width="70" align="center">
@@ -250,7 +205,7 @@
             </div>
             <template #footer>
                 <div class="dialog-actions">
-                    <ActionButton variant="text" :icon="Refresh" :disabled="loadingProcessPlanSources || generatingPlanFromProcess" @click="loadProcessPlanSources" :label="t('operationPlan.train.fromProcess.reload')" />
+                    <ActionButton variant="text" :icon="Refresh" :disabled="loadingProcessPlanSources || generatingPlanFromProcess" @click="loadProcessPlanSources" :label="t('operationPlan.trainOperationPlan.fromProcess.reload')" />
                     <ActionButton variant="text" :disabled="generatingPlanFromProcess" @click="processPlanDialogVisible = false" :icon="Close" :label="t('operationPlan.actions.cancel')" />
                     <ActionButton variant="text" type="primary" :icon="MagicStick" :loading="generatingPlanFromProcess" :disabled="!validProcessPlanParameters || !canGeneratePlanFromProcess" @click="generatePlanFromProcess" :label="t('operationPlan.trainOperationPlan.fromProcess.generate')" />
                 </div>
@@ -260,7 +215,7 @@
         <el-drawer v-model="processConstraintDrawerVisible" :title="t('operationPlan.trainOperationPlan.fromProcess.constraints')" size="min(1120px, 94vw)" append-to-body>
             <div v-if="selectedTrainProcessConstraints" class="operation-process-constraints">
                 <el-descriptions :column="2" border size="small">
-                    <el-descriptions-item :label="t('operationPlan.train.fromProcess.sourceLabel')">{{ selectedTrainProcessConstraints.sourceName }} · {{ selectedTrainProcessConstraints.sourceTemplateID }}</el-descriptions-item>
+                    <el-descriptions-item :label="t('operationPlan.trainOperationPlan.fromProcess.sourceLabel')">{{ selectedTrainProcessConstraints.sourceName }} · {{ selectedTrainProcessConstraints.sourceTemplateID }}</el-descriptions-item>
                     <el-descriptions-item :label="t('operationPlan.trainOperationPlan.fromProcess.revision')">{{ selectedTrainProcessConstraints.sourceRevision }}</el-descriptions-item>
                     <el-descriptions-item :label="t('operationPlan.trainOperationPlan.train.fields.trainNumber')">{{ selectedTrainOperationPlanTrain?.trainNumber }}</el-descriptions-item>
                     <el-descriptions-item :label="t('operationPlan.trainOperationPlan.fromProcess.origin')">{{ formatProcessSeconds(selectedTrainProcessConstraints.originSeconds) }}</el-descriptions-item>
@@ -271,18 +226,18 @@
                 <el-tabs v-loading="loadingProcessConstraintCatalog">
                     <el-tab-pane :label="t('operationPlan.trainOperationPlan.fromProcess.activities')">
                         <el-table :data="selectedTrainProcessConstraints.process.activities" size="small" border max-height="560">
-                            <el-table-column prop="name" :label="t('operationPlan.train.fields.name')" min-width="145" show-overflow-tooltip />
-                            <el-table-column :label="t('operationPlan.train.fields.type')" width="100"><template #default="{ row }">{{ processActivityTypeName(row.type) }}</template></el-table-column>
+                            <el-table-column prop="name" :label="t('operationPlan.trainOperationPlan.train.fields.name')" min-width="145" show-overflow-tooltip />
+                            <el-table-column :label="t('operationPlan.trainOperationPlan.train.fields.type')" width="100"><template #default="{ row }">{{ processActivityTypeName(row.type) }}</template></el-table-column>
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.duration')" width="135"><template #default="{ row }">{{ row.minDuration }} – {{ row.maxDuration }}</template></el-table-column>
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.candidates')" min-width="180"><template #default="{ row }">{{ processCandidateNames(row) }}</template></el-table-column>
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.selected')" min-width="150"><template #default="{ row }">{{ processActivitySelection(row, selectedTrainProcessConstraints) }}</template></el-table-column>
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.endpoints')" min-width="190"><template #default="{ row }">{{ processEventName(row.startEvent) }} → {{ processEventName(row.endEvent) }}</template></el-table-column>
-                            <el-table-column :label="t('operationPlan.movement.fields.movementID')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ selectedTrainProcessConstraints.activityMovementMap[row.id] || '—' }}</template></el-table-column>
+                            <el-table-column :label="t('operationPlan.trainOperationPlan.movement.fields.movementID')" min-width="160" show-overflow-tooltip><template #default="{ row }">{{ selectedTrainProcessConstraints.activityMovementMap[row.id] || '—' }}</template></el-table-column>
                         </el-table>
                     </el-tab-pane>
                     <el-tab-pane :label="t('operationPlan.trainOperationPlan.fromProcess.events')">
                         <el-table :data="selectedTrainProcessConstraints.process.events" size="small" border max-height="560">
-                            <el-table-column prop="name" :label="t('operationPlan.train.fields.name')" min-width="155" />
+                            <el-table-column prop="name" :label="t('operationPlan.trainOperationPlan.train.fields.name')" min-width="155" />
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.relativeTime')" width="135"><template #default="{ row }">{{ row.time ?? '—' }}</template></el-table-column>
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.actualTime')" width="150"><template #default="{ row }">{{ formatProcessSeconds(selectedTrainProcessConstraints.eventTimes[row.id]) }}</template></el-table-column>
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.nodes')" min-width="170"><template #default="{ row }">{{ processReferenceNames(row.nodeList || [], 'nodes') }}</template></el-table-column>
@@ -302,7 +257,7 @@
                     </el-tab-pane>
                     <el-tab-pane :label="t('operationPlan.trainOperationPlan.fromProcess.anchors')">
                         <el-table :data="selectedTrainProcessConstraints.process.anchors" size="small" border max-height="270">
-                            <el-table-column prop="name" :label="t('operationPlan.train.fields.name')" min-width="200" />
+                            <el-table-column prop="name" :label="t('operationPlan.trainOperationPlan.train.fields.name')" min-width="200" />
                             <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.route')" min-width="250"><template #default="{ row }">{{ processReferenceNames(row.routeIDs, 'routes') }}</template></el-table-column>
                         </el-table>
                         <p class="operation-process-section-label">{{ t('operationPlan.trainOperationPlan.fromProcess.routeAnchors') }}</p>
@@ -358,385 +313,7 @@
                     :station-scheme-i-d="currentStationSchemeId"
                 />
             </el-tab-pane>
-            <el-tab-pane
-                :label="t('operationPlan.tabs.trainTemplate')"
-                name="trainTemplate"
-                class="operation-plan-sub-tab-pane"
-            >
-                <div
-                    class="operation-plan-grid" :style="{ '--list-width': `${templateListWidth}px` }"
-                    :class="{ 'is-expanded': selectedTrainTemplate !== null }"
-                >
-                    <section class="operation-plan-card train-template-card" v-loading="loadingTrainTemplates || savingTrainTemplate">
-                <header class="operation-plan-card-header">
-                    <span class="operation-plan-panel-summary" :title="trainTemplateCountText">{{ trainTemplateCountText }}</span>
-                    <div class="operation-plan-card-actions">
-                        <ActionButton
-                            :icon="MagicStick"
-                            :disabled="!canGenerateTrainFromProcess"
-                            @click="openProcessTrainDialog" :label="t('operationPlan.train.fromProcess.action')" />
-                        <ActionButton
-                            :icon="Refresh"
-                            :disabled="!canLoadTemplates || operationPlanInlineActive"
-                            @click="loadTrainTemplates" :label="t('operationPlan.actions.refresh')" />
-                        <ActionButton
-                            :icon="Plus"
-                            type="primary"
-                            :disabled="!canEditTrainTemplates || operationPlanInlineActive"
-                            @click="startCreateTrainTemplateInline" :label="t('operationPlan.actions.add')" />
-                    </div>
-                </header>
 
-                <el-alert
-                    v-if="processTrainResult"
-                    :title="t('operationPlan.train.fromProcess.success', { name: processTrainResult.name, count: processTrainResult.movementCount })"
-                    :type="processTrainResult.warnings.length ? 'warning' : 'success'"
-                    show-icon
-                    class="operation-process-generation-result"
-                    @close="processTrainResult = null"
-                >
-                    <ul v-if="processTrainResult.warnings.length"><li v-for="(warning, index) in processTrainResult.warnings" :key="index">{{ warning }}</li></ul>
-                </el-alert>
-
-                <el-table
-                    :data="visibleTrainTemplates"
-                    class="operation-plan-table"
-                    size="small"
-                    height="100%"
-                    :row-key="getTrainTemplateRowKey"
-                    highlight-current-row
-                    :row-class-name="getTrainTemplateRowClassName"
-                    :empty-text="trainTemplateEmptyText"
-                    @row-click="toggleTrainTemplateExpansion"
-                >
-                    <el-table-column width="56" align="center">
-                        <template #default="{ row }">
-                            <el-tag v-if="row.isDraft" size="small" type="success">
-                                {{ t('operationPlan.states.new') }}
-                            </el-tag>
-                            <el-tag v-else-if="isTrainTemplateEditing(row)" size="small" type="warning">
-                                {{ t('operationPlan.states.editing') }}
-                            </el-tag>
-                            <ActionButton
-                                v-else
-                                :icon="isTrainTemplateExpanded(row) ? ArrowDown : ArrowRight"
-                                type="primary"
-                                @click.stop="toggleTrainTemplateExpansion(row)" :label="isTrainTemplateExpanded(row) ? t('operationPlan.actions.collapse') : t('operationPlan.actions.expand')" />
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        prop="name"
-                        :label="t('operationPlan.train.fields.name')"
-                        min-width="190"
-                    >
-                        <template #default="{ row }">
-                            <div
-                                v-if="isTrainTemplateInlineEditing(row)"
-                                class="operation-plan-name-edit-cell"
-                                @click.stop
-                            >
-                                <el-input
-                                    v-model="trainTemplateForm.trainTemplateID"
-                                    size="small"
-                                    clearable
-                                    :placeholder="t('operationPlan.placeholders.autoId')"
-                                />
-                                <el-input
-                                    v-model="trainTemplateForm.name"
-                                    size="small"
-                                    clearable
-                                    :placeholder="t('operationPlan.train.placeholders.name')"
-                                />
-                            </div>
-                            <el-tooltip
-                                v-else
-                                :content="getTrainTemplateNameTooltip(row)"
-                                placement="top"
-                                :show-after="250"
-                            >
-                                <span class="operation-plan-hover-name">{{ row.name }}</span>
-                            </el-tooltip>
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        prop="type"
-                        :label="t('operationPlan.train.fields.type')"
-                        width="110"
-                        show-overflow-tooltip
-                    >
-                        <template #default="{ row }">
-                            <el-input
-                                v-if="isTrainTemplateInlineEditing(row)"
-                                v-model="trainTemplateForm.type"
-                                size="small"
-                                clearable
-                                :placeholder="t('operationPlan.train.placeholders.type')"
-                                @click.stop
-                            />
-                            <span v-else>{{ row.type }}</span>
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        prop="number"
-                        :label="t('operationPlan.train.fields.number')"
-                        width="120"
-                        align="right"
-                    >
-                        <template #default="{ row }">
-                            <el-input-number
-                                v-if="isTrainTemplateInlineEditing(row)"
-                                v-model="trainTemplateForm.number"
-                                class="operation-plan-table-number-input"
-                                controls-position="right"
-                                size="small"
-                                :min="0"
-                                :step="1"
-                                @click.stop
-                            />
-                            <span v-else>{{ row.number ?? '' }}</span>
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        prop="isFixedOperation"
-                        :label="t('operationPlan.train.fields.isFixedOperation')"
-                        width="118"
-                        align="center"
-                    >
-                        <template #default="{ row }">
-                            <el-checkbox
-                                v-if="isTrainTemplateInlineEditing(row)"
-                                v-model="trainTemplateForm.isFixedOperation"
-                                @click.stop
-                            />
-                            <el-checkbox
-                                v-else
-                                :model-value="row.isFixedOperation"
-                                :disabled="!canEditTrainTemplates || operationPlanInlineActive || savingTrainTemplate"
-                                @click.stop
-                                @change="updateTrainTemplateFixedOperation(row, Boolean($event))"
-                            />
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        :label="t('operationPlan.fields.operation')"
-                        width="142"
-                        fixed="right"
-                        align="center"
-                    >
-                        <template #default="{ row }">
-                            <div v-if="isTrainTemplateInlineEditing(row)" class="operation-plan-row-actions">
-                                <ActionButton
-                                    :icon="Check"
-                                    type="primary"
-                                    :loading="savingTrainTemplate"
-                                    @click.stop="saveTrainTemplate" :label="t('operationPlan.actions.save')" />
-                                <ActionButton
-                                    :icon="Close"
-                                    @click.stop="cancelTrainTemplateInline(row)" :label="t('operationPlan.actions.cancel')" />
-                            </div>
-                            <div v-else class="operation-plan-row-actions">
-                                <ActionButton
-                                    :icon="Edit"
-                                    :disabled="!canEditTrainTemplates || operationPlanInlineActive"
-                                    @click.stop="startEditTrainTemplateInline(row)" :label="t('operationPlan.actions.edit')" />
-                                <ActionButton
-                                    :icon="Delete"
-                                    type="danger"
-                                    :disabled="!canEditTrainTemplates || operationPlanInlineActive"
-                                    @click.stop="confirmDeleteTrainTemplate(row)" :label="t('operationPlan.actions.delete')" />
-                            </div>
-                        </template>
-                    </el-table-column>
-                </el-table>
-                    </section>
-
-                    <PaneDivider v-if="selectedTrainTemplate" v-model="templateListWidth" class="plan-pane-divider" :min="320" :max="840" :label="t('operationPlan.train.title')" />
-                    <section
-                        v-if="selectedTrainTemplate"
-                        class="operation-plan-card movement-template-card"
-                        v-loading="loadingMovementTemplates || savingMovementTemplate"
-                    >
-                <header class="operation-plan-card-header">
-                    <div>
-                        <h2>{{ t('operationPlan.movement.title') }}</h2>
-                        <span>{{ movementTemplateCountText }}</span>
-                    </div>
-                    <div class="operation-plan-card-actions">
-                        <ActionButton
-                            :icon="Refresh"
-                            :disabled="!canLoadMovementTemplates || movementTemplateInlineActive"
-                            @click="loadMovementTemplates" :label="t('operationPlan.actions.refresh')" />
-                        <ActionButton
-                            :icon="Plus"
-                            type="primary"
-                            :disabled="!canEditMovementTemplates || movementTemplateInlineActive"
-                            @click="startCreateMovementTemplateInline" :label="t('operationPlan.actions.add')" />
-                    </div>
-                </header>
-
-                <div class="movement-template-context">
-                    <el-tooltip
-                        :content="getTrainTemplateNameTooltip(selectedTrainTemplate)"
-                        placement="top"
-                        :show-after="250"
-                    >
-                        <span class="operation-plan-hover-name">{{ selectedTrainTemplate.name }}</span>
-                    </el-tooltip>
-                </div>
-
-                <el-table
-                    :data="visibleMovementTemplates"
-                    class="operation-plan-table"
-                    size="small"
-                    height="100%"
-                    :row-key="getMovementTemplateRowKey"
-                    :row-class-name="getMovementTemplateRowClassName"
-                    :empty-text="movementTemplateEmptyText"
-                    @row-dblclick="startEditMovementTemplateInline"
-                >
-                    <el-table-column
-                        prop="name"
-                        :label="t('operationPlan.movement.fields.name')"
-                        min-width="190"
-                    >
-                        <template #default="{ row }">
-                            <div
-                                v-if="isMovementTemplateInlineEditing(row)"
-                                class="operation-plan-name-edit-cell"
-                                @click.stop
-                            >
-                                <el-input
-                                    v-model="movementTemplateForm.movementID"
-                                    size="small"
-                                    clearable
-                                    :placeholder="t('operationPlan.placeholders.autoId')"
-                                />
-                                <el-input
-                                    v-model="movementTemplateForm.name"
-                                    size="small"
-                                    clearable
-                                    :placeholder="t('operationPlan.movement.placeholders.name')"
-                                />
-                            </div>
-                            <el-tooltip
-                                v-else
-                                :content="getMovementTemplateNameTooltip(row)"
-                                placement="top"
-                                :show-after="250"
-                            >
-                                <span class="operation-plan-hover-name">{{ row.name }}</span>
-                            </el-tooltip>
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        :label="t('operationPlan.movement.fields.routeIDList')"
-                        min-width="240"
-                    >
-                        <template #default="{ row }">
-                            <div
-                                v-if="isMovementTemplateInlineEditing(row)"
-                                class="operation-plan-route-edit-cell"
-                                @click.stop
-                            >
-                                <div class="operation-plan-route-tags operation-plan-route-edit-tags">
-                                    <template v-if="movementTemplateRouteIds.length > 0">
-                                        <el-tag
-                                            v-for="routeID in movementTemplateRouteIds"
-                                            :key="routeID"
-                                            size="small"
-                                            effect="plain"
-                                            :title="routeID"
-                                        >
-                                            {{ getRouteDisplayName(routeID) }}
-                                        </el-tag>
-                                    </template>
-                                    <span v-else class="operation-plan-muted">
-                                        {{ t('operationPlan.movement.placeholders.routeIDList') }}
-                                    </span>
-                                </div>
-                                <ActionButton
-                                    :icon="Filter"
-                                    :loading="loadingStationRoutes"
-                                    @click.stop="openRoutePicker()" :label="t('operationPlan.movement.routePicker.openButton')" />
-                            </div>
-                            <div v-else class="operation-plan-route-tags">
-                                <template v-if="parseRouteIDList(row.routeIDList).length > 0">
-                                    <el-tag
-                                        v-for="routeID in parseRouteIDList(row.routeIDList)"
-                                        :key="routeID"
-                                        size="small"
-                                        effect="plain"
-                                        :title="routeID"
-                                    >
-                                        {{ getRouteDisplayName(routeID) }}
-                                    </el-tag>
-                                </template>
-                                <span v-else class="operation-plan-muted">-</span>
-                            </div>
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        prop="minDuration"
-                        :label="t('operationPlan.movement.fields.minDuration')"
-                        width="138"
-                        align="right"
-                    >
-                        <template #default="{ row }">
-                            <el-input-number
-                                v-if="isMovementTemplateInlineEditing(row)"
-                                v-model="movementTemplateForm.minDuration"
-                                class="operation-plan-table-number-input"
-                                controls-position="right"
-                                size="small"
-                                :min="0"
-                                :step="1"
-                                @click.stop
-                            />
-                            <span v-else>{{ row.minDuration ?? '' }}</span>
-                        </template>
-                    </el-table-column>
-                    <el-table-column
-                        :label="t('operationPlan.fields.operation')"
-                        width="168"
-                        fixed="right"
-                        align="center"
-                    >
-                        <template #default="{ row }">
-                            <div v-if="isMovementTemplateInlineEditing(row)" class="operation-plan-row-actions">
-                                <ActionButton
-                                    :icon="Check"
-                                    type="primary"
-                                    :loading="savingMovementTemplate"
-                                    @click.stop="saveMovementTemplate" :label="t('operationPlan.actions.save')" />
-                                <ActionButton
-                                    :icon="Close"
-                                    @click.stop="cancelMovementTemplateInline(row)" :label="t('operationPlan.actions.cancel')" />
-                            </div>
-                            <div v-else class="operation-plan-row-actions">
-                                <ActionButton
-                                    :icon="ArrowUp"
-                                    :disabled="!canMoveMovementTemplate(row, -1)"
-                                    @click.stop="moveMovementTemplate(row, -1)" :label="t('operationPlan.actions.moveUp')" />
-                                <ActionButton
-                                    :icon="ArrowDown"
-                                    :disabled="!canMoveMovementTemplate(row, 1)"
-                                    @click.stop="moveMovementTemplate(row, 1)" :label="t('operationPlan.actions.moveDown')" />
-                                <ActionButton
-                                    :icon="Edit"
-                                    :disabled="!canEditMovementTemplates || movementTemplateInlineActive"
-                                    @click.stop="startEditMovementTemplateInline(row)" :label="t('operationPlan.actions.edit')" />
-                                <ActionButton
-                                    :icon="Delete"
-                                    type="danger"
-                                    :disabled="!canEditMovementTemplates || movementTemplateInlineActive"
-                                    @click.stop="confirmDeleteMovementTemplate(row)" :label="t('operationPlan.actions.delete')" />
-                            </div>
-                        </template>
-                    </el-table-column>
-                </el-table>
-                    </section>
-                </div>
-            </el-tab-pane>
                 </el-tabs>
             </el-tab-pane>
             <el-tab-pane
@@ -796,7 +373,7 @@
                                 size="small"
                                 class="train-operation-plan-time-input"
                                 :placeholder="t('operationPlan.trainOperationPlan.startTime')"
-                                :disabled="generatingTrainOperationPlan || generatingPlanFromProcess"
+                                :disabled="generatingPlanFromProcess"
                             />
                             <span>{{ t('operationPlan.trainOperationPlan.to') }}</span>
                             <el-input
@@ -804,21 +381,16 @@
                                 size="small"
                                 class="train-operation-plan-time-input"
                                 :placeholder="t('operationPlan.trainOperationPlan.endTime')"
-                                :disabled="generatingTrainOperationPlan || generatingPlanFromProcess"
+                                :disabled="generatingPlanFromProcess"
                             />
                         </div>
                         <div class="operation-plan-card-actions">
                             <ActionButton
                                 :icon="Refresh"
-                                :disabled="!canLoadTrainOperationPlan || generatingTrainOperationPlan || operationPlanInlineActive"
+                                :disabled="!canLoadTrainOperationPlan || operationPlanInlineActive"
                                 @click="loadTrainOperationPlan" :label="t('operationPlan.actions.refresh')" />
-                            <ActionButton
-                                :icon="MagicStick"
-                                type="primary"
-                                :loading="generatingTrainOperationPlan"
-                                :disabled="!canGenerateTrainOperationPlan"
-                                @click="openTrainGenerationDialog" :label="t('operationPlan.trainOperationPlan.actions.autoGenerate')" />
-                            <ActionButton :icon="MagicStick" :disabled="!canGeneratePlanFromProcess" :loading="generatingPlanFromProcess" @click="openProcessPlanDialog" :label="t('operationPlan.train.fromProcess.action')" />
+
+                            <ActionButton :icon="MagicStick" :disabled="!canGeneratePlanFromProcess" :loading="generatingPlanFromProcess" @click="openProcessPlanDialog" :label="t('operationPlan.trainOperationPlan.fromProcess.action')" />
                             <ActionButton :icon="UploadFilled" :disabled="!canImportCellOccupancy" :loading="cellOccupancyImportBusy || refreshingCellOccupancyImport" @click="cellOccupancyImportVisible = true" :label="t('operationPlan.cellOccupancyImport.action')" />
                         </div>
                     </div>
@@ -887,7 +459,7 @@
                                         <span v-else>{{ row.trainNumber }}</span>
                                     </template>
                                 </el-table-column>
-                                <el-table-column prop="name" :label="t('operationPlan.train.fields.name')" min-width="170">
+                                <el-table-column prop="name" :label="t('operationPlan.trainOperationPlan.train.fields.name')" min-width="170">
                                     <template #default="{ row }">
                                         <el-input
                                             v-if="isTrainOperationPlanTrainInlineEditing(row)"
@@ -990,7 +562,7 @@
                                         @click="startCreateTrainOperationPlanMovementInline" :label="t('operationPlan.actions.add')" />
                                 </div>
                             </header>
-                            <div class="movement-template-context">
+                            <div class="plan-movement-context">
                                 <el-tooltip
                                     :content="getTrainOperationPlanTrainNameTooltip(selectedTrainOperationPlanTrain)"
                                     placement="top"
@@ -1009,7 +581,7 @@
                                 :row-class-name="getTrainOperationPlanMovementRowClassName"
                                 :empty-text="trainOperationPlanMovementEmptyText"
                             >
-                                <el-table-column prop="name" :label="t('operationPlan.movement.fields.name')" min-width="170">
+                                <el-table-column prop="name" :label="t('operationPlan.trainOperationPlan.movement.fields.name')" min-width="170">
                                     <template #default="{ row }">
                                         <el-input
                                             v-if="isTrainOperationPlanMovementInlineEditing(row)"
@@ -1051,7 +623,7 @@
                                         <span v-else>{{ row.latestEndTime || '—' }}</span>
                                     </template>
                                 </el-table-column>
-                                <el-table-column prop="minDuration" :label="t('operationPlan.movement.fields.minDuration')" width="132" align="right">
+                                <el-table-column prop="minDuration" :label="t('operationPlan.trainOperationPlan.movement.fields.minDuration')" width="132" align="right">
                                     <template #default="{ row }">
                                         <el-input-number
                                             v-if="isTrainOperationPlanMovementInlineEditing(row)"
@@ -1086,7 +658,7 @@
                                             <ActionButton
                                                 :loading="loadingStationRoutes"
                                                 @click.stop="openRoutePicker('trainOperationPlanMovementRoute')"
-                                             :icon="List" :label="t('operationPlan.movement.routePicker.openButton')" />
+                                             :icon="List" :label="t('operationPlan.routePicker.openButton')" />
                                         </div>
                                         <span v-else>{{ processMovementLocation(row) }}</span>
                                     </template>
@@ -1738,7 +1310,7 @@
 
         <el-dialog
             v-model="routePickerVisible"
-            :title="t('operationPlan.movement.routePicker.title')"
+            :title="t('operationPlan.routePicker.title')"
             fullscreen
             class="operation-plan-route-picker-dialog"
             :close-on-click-modal="false"
@@ -1887,7 +1459,7 @@
                     <div class="operation-plan-route-picker-layout">
                         <div class="operation-plan-route-picker-layout-header">
                             <div class="operation-plan-route-picker-layout-title">
-                                <span>{{ t('operationPlan.movement.routePicker.previewTitle') }}</span>
+                                <span>{{ t('operationPlan.routePicker.previewTitle') }}</span>
                                 <strong v-if="selectedRoutePickerPreviewRoute">{{ selectedRoutePickerPreviewRoute.name }}</strong>
                             </div>
                             <div class="operation-plan-route-picker-node-filter">
@@ -1936,7 +1508,7 @@
                                 @route-node-pick="handleRoutePickerNodePick"
                             />
                             <div v-else class="operation-plan-route-picker-layout-empty">
-                                {{ t('operationPlan.movement.routePicker.previewEmpty') }}
+                                {{ t('operationPlan.routePicker.previewEmpty') }}
                             </div>
                         </div>
                     </div>
@@ -2086,7 +1658,6 @@
 </template>
 
 <script setup lang="ts">
-const templateListWidth = ref(460)
 const planListWidth = ref(460)
 import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
@@ -2180,24 +1751,6 @@ interface StationRouteEndOption {
     sidingTag: string
 }
 
-interface TrainTemplate {
-    instanceID: string
-    stationSchemeID: string
-    operationPlanID: string
-    trainTemplateID: string
-    name: string
-    type: string
-    number: number | null
-    isFixedOperation: boolean
-    isDraft?: boolean
-}
-
-interface ProcessTrainGenerationResponse {
-    trainTemplate: unknown
-    movementCount: number
-    warnings: string[]
-}
-
 interface TrainProcessConstraints {
     trainID: string
     sourceTemplateID: string
@@ -2226,25 +1779,11 @@ interface ProcessPlanGenerationResponse {
     warnings: string[]
 }
 
-interface MovementTemplate {
-    instanceID: string
-    stationSchemeID: string
-    operationPlanID: string
-    trainTemplateID: string
-    movementID: string
-    name: string
-    routeIDList: string
-    minDuration: number | null
-    sortOrder: number | null
-    isDraft?: boolean
-}
-
 interface TrainOperationPlanTrain {
     instanceID: string
     stationSchemeID: string
     operationPlanID: string
     id: string
-    trainTemplateID: string
     trainNumber: string
     name: string
     calculationParameterSetID: string
@@ -2258,7 +1797,6 @@ interface TrainOperationPlanMovement {
     stationSchemeID: string
     operationPlanID: string
     trainID: string
-    trainTemplateID: string
     movementID: string
     name: string
     routeIDList: string
@@ -2275,8 +1813,8 @@ interface TrainOperationPlanMovement {
     isDraft?: boolean
 }
 
-type TemplateEditMode = 'create' | 'edit'
-type OperationTemplateView = 'operationProcess' | 'trainTemplate'
+type InlineEditMode = 'create' | 'edit'
+type OperationTemplateView = 'operationProcess'
 type OperationPlanView = 'trainOperationPlan' | 'trainOperationChart' | 'stationPlanView'
 type OperationPlanSection = 'trainOperationPlan' | 'planCharts'
 type OperationPlanChartMode = 'mesoscopic' | 'microscopic'
@@ -2284,7 +1822,7 @@ type OperationAnalysisTab = 'operationOccupationTimeTable' | 'operationBottlenec
 type OperationPlanSubTab = OperationTemplateView | OperationPlanView | OperationAnalysisTab
 type OperationPlanWorkspace = 'templates' | 'plans' | OperationAnalysisTab
 type OperationOccupationTimeUnit = 'seconds' | 'minutes'
-type RoutePickerTarget = 'movementTemplate' | 'trainOperationPlanMovement' | 'trainOperationPlanMovementRoute'
+type RoutePickerTarget = 'trainOperationPlanMovement' | 'trainOperationPlanMovementRoute'
 type RoutePickerFilterField = 'types' | 'startNodeIds' | 'endNodeIds' | 'nodeIds' | 'linkIds' | 'cellIds' | 'switchIds' | 'signalIds'
 type RoutePickerObjectFilterField = Exclude<RoutePickerFilterField, 'types'>
 type RoutePickerFilters = Record<RoutePickerFilterField, string[]>
@@ -2502,20 +2040,13 @@ watch(() => capacityStore.operationPlanUpdate, update => {
     }
 })
 const { sets: calculationParameterSets, loading: loadingParameterSets, error: parameterSetLoadError, reload: reloadParameterSets } = useCalculationParameterSets(() => props.selectedInstanceId, () => currentStationSchemeId.value)
-const trainGenerationDialogVisible = ref(false)
-const templateParameterSetIDs = ref<Record<string, string>>({})
-watch([() => props.selectedInstanceId, currentStationSchemeId], () => {
-    trainGenerationDialogVisible.value = false
-    templateParameterSetIDs.value = {}
-})
 function parameterSetLabel(id: string) {
     return calculationParameterSets.value.find(set => set.id === id)?.name || ''
 }
-function openTrainGenerationDialog() { trainGenerationDialogVisible.value = true; void reloadParameterSets() }
 const currentOperationPlanId = ref('')
 const openingResultPlan = ref(false)
 const activeOperationPlanWorkspace = ref<OperationPlanWorkspace>('templates')
-const activeTemplateView = ref<OperationTemplateView>('trainTemplate')
+const activeTemplateView = ref<OperationTemplateView>('operationProcess')
 const activePlanSection = ref<OperationPlanSection>('trainOperationPlan')
 const activePlanChartMode = ref<OperationPlanChartMode>('mesoscopic')
 // Retain the logical chart view for loading, draft cleanup, and programmatic navigation.
@@ -2540,7 +2071,7 @@ const activeOperationPlanTab = computed<OperationPlanSubTab>({
         return activeOperationPlanWorkspace.value
     },
     set: tab => {
-        if (tab === 'operationProcess' || tab === 'trainTemplate') {
+        if (tab === 'operationProcess') {
             activeTemplateView.value = tab
             activeOperationPlanWorkspace.value = 'templates'
         } else if (tab === 'trainOperationPlan' || tab === 'trainOperationChart' || tab === 'stationPlanView') {
@@ -2553,7 +2084,7 @@ const activeOperationPlanTab = computed<OperationPlanSubTab>({
 })
 const operationPlanViewOptions = computed(() => {
     const views: Array<OperationTemplateView | OperationPlanSection> = activeOperationPlanWorkspace.value === 'templates'
-        ? ['operationProcess', 'trainTemplate']
+        ? ['operationProcess']
         : activeOperationPlanWorkspace.value === 'plans'
             ? ['trainOperationPlan', 'planCharts']
             : []
@@ -2571,8 +2102,6 @@ const operationPlanOptions = ref<StationOperationPlan[]>([])
 const stationRouteOptions = ref<StationRouteOption[]>([])
 const stationRouteEndOptions = ref<StationRouteEndOption[]>([])
 const stationLayoutCells = ref<OperationPlanChartCell[]>([])
-const trainTemplates = ref<TrainTemplate[]>([])
-const movementTemplates = ref<MovementTemplate[]>([])
 const trainOperationPlanTrains = ref<TrainOperationPlanTrain[]>([])
 const trainOperationPlanMovements = ref<TrainOperationPlanMovement[]>([])
 const stationRouteTimesByKey = ref<Record<string, StationRouteTimeOption[]>>({})
@@ -2652,7 +2181,6 @@ const stationPlanSettingsVisible = ref(false)
 const stationPlanNodeDraft = ref<string[]>([])
 const stationPlanAxisOrderDraft = ref<string[]>([])
 let stationPlanSettingsVersion = 0
-const selectedTrainTemplateId = ref('')
 const selectedTrainOperationPlanTrainId = ref('')
 const trainOperationPlanTrainTable = ref<TableInstance>()
 const trainOperationPlanTrainSearch = ref('')
@@ -2701,8 +2229,6 @@ const loadingStationSchemes = ref(false)
 const loadingOperationPlans = ref(false)
 const loadingStationRoutes = ref(false)
 const loadingStationRouteEnds = ref(false)
-const loadingTrainTemplates = ref(false)
-const loadingMovementTemplates = ref(false)
 const loadingTrainOperationPlan = ref(false)
 const recalculatingCellOccupations = ref(false)
 const loadingOperationPlanChart = ref(false)
@@ -2720,23 +2246,12 @@ const operationPlanChartRowLaneCounts = ref<Record<string, number>>({})
 const loadingOperationBottleneckSummaryCategories = ref(false)
 const savingOperationAnalysisSnapshot = ref(false)
 const savingOperationPlanObject = ref(false)
-const savingTrainTemplate = ref(false)
-const savingMovementTemplate = ref(false)
 const savingTrainOperationPlanTrain = ref(false)
 const savingTrainOperationPlanMovement = ref(false)
 const savingOperationBottleneckSummaryCategories = ref(false)
-const generatingTrainOperationPlan = ref(false)
 const cellOccupancyImportVisible = ref(false)
 const cellOccupancyImportBusy = ref(false)
 const refreshingCellOccupancyImport = ref(false)
-const processTrainDialogVisible = ref(false)
-const loadingProcessTrainSources = ref(false)
-const generatingTrainFromProcess = ref(false)
-const processTrainSources = ref<ProcessTemplate[]>([])
-const processTrainSourceID = ref('')
-const processTrainLoadError = ref('')
-const processTrainGenerateError = ref('')
-const processTrainResult = ref<{ name: string; movementCount: number; warnings: string[] } | null>(null)
 const processPlanDialogVisible = ref(false)
 const processPlanSources = ref<ProcessPlanSource[]>([])
 const processPlanTrainCount = computed(() => processPlanSources.value.reduce((count, source) => count + (source.trainCount || 0), 0))
@@ -2754,32 +2269,19 @@ const processConstraintCatalog = ref<ProcessCatalog>({ nodes: [], routes: [] })
 const loadingProcessConstraintCatalog = ref(false)
 const processConstraintCatalogError = ref('')
 const processConstraintCatalogScopeKey = ref('')
-const trainTemplateCreating = ref(false)
-const movementTemplateCreating = ref(false)
 const trainOperationPlanTrainCreating = ref(false)
 const trainOperationPlanMovementCreating = ref(false)
-const trainTemplateEditingId = ref('')
-const movementTemplateEditingId = ref('')
 const trainOperationPlanTrainEditingId = ref('')
 const trainOperationPlanMovementEditingKey = ref('')
-
-const trainTemplateMode = ref<TemplateEditMode>('create')
-const trainTemplateOriginalId = ref('')
-const trainTemplateForm = ref(createEmptyTrainTemplate())
-
-const movementTemplateMode = ref<TemplateEditMode>('create')
-const movementTemplateOriginalId = ref('')
-const movementTemplateForm = ref(createEmptyMovementTemplate())
-const movementTemplateRouteIds = ref<string[]>([])
-const trainOperationPlanTrainMode = ref<TemplateEditMode>('create')
+const trainOperationPlanTrainMode = ref<InlineEditMode>('create')
 const trainOperationPlanTrainForm = ref(createEmptyTrainOperationPlanTrain())
-const trainOperationPlanMovementMode = ref<TemplateEditMode>('create')
+const trainOperationPlanMovementMode = ref<InlineEditMode>('create')
 const trainOperationPlanMovementForm = ref(createEmptyTrainOperationPlanMovement())
 const trainOperationPlanMovementRouteIds = ref<string[]>([])
 const trainOperationPlanStartTime = ref('00:00')
 const trainOperationPlanEndTime = ref('24:00')
 const routePickerVisible = ref(false)
-const routePickerTarget = ref<RoutePickerTarget>('movementTemplate')
+const routePickerTarget = ref<RoutePickerTarget>('trainOperationPlanMovement')
 const routePickerSelectedIds = ref<string[]>([])
 const routePickerFilters = ref<RoutePickerFilters>(createEmptyRoutePickerFilters())
 const routePickerPreviewRouteId = ref('')
@@ -2802,7 +2304,7 @@ const routePickerTableHeight = ref(routePickerDefaultTableHeight)
 const routePickerNodeFilterStage = ref<RoutePickerNodeFilterStage>('start')
 const loadingRoutePickerLayout = ref(false)
 const operationPlanManagerVisible = ref(false)
-const operationPlanObjectMode = ref<TemplateEditMode>('create')
+const operationPlanObjectMode = ref<InlineEditMode>('create')
 const operationPlanObjectOriginalId = ref('')
 const operationPlanObjectForm = ref(createEmptyOperationPlanObject())
 
@@ -2812,8 +2314,6 @@ let stationSchemeLoadVersion = 0
 let operationPlanObjectLoadVersion = 0
 let stationRouteLoadVersion = 0
 let stationRouteEndLoadVersion = 0
-let trainTemplateLoadVersion = 0
-let movementTemplateLoadVersion = 0
 let trainOperationPlanLoadVersion = 0
 let cellOccupationRecalculationVersion = 0
 let trainSelectionVersion = 0
@@ -2822,8 +2322,6 @@ let operationPlanChartLoadVersion = 0
 let operationPlanChartSaveVersion = 0
 let resultPlanNavigationVersion = 0
 let stationScopeReady: Promise<void> = Promise.resolve()
-let processTrainSourceRequestVersion = 0
-let processTrainGenerationVersion = 0
 let processPlanSourceRequestVersion = 0
 let processPlanGenerationVersion = 0
 let processConstraintCatalogVersion = 0
@@ -2844,41 +2342,33 @@ const hasSchemeScope = computed(() => Boolean(
     currentStationSchemeId.value.trim(),
 ))
 const hasScope = computed(() => hasSchemeScope.value && Boolean(currentOperationPlanId.value.trim()))
-const isSchemeTemplateTab = computed(() => activeOperationPlanTab.value === 'operationProcess' || activeOperationPlanTab.value === 'trainTemplate')
-const selectedTrainTemplate = computed(() => {
-    const id = selectedTrainTemplateId.value.trim()
-    return trainTemplates.value.find((item) => item.trainTemplateID === id) || null
-})
+const isSchemeTemplateTab = computed(() => activeOperationPlanTab.value === 'operationProcess')
 const selectedTrainOperationPlanTrain = computed(() => {
     const id = selectedTrainOperationPlanTrainId.value.trim()
     return trainOperationPlanTrains.value.find((item) => item.id === id) || null
 })
-const trainTemplateInlineActive = computed(() => trainTemplateCreating.value || Boolean(trainTemplateEditingId.value))
-const movementTemplateInlineActive = computed(() => movementTemplateCreating.value || Boolean(movementTemplateEditingId.value))
 const trainOperationPlanTrainInlineActive = computed(() => trainOperationPlanTrainCreating.value || Boolean(trainOperationPlanTrainEditingId.value))
 const trainOperationPlanMovementInlineActive = computed(() => trainOperationPlanMovementCreating.value || Boolean(trainOperationPlanMovementEditingKey.value))
 const trainOperationPlanInlineActive = computed(() => trainOperationPlanTrainInlineActive.value || trainOperationPlanMovementInlineActive.value)
-const operationPlanInlineActive = computed(() => trainTemplateInlineActive.value || movementTemplateInlineActive.value || trainOperationPlanInlineActive.value)
+const operationPlanInlineActive = computed(() => trainOperationPlanInlineActive.value)
 const operationPlanSelectorProps = computed(() => ({
     options: operationPlanOptions.value.map(option => ({ value: option.operationPlanID, label: formatOperationPlanLabel(option) })),
     loading: loadingOperationPlans.value,
     disabled: !currentStationSchemeId.value || loadingOperationPlans.value || operationPlanInlineActive.value || savingTrainOperationPlanMovement.value || cellOccupancyImportBusy.value || refreshingCellOccupancyImport.value || openingResultPlan.value,
     manageDisabled: !props.selectedInstanceId || !currentStationSchemeId.value,
-    refreshDisabled: !canLoadTemplates.value || operationPlanInlineActive.value,
+    refreshDisabled: !canRefreshPlanData.value || operationPlanInlineActive.value,
 }))
 const operationPlanObjectInlineActive = computed(() => (
     operationPlanOptions.value.some((item) => item.isDraft) ||
     Boolean(operationPlanObjectOriginalId.value)
 ))
-const canLoadTemplates = computed(() => hasSchemeScope.value && !loadingTrainTemplates.value && !deletingTrainOperationPlanTrains.value && !savingTrainOperationPlanMovement.value && operationPlanChartDrag.value === null)
-const canEditTrainTemplates = computed(() => hasSchemeScope.value && !savingTrainTemplate.value && !deletingTrainOperationPlanTrains.value)
-const processTrainScopeKey = computed(() => JSON.stringify(getStationSchemeScope()))
+const canRefreshPlanData = computed(() => hasSchemeScope.value && !deletingTrainOperationPlanTrains.value && !savingTrainOperationPlanMovement.value && operationPlanChartDrag.value === null)
+const stationSchemeScopeKey = computed(() => JSON.stringify(getStationSchemeScope()))
 const operationPlanScopeKey = computed(() => JSON.stringify(getOperationPlanScope()))
 const resourceOccupancyChartScope = computed(() => hasScope.value ? getOperationPlanScope() : null)
 const stationPlanChartSelectionScope = computed(() => JSON.stringify([
     operationPlanScopeKey.value, activeStationPlanChartID.value, stationPlanChartSelectionRevision.value,
 ]))
-const selectedProcessTrainSource = computed(() => processTrainSources.value.find(source => source.id === processTrainSourceID.value) || null)
 const processConstraintsByTrain = computed(() => new Map(trainProcessConstraints.value.map(snapshot => [snapshot.trainID, snapshot])))
 const selectedTrainProcessConstraints = computed(() => processConstraintsByTrain.value.get(selectedTrainOperationPlanTrainId.value) || null)
 const selectedTrainProcessPrecedences = computed(() => {
@@ -2895,21 +2385,12 @@ const canGeneratePlanFromProcess = computed(() => (
     !deletingTrainOperationPlanTrains.value &&
     hasScope.value && !operationPlanInlineActive.value && !operationPlanObjectInlineActive.value &&
     !loadingTrainOperationPlan.value && !savingTrainOperationPlanTrain.value && !savingTrainOperationPlanMovement.value &&
-    !generatingTrainOperationPlan.value && !generatingPlanFromProcess.value && !generatingTrainFromProcess.value &&
-    !loadingProcessPlanSources.value
+    !generatingPlanFromProcess.value && !loadingProcessPlanSources.value
 ))
 const validProcessPlanParameters = computed(() => (
     processPlanBatch.value !== null &&
     parseOperationPlanTime(processPlanStartTime.value) !== null && parseOperationPlanTime(processPlanEndTime.value) !== null
 ))
-const canGenerateTrainFromProcess = computed(() => (
-    canEditTrainTemplates.value && !operationPlanInlineActive.value &&
-    !loadingTrainTemplates.value && !loadingMovementTemplates.value && !savingMovementTemplate.value &&
-    !loadingProcessTrainSources.value && !generatingTrainFromProcess.value &&
-    !generatingTrainOperationPlan.value && !generatingPlanFromProcess.value
-))
-const canLoadMovementTemplates = computed(() => hasSchemeScope.value && selectedTrainTemplate.value !== null && !loadingMovementTemplates.value && !deletingTrainOperationPlanTrains.value)
-const canEditMovementTemplates = computed(() => canLoadMovementTemplates.value && !savingMovementTemplate.value && !trainTemplateInlineActive.value)
 const canLoadTrainOperationPlan = computed(() => hasScope.value && !stationPlanCreationSaving.value && !stationProcessTrainSaving.value && !recalculatingCellOccupations.value && !loadingTrainOperationPlan.value && !generatingPlanFromProcess.value && !deletingTrainOperationPlanTrains.value && !savingTrainOperationPlanMovement.value)
 const canLoadOperationPlanChart = computed(() => (
     hasScope.value &&
@@ -2934,8 +2415,8 @@ const canExportCapacityReport = computed(() => (
     !loadingStationSchemes.value && !loadingOperationPlans.value && !loadingStationPlanSettings.value &&
     !loadingOperationBottleneckSummaryCategories.value && !loadingOperationOccupationTimeSubTableSettings.value &&
     !loadingProcessConstraintCatalog.value && !savingTrainOperationPlanTrain.value &&
-    !savingOperationPlanObject.value && !generatingTrainOperationPlan.value && !generatingPlanFromProcess.value &&
-    !generatingTrainFromProcess.value && !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
+    !savingOperationPlanObject.value && !generatingPlanFromProcess.value &&
+    !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
     !savingStationPlanSettings.value && !stationPlanSettingsVisible.value && !stationPlanSettingsSaveError.value &&
     !savingOperationBottleneckSummaryCategories.value && !savingOperationOccupationTimeSubTableSettings.value &&
     !operationBottleneckRoutePickerVisible.value && !operationOccupationTimeSubTableDialogVisible.value &&
@@ -3066,25 +2547,12 @@ async function exportCapacityReport() {
         exportingCapacityReport.value = false
     }
 }
-const canGenerateTrainOperationPlan = computed(() => (
-    hasScope.value &&
-    !stationProcessTrainSaving.value &&
-    !recalculatingCellOccupations.value &&
-    !deletingTrainOperationPlanTrains.value &&
-    !generatingPlanFromProcess.value &&
-    !generatingTrainOperationPlan.value &&
-    !savingTrainOperationPlanMovement.value &&
-    operationPlanChartDrag.value === null &&
-    !loadingTrainOperationPlan.value &&
-    !operationPlanInlineActive.value
-))
 const canOpenModelSolving = computed(() => (
     hasScope.value && !props.creatingSolveTask && !openingResultPlan.value &&
     !loadingStationSchemes.value && !loadingOperationPlans.value && !loadingTrainOperationPlan.value &&
     !stationProcessTrainSaving.value && !stationPlanCreationSaving.value &&
     !recalculatingCellOccupations.value && !deletingTrainOperationPlanTrains.value &&
-    !generatingPlanFromProcess.value && !generatingTrainOperationPlan.value &&
-    !savingTrainOperationPlanMovement.value && !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
+    !generatingPlanFromProcess.value && !savingTrainOperationPlanMovement.value && !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
     operationPlanChartDrag.value === null && !operationPlanInlineActive.value
 ))
 const canEditTrainOperationPlan = computed(() => (
@@ -3095,7 +2563,6 @@ const canEditTrainOperationPlan = computed(() => (
     !deletingTrainOperationPlanTrains.value &&
     !generatingPlanFromProcess.value &&
     !loadingTrainOperationPlan.value &&
-    !generatingTrainOperationPlan.value &&
     !savingTrainOperationPlanTrain.value &&
     !savingTrainOperationPlanMovement.value
 ))
@@ -3119,21 +2586,14 @@ const canConfigureStationPlanCharts = computed(() => (
 const canDeleteSelectedTrainOperationPlanTrains = computed(() => (
     canEditTrainOperationPlan.value && !operationPlanInlineActive.value && !operationPlanObjectInlineActive.value &&
     !loadingStationSchemes.value && !loadingOperationPlans.value && !loadingOperationPlanChart.value &&
-    !loadingTrainTemplates.value && !loadingMovementTemplates.value &&
-    !savingTrainTemplate.value && !savingMovementTemplate.value && !savingOperationPlanObject.value &&
-    !generatingTrainFromProcess.value
+    !savingOperationPlanObject.value
 ))
 const canImportCellOccupancy = computed(() => (
     canDeleteSelectedTrainOperationPlanTrains.value && !confirmingTrainBatchDelete.value &&
     !cellOccupancyImportBusy.value && !refreshingCellOccupancyImport.value &&
     !loadingStationRoutes.value && !loadingStationRouteEnds.value &&
-    !loadingProcessTrainSources.value && !loadingProcessPlanSources.value
+    !loadingProcessPlanSources.value
 ))
-const trainTemplateCountText = computed(() => t('operationPlan.train.count', { count: trainTemplates.value.length }))
-const movementTemplateCountText = computed(() => {
-    const trainName = selectedTrainTemplate.value?.name || ''
-    return t('operationPlan.movement.count', { count: movementTemplates.value.length, train: trainName })
-})
 const trainOperationPlanTrainCountText = computed(() => (
     t('operationPlan.trainOperationPlan.train.count', { count: trainOperationPlanTrains.value.length })
 ))
@@ -3158,8 +2618,6 @@ const operationBottleneckAnalysisCountText = computed(() => (
 const operationBottleneckSummaryCountText = computed(() => (
     t('operationPlan.operationBottleneckAnalysis.summary.count', { count: displayOperationBottleneckSummaryRows.value.length })
 ))
-const trainTemplateEmptyText = computed(() => hasSchemeScope.value ? t('operationPlan.train.empty') : t('operationPlan.empty.selectScheme'))
-const movementTemplateEmptyText = computed(() => selectedTrainTemplate.value ? t('operationPlan.movement.empty') : t('operationPlan.empty.expandTrain'))
 const trainOperationPlanEmptyText = computed(() => (
     hasScope.value
         ? t('operationPlan.trainOperationPlan.empty')
@@ -3196,16 +2654,6 @@ const operationBottleneckSummaryEmptyText = computed(() => {
     if (displayOperationBottleneckAnalysisRows.value.length === 0) return t('operationPlan.operationBottleneckAnalysis.empty')
     return t('operationPlan.operationBottleneckAnalysis.summary.empty')
 })
-const visibleTrainTemplates = computed<TrainTemplate[]>(() => (
-    trainTemplateCreating.value
-        ? [{ ...trainTemplateForm.value, isDraft: true }, ...trainTemplates.value]
-        : trainTemplates.value
-))
-const visibleMovementTemplates = computed<MovementTemplate[]>(() => (
-    movementTemplateCreating.value
-        ? [{ ...movementTemplateForm.value, isDraft: true }, ...movementTemplates.value]
-        : movementTemplates.value
-))
 const filteredTrainOperationPlanTrains = computed(() => {
     const terms = trainOperationPlanTrainSearch.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean)
     return trainOperationPlanTrains.value.filter(row => {
@@ -3988,23 +3436,23 @@ const routePickerTypeFilterOptions = computed<RouteListSelectOption[]>(() => (
 ))
 const routePickerSummaryText = computed(() => {
     if (routePickerSelectedIds.value.length > 0) {
-        return t('operationPlan.movement.routePicker.selectionCount', {
+        return t('operationPlan.routePicker.selectionCount', {
             selected: routePickerSelectedIds.value.length,
             total: routePickerRoutes.value.length,
         })
     }
     if (routePickerFiltersActive.value) {
-        return t('operationPlan.movement.routePicker.filterCount', {
+        return t('operationPlan.routePicker.filterCount', {
             filtered: filteredRoutePickerRoutes.value.length,
             total: routePickerRoutes.value.length,
         })
     }
-    return t('operationPlan.movement.routePicker.count', { count: routePickerRoutes.value.length })
+    return t('operationPlan.routePicker.count', { count: routePickerRoutes.value.length })
 })
 const routePickerEmptyText = computed(() => (
     routePickerFiltersActive.value
-        ? t('operationPlan.movement.routePicker.filterEmpty')
-        : t('operationPlan.movement.routePicker.empty')
+        ? t('operationPlan.routePicker.filterEmpty')
+        : t('operationPlan.routePicker.empty')
 ))
 const routePickerNodeFiltersActive = computed(() => (
     routePickerFilters.value.startNodeIds.length > 0 ||
@@ -4051,40 +3499,12 @@ const routePickerHighlightedRouteArrowNodeIds = computed(() => routePickerHighli
 const routePickerHighlightedRouteColor = computed(() => getStationRouteHighlightColor(selectedRoutePickerPreviewRoute.value?.type || ''))
 const routePickerHighlightedRouteArrowVisible = computed(() => routePickerHighlightedRouteArrowNodeIds.value.length >= 2)
 
-function createEmptyTrainTemplate(): TrainTemplate {
-    return {
-        instanceID: '',
-        stationSchemeID: '',
-        operationPlanID: '',
-        trainTemplateID: '',
-        name: '',
-        type: '',
-        number: null,
-        isFixedOperation: false,
-    }
-}
-
-function createEmptyMovementTemplate(): MovementTemplate {
-    return {
-        instanceID: '',
-        stationSchemeID: '',
-        operationPlanID: '',
-        trainTemplateID: '',
-        movementID: '',
-        name: '',
-        routeIDList: '',
-        minDuration: null,
-        sortOrder: null,
-    }
-}
-
 function createEmptyTrainOperationPlanTrain(): TrainOperationPlanTrain {
     return {
         instanceID: '',
         stationSchemeID: '',
         operationPlanID: '',
         id: '',
-        trainTemplateID: '',
         trainNumber: '',
         name: '',
         trainType: '',
@@ -4099,7 +3519,6 @@ function createEmptyTrainOperationPlanMovement(): TrainOperationPlanMovement {
         stationSchemeID: '',
         operationPlanID: '',
         trainID: '',
-        trainTemplateID: '',
         movementID: '',
         name: '',
         routeIDList: '',
@@ -4293,37 +3712,6 @@ function getLayoutGridSpacing(layoutData: any) {
     return Number.isFinite(parsedSpacing) && parsedSpacing > 0 ? parsedSpacing : 20
 }
 
-function normalizeTrainTemplate(item: any): TrainTemplate | null {
-    const trainTemplateID = readString(item, 'trainTemplateID', 'TrainTemplateID').trim()
-    if (!trainTemplateID) return null
-    return {
-        instanceID: readString(item, 'instanceID', 'InstanceID').trim(),
-        stationSchemeID: readString(item, 'stationSchemeID', 'StationSchemeID').trim(),
-        operationPlanID: readString(item, 'operationPlanID', 'OperationPlanID').trim(),
-        trainTemplateID,
-        name: readString(item, 'name', 'Name').trim() || trainTemplateID,
-        type: readString(item, 'type', 'Type').trim(),
-        number: readOptionalInteger(item, 'number', 'Number'),
-        isFixedOperation: readBoolean(item, false, 'isFixedOperation', 'IsFixedOperation'),
-    }
-}
-
-function normalizeMovementTemplate(item: any): MovementTemplate | null {
-    const movementID = readString(item, 'movementID', 'MovementID').trim()
-    if (!movementID) return null
-    return {
-        instanceID: readString(item, 'instanceID', 'InstanceID').trim(),
-        stationSchemeID: readString(item, 'stationSchemeID', 'StationSchemeID').trim(),
-        operationPlanID: readString(item, 'operationPlanID', 'OperationPlanID').trim(),
-        trainTemplateID: readString(item, 'trainTemplateID', 'TrainTemplateID').trim(),
-        movementID,
-        name: readString(item, 'name', 'Name').trim() || movementID,
-        routeIDList: readString(item, 'routeIDList', 'RouteIDList').trim(),
-        minDuration: readOptionalInteger(item, 'minDuration', 'MinDuration'),
-        sortOrder: readOptionalInteger(item, 'sortOrder', 'SortOrder'),
-    }
-}
-
 function normalizeTrainOperationPlanTrain(item: any): TrainOperationPlanTrain | null {
     const id = readString(item, 'id', 'ID').trim()
     if (!id) return null
@@ -4332,7 +3720,6 @@ function normalizeTrainOperationPlanTrain(item: any): TrainOperationPlanTrain | 
         stationSchemeID: readString(item, 'stationSchemeID', 'StationSchemeID').trim(),
         operationPlanID: readString(item, 'operationPlanID', 'OperationPlanID').trim(),
         id,
-        trainTemplateID: readString(item, 'trainTemplateID', 'TrainTemplateID').trim(),
         trainNumber: readString(item, 'trainNumber', 'TrainNumber').trim(),
         name: readString(item, 'name', 'Name').trim(),
         trainType: readString(item, 'trainType', 'TrainType').trim(),
@@ -4350,7 +3737,6 @@ function normalizeTrainOperationPlanMovement(item: any): TrainOperationPlanMovem
         stationSchemeID: readString(item, 'stationSchemeID', 'StationSchemeID').trim(),
         operationPlanID: readString(item, 'operationPlanID', 'OperationPlanID').trim(),
         trainID,
-        trainTemplateID: readString(item, 'trainTemplateID', 'TrainTemplateID').trim(),
         movementID,
         name: readString(item, 'name', 'Name').trim(),
         routeIDList: readString(item, 'routeIDList', 'RouteIDList').trim(),
@@ -4540,31 +3926,16 @@ function formatIdentifierTooltip(entries: Array<[string, string]>) {
     return entries.map(([label, value]) => `${label}: ${value}`).join(' / ')
 }
 
-function getTrainTemplateNameTooltip(row: TrainTemplate) {
-    return formatIdentifierTooltip([
-        [t('operationPlan.train.fields.trainTemplateID'), formatAutoIdentifierValue(row.trainTemplateID)],
-    ])
-}
-
-function getMovementTemplateNameTooltip(row: MovementTemplate) {
-    return formatIdentifierTooltip([
-        [t('operationPlan.train.fields.trainTemplateID'), formatIdentifierValue(row.trainTemplateID || selectedTrainTemplate.value?.trainTemplateID)],
-        [t('operationPlan.movement.fields.movementID'), formatAutoIdentifierValue(row.movementID)],
-    ])
-}
-
 function getTrainOperationPlanTrainNameTooltip(row: TrainOperationPlanTrain) {
     return formatIdentifierTooltip([
         [t('operationPlan.trainOperationPlan.train.fields.id'), formatAutoIdentifierValue(row.id)],
-        [t('operationPlan.train.fields.trainTemplateID'), formatIdentifierValue(row.trainTemplateID)],
     ])
 }
 
 function getTrainOperationPlanMovementNameTooltip(row: TrainOperationPlanMovement) {
     return formatIdentifierTooltip([
         [t('operationPlan.trainOperationPlan.train.fields.id'), formatIdentifierValue(row.trainID || selectedTrainOperationPlanTrain.value?.id)],
-        [t('operationPlan.train.fields.trainTemplateID'), formatIdentifierValue(row.trainTemplateID || selectedTrainOperationPlanTrain.value?.trainTemplateID)],
-        [t('operationPlan.movement.fields.movementID'), formatAutoIdentifierValue(row.movementID)],
+        [t('operationPlan.trainOperationPlan.movement.fields.movementID'), formatAutoIdentifierValue(row.movementID)],
     ])
 }
 
@@ -5837,10 +5208,7 @@ function getActiveRoutePickerSourceIds() {
     if (routePickerTarget.value === 'trainOperationPlanMovementRoute') {
         return trainOperationPlanMovementForm.value.route ? [trainOperationPlanMovementForm.value.route] : []
     }
-    if (routePickerTarget.value === 'trainOperationPlanMovement') {
-        return trainOperationPlanMovementRouteIds.value
-    }
-    return movementTemplateRouteIds.value
+    return trainOperationPlanMovementRouteIds.value
 }
 
 function sortRouteListOptions(options: RouteListSelectOption[]) {
@@ -6091,7 +5459,7 @@ function handleRoutePickerTableResizeKeydown(event: KeyboardEvent) {
     void nextTick(() => fitRoutePickerLayoutToFullView())
 }
 
-async function openRoutePicker(target: RoutePickerTarget = 'movementTemplate') {
+async function openRoutePicker(target: RoutePickerTarget = 'trainOperationPlanMovement') {
     routePickerTarget.value = target
     routePickerSelectedIds.value = normalizeRoutePickerValues(getActiveRoutePickerSourceIds())
     routePickerPreviewRouteId.value = ''
@@ -6119,10 +5487,8 @@ function confirmRoutePicker() {
     const selectedIds = normalizeRoutePickerValues(routePickerSelectedIds.value)
     if (routePickerTarget.value === 'trainOperationPlanMovementRoute') {
         trainOperationPlanMovementForm.value.route = selectedIds[0] || ''
-    } else if (routePickerTarget.value === 'trainOperationPlanMovement') {
-        trainOperationPlanMovementRouteIds.value = selectedIds
     } else {
-        movementTemplateRouteIds.value = selectedIds
+        trainOperationPlanMovementRouteIds.value = selectedIds
     }
     routePickerVisible.value = false
 }
@@ -6213,38 +5579,6 @@ function selectRoutePickerPreviewRoute(row: StationRouteOption) {
     routePickerPreviewRouteId.value = row.id
 }
 
-function isTrainTemplateEditing(row: TrainTemplate) {
-    return !row.isDraft && trainTemplateEditingId.value === row.trainTemplateID
-}
-
-function isTrainTemplateInlineEditing(row: TrainTemplate) {
-    return Boolean(row.isDraft) || isTrainTemplateEditing(row)
-}
-
-function isMovementTemplateEditing(row: MovementTemplate) {
-    return !row.isDraft && movementTemplateEditingId.value === row.movementID
-}
-
-function isMovementTemplateInlineEditing(row: MovementTemplate) {
-    return Boolean(row.isDraft) || isMovementTemplateEditing(row)
-}
-
-function isTrainTemplateExpanded(row: TrainTemplate) {
-    if (isTrainTemplateInlineEditing(row)) return false
-    return selectedTrainTemplateId.value === row.trainTemplateID
-}
-
-function getTrainTemplateRowClassName({ row }: { row: TrainTemplate }) {
-    if (row.isDraft) return 'is-draft-row'
-    if (isTrainTemplateEditing(row)) return 'is-edit-row'
-    return isTrainTemplateExpanded(row) ? 'is-expanded-row' : ''
-}
-
-function getMovementTemplateRowClassName({ row }: { row: MovementTemplate }) {
-    if (row.isDraft) return 'is-draft-row'
-    return isMovementTemplateEditing(row) ? 'is-edit-row' : ''
-}
-
 function getTrainOperationPlanTrainRowClassName({ row }: { row: TrainOperationPlanTrain }) {
     if (row.isDraft) return 'is-draft-row'
     if (isTrainOperationPlanTrainEditing(row)) return 'is-edit-row'
@@ -6254,14 +5588,6 @@ function getTrainOperationPlanTrainRowClassName({ row }: { row: TrainOperationPl
 function getTrainOperationPlanMovementRowClassName({ row }: { row: TrainOperationPlanMovement }) {
     if (row.isDraft) return 'is-draft-row'
     return isTrainOperationPlanMovementEditing(row) ? 'is-edit-row' : ''
-}
-
-function getTrainTemplateRowKey(row: TrainTemplate) {
-    return row.isDraft ? '__train_template_draft__' : row.trainTemplateID
-}
-
-function getMovementTemplateRowKey(row: MovementTemplate) {
-    return row.isDraft ? '__movement_template_draft__' : row.movementID
 }
 
 function getTrainOperationPlanTrainRowKey(row: TrainOperationPlanTrain) {
@@ -6276,71 +5602,11 @@ function getTrainOperationPlanMovementIdentityKey(row: TrainOperationPlanMovemen
     return `${row.trainID}::${row.movementID}`
 }
 
-function assignMovementTemplateSortOrders(items: MovementTemplate[]) {
-    items.forEach((item, index) => {
-        item.sortOrder = index
-    })
-    return items
-}
-
 function assignTrainOperationPlanMovementSortOrders(items: TrainOperationPlanMovement[]) {
     items.forEach((item, index) => {
         item.sortOrder = index
     })
     return items
-}
-
-function getMovementTemplateOrderIndex(row: MovementTemplate) {
-    return movementTemplates.value.findIndex((item) => item.movementID === row.movementID)
-}
-
-function canMoveMovementTemplate(row: MovementTemplate, direction: -1 | 1) {
-    if (row.isDraft || !canEditMovementTemplates.value || operationPlanInlineActive.value || savingMovementTemplate.value) return false
-    const index = getMovementTemplateOrderIndex(row)
-    return index >= 0 && index + direction >= 0 && index + direction < movementTemplates.value.length
-}
-
-async function moveMovementTemplate(row: MovementTemplate, direction: -1 | 1) {
-    if (!canMoveMovementTemplate(row, direction)) return
-
-    const previousItems = movementTemplates.value.map((item) => ({ ...item }))
-    const nextItems = movementTemplates.value.map((item) => ({ ...item }))
-    const index = nextItems.findIndex((item) => item.movementID === row.movementID)
-    const targetIndex = index + direction
-    const currentItem = nextItems[index]
-    const targetItem = nextItems[targetIndex]
-    if (!currentItem || !targetItem) return
-    nextItems[index] = targetItem
-    nextItems[targetIndex] = currentItem
-    movementTemplates.value = assignMovementTemplateSortOrders(nextItems)
-
-    savingMovementTemplate.value = true
-    try {
-        const instanceID = props.selectedInstanceId
-        const stationSchemeID = currentStationSchemeId.value.trim()
-        const trainTemplateID = selectedTrainTemplate.value?.trainTemplateID || row.trainTemplateID
-        const response = await axios.put('/OperationPlan/UpdateMovementTemplateOrder', {
-            instanceID,
-            stationSchemeID,
-            trainTemplateID,
-            items: movementTemplates.value.map((item, sortOrder) => ({
-                movementID: item.movementID,
-                sortOrder,
-            })),
-        })
-        const savedItems = (Array.isArray(response.data) ? response.data : [])
-            .map(normalizeMovementTemplate)
-            .filter((item): item is MovementTemplate => item !== null)
-        if (savedItems.length > 0) {
-            movementTemplates.value = savedItems
-        }
-    } catch (error) {
-        movementTemplates.value = previousItems
-        console.error('Failed to update movement template order:', error)
-        ElMessage.error(t('operationPlan.movement.messages.updateFailed'))
-    } finally {
-        savingMovementTemplate.value = false
-    }
 }
 
 function getTrainOperationPlanMovementOrderIndex(row: TrainOperationPlanMovement) {
@@ -6429,16 +5695,6 @@ function isTrainOperationPlanMovementInlineEditing(row: TrainOperationPlanMoveme
     return Boolean(row.isDraft) || isTrainOperationPlanMovementEditing(row)
 }
 
-function syncTemplateScope() {
-    trainTemplateForm.value.instanceID = props.selectedInstanceId
-    trainTemplateForm.value.stationSchemeID = currentStationSchemeId.value.trim()
-    trainTemplateForm.value.operationPlanID = ''
-    movementTemplateForm.value.instanceID = props.selectedInstanceId
-    movementTemplateForm.value.stationSchemeID = currentStationSchemeId.value.trim()
-    movementTemplateForm.value.operationPlanID = ''
-    movementTemplateForm.value.trainTemplateID = selectedTrainTemplate.value?.trainTemplateID || ''
-}
-
 function syncTrainOperationPlanScope() {
     trainOperationPlanTrainForm.value.instanceID = props.selectedInstanceId
     trainOperationPlanTrainForm.value.stationSchemeID = currentStationSchemeId.value.trim()
@@ -6459,20 +5715,11 @@ function clearOperationPlans() {
     savingOperationPlanObject.value = false
 }
 
-function clearTrainTemplates() {
+function clearSchemePlanData() {
     clearTrainOperationPlanSelection()
-    trainTemplateLoadVersion++
-    movementTemplateLoadVersion++
     trainOperationPlanLoadVersion++
-    trainTemplateCreating.value = false
-    movementTemplateCreating.value = false
-    trainTemplateEditingId.value = ''
-    movementTemplateEditingId.value = ''
-    trainTemplates.value = []
-    selectedTrainTemplateId.value = ''
-    movementTemplates.value = []
     routePickerVisible.value = false
-    routePickerTarget.value = 'movementTemplate'
+    routePickerTarget.value = 'trainOperationPlanMovement'
     routePickerSelectedIds.value = []
     routePickerPreviewRouteId.value = ''
     trainOperationPlanTrainCreating.value = false
@@ -6488,7 +5735,6 @@ function clearTrainTemplates() {
     selectedTrainOperationPlanTrainId.value = ''
     loadingTrainOperationPlan.value = false
     loadingOperationPlanChart.value = false
-    generatingTrainOperationPlan.value = false
     clearOperationPlanChart()
     clearRoutePickerLayoutPreview()
 }
@@ -6498,7 +5744,7 @@ async function loadOperationPlans() {
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
         clearOperationPlans()
-        clearTrainTemplates()
+        clearSchemePlanData()
         return
     }
 
@@ -6602,18 +5848,18 @@ function openProcessConstraintDrawer() {
 }
 
 async function loadProcessConstraintCatalog() {
-    if (!hasSchemeScope.value || loadingProcessConstraintCatalog.value || processConstraintCatalogScopeKey.value === processTrainScopeKey.value) return
+    if (!hasSchemeScope.value || loadingProcessConstraintCatalog.value || processConstraintCatalogScopeKey.value === stationSchemeScopeKey.value) return
     const scope = getStationSchemeScope()
     const requestVersion = ++processConstraintCatalogVersion
     loadingProcessConstraintCatalog.value = true
     processConstraintCatalogError.value = ''
     try {
         const catalog = await processTemplateAPI.catalog(scope)
-        if (requestVersion !== processConstraintCatalogVersion || !matchesProcessTrainScope(scope)) return
+        if (requestVersion !== processConstraintCatalogVersion || !matchesStationSchemeScope(scope)) return
         processConstraintCatalog.value = catalog
         processConstraintCatalogScopeKey.value = JSON.stringify(scope)
     } catch (error) {
-        if (requestVersion !== processConstraintCatalogVersion || !matchesProcessTrainScope(scope)) return
+        if (requestVersion !== processConstraintCatalogVersion || !matchesStationSchemeScope(scope)) return
         processConstraintCatalogError.value = getApiErrorMessage(error, t('operationPlan.trainOperationPlan.fromProcess.catalogFailed'))
     } finally {
         if (requestVersion === processConstraintCatalogVersion) loadingProcessConstraintCatalog.value = false
@@ -6636,7 +5882,7 @@ async function openRequestedResultPlan(request: PlanNavigationRequest) {
         if (operationPlanInlineActive.value || savingTrainOperationPlanMovement.value || cellOccupancyImportBusy.value ||
             refreshingCellOccupancyImport.value || stationProcessTrainSaving.value || stationPlanCreationSaving.value ||
             recalculatingCellOccupations.value || deletingTrainOperationPlanTrains.value || generatingPlanFromProcess.value ||
-            generatingTrainOperationPlan.value || stationPlanActions.busy || operationPlanChartDrag.value !== null) {
+            stationPlanActions.busy || operationPlanChartDrag.value !== null) {
             ElMessage.warning(t('operationPlan.solveNavigation.finishEditing'))
             return
         }
@@ -6851,17 +6097,6 @@ async function deleteOperationPlanObject(row: StationOperationPlan) {
     }
 }
 
-function clearMovementTemplates() {
-    movementTemplateLoadVersion++
-    movementTemplateCreating.value = false
-    movementTemplateEditingId.value = ''
-    movementTemplates.value = []
-    routePickerVisible.value = false
-    routePickerTarget.value = 'movementTemplate'
-    routePickerSelectedIds.value = []
-    routePickerPreviewRouteId.value = ''
-}
-
 function clearTrainOperationPlan() {
     operationPlanChartGeometry.value = null
     operationPlanChartLaneAssignments.value = {}
@@ -6882,7 +6117,6 @@ function clearTrainOperationPlan() {
     selectedTrainOperationPlanTrainId.value = ''
     loadingTrainOperationPlan.value = false
     loadingOperationPlanChart.value = false
-    generatingTrainOperationPlan.value = false
     clearOperationPlanChart()
 }
 
@@ -6917,7 +6151,7 @@ async function loadStationSchemes() {
         stationSchemeOptions.value = []
         loadingStationSchemes.value = false
         clearOperationPlans()
-        clearTrainTemplates()
+        clearSchemePlanData()
         clearTrainOperationPlan()
         return
     }
@@ -7065,7 +6299,7 @@ async function loadProcessPlanSources() {
     } catch (error) {
         if (requestVersion !== processPlanSourceRequestVersion || !processPlanDialogVisible.value || !matchesOperationPlanScope(scope)) return
         processPlanSources.value = []
-        processPlanLoadError.value = getApiErrorMessage(error, t('operationPlan.train.fromProcess.loadFailed'))
+        processPlanLoadError.value = getApiErrorMessage(error, t('operationPlan.trainOperationPlan.fromProcess.loadFailed'))
     } finally {
         if (requestVersion === processPlanSourceRequestVersion) loadingProcessPlanSources.value = false
     }
@@ -7105,7 +6339,7 @@ async function generatePlanFromProcess() {
             trainOperationPlanStartTime.value = startTime
             trainOperationPlanEndTime.value = endTime
         } else {
-            warnings.push(t('operationPlan.train.fromProcess.refreshDeferred'))
+            warnings.push(t('operationPlan.trainOperationPlan.fromProcess.refreshDeferred'))
         }
         processPlanResult.value = {
             trainCount: generatedIDs.size,
@@ -7124,185 +6358,12 @@ async function generatePlanFromProcess() {
     }
 }
 
-function matchesProcessTrainScope(scope: ProcessScope) {
+function matchesStationSchemeScope(scope: ProcessScope) {
     return scope.instanceID === props.selectedInstanceId && scope.stationSchemeID === currentStationSchemeId.value.trim()
 }
 
 function matchesOperationPlanScope(scope: ReturnType<typeof getOperationPlanScope>) {
-    return matchesProcessTrainScope(scope) && scope.operationPlanID === getCurrentOperationPlanID()
-}
-
-function openProcessTrainDialog() {
-    if (!canGenerateTrainFromProcess.value) return
-    processTrainSources.value = []
-    processTrainSourceID.value = ''
-    processTrainLoadError.value = ''
-    processTrainGenerateError.value = ''
-    processTrainDialogVisible.value = true
-    void loadProcessTrainSources()
-}
-
-async function loadProcessTrainSources() {
-    if (!processTrainDialogVisible.value || !hasSchemeScope.value || generatingTrainFromProcess.value) return
-    const scope = getStationSchemeScope()
-    const requestVersion = ++processTrainSourceRequestVersion
-    loadingProcessTrainSources.value = true
-    processTrainLoadError.value = ''
-    processTrainGenerateError.value = ''
-    try {
-        const sources = await processTemplateAPI.list(scope)
-        if (requestVersion !== processTrainSourceRequestVersion || !processTrainDialogVisible.value || !matchesProcessTrainScope(scope)) return
-        processTrainSources.value = sources.filter(source => source.instanceID === scope.instanceID && source.stationSchemeID === scope.stationSchemeID)
-        if (!processTrainSources.value.some(source => source.id === processTrainSourceID.value)) processTrainSourceID.value = ''
-    } catch (error) {
-        if (requestVersion !== processTrainSourceRequestVersion || !processTrainDialogVisible.value || !matchesProcessTrainScope(scope)) return
-        processTrainSources.value = []
-        processTrainSourceID.value = ''
-        processTrainLoadError.value = getApiErrorMessage(error, t('operationPlan.train.fromProcess.loadFailed'))
-    } finally {
-        if (requestVersion === processTrainSourceRequestVersion) loadingProcessTrainSources.value = false
-    }
-}
-
-async function generateTrainFromProcess() {
-    const source = selectedProcessTrainSource.value
-    if (!source || !processTrainDialogVisible.value || !canGenerateTrainFromProcess.value) return
-    const scope = getStationSchemeScope()
-    const runVersion = ++processTrainGenerationVersion
-    const isCurrentRun = () => runVersion === processTrainGenerationVersion && matchesProcessTrainScope(scope)
-    generatingTrainFromProcess.value = true
-    processTrainResult.value = null
-    processTrainGenerateError.value = ''
-    try {
-        const response = await axios.post<ProcessTrainGenerationResponse>('/OperationPlan/GenerateTrainTemplateFromProcess', {
-            ...scope,
-            processTemplateID: source.id,
-            revision: source.revision,
-        })
-        if (!isCurrentRun()) return
-        const generated = normalizeTrainTemplate(response.data.trainTemplate)
-        if (!generated) throw new Error(t('operationPlan.train.fromProcess.invalidResponse'))
-        const warnings = Array.isArray(response.data.warnings) ? response.data.warnings.filter((warning): warning is string => typeof warning === 'string') : []
-        processTrainResult.value = { name: generated.name, movementCount: response.data.movementCount, warnings }
-        if (operationPlanInlineActive.value) {
-            processTrainResult.value.warnings.push(t('operationPlan.train.fromProcess.refreshDeferred'))
-            processTrainDialogVisible.value = false
-            return
-        }
-        await loadTrainTemplates()
-        if (!isCurrentRun()) return
-        if (!operationPlanInlineActive.value) {
-            // Keep the returned row visible even if the follow-up list request failed.
-            if (!trainTemplates.value.some(item => item.trainTemplateID === generated.trainTemplateID)) trainTemplates.value.push(generated)
-            selectedTrainTemplateId.value = generated.trainTemplateID
-            await loadMovementTemplates()
-        } else {
-            processTrainResult.value?.warnings.push(t('operationPlan.train.fromProcess.refreshDeferred'))
-        }
-        if (isCurrentRun()) processTrainDialogVisible.value = false
-    } catch (error) {
-        if (!isCurrentRun()) return
-        processTrainGenerateError.value = getApiErrorMessage(error, error instanceof Error && error.message === t('operationPlan.train.fromProcess.invalidResponse') ? error.message : t('operationPlan.train.fromProcess.generateFailed'))
-    } finally {
-        if (runVersion === processTrainGenerationVersion) generatingTrainFromProcess.value = false
-    }
-}
-
-async function loadTrainTemplates() {
-    const { instanceID, stationSchemeID } = getStationSchemeScope()
-    if (!instanceID || !stationSchemeID) {
-        clearTrainTemplates()
-        return
-    }
-
-    const loadVersion = ++trainTemplateLoadVersion
-    const previousSelectedId = selectedTrainTemplateId.value
-    loadingTrainTemplates.value = true
-    try {
-        const response = await axios.get('/OperationPlan/GetTrainTemplates', {
-            params: { instanceID, stationSchemeID },
-        })
-        if (
-            loadVersion !== trainTemplateLoadVersion ||
-            instanceID !== props.selectedInstanceId ||
-            stationSchemeID !== currentStationSchemeId.value.trim()
-        ) {
-            return
-        }
-
-        trainTemplates.value = (Array.isArray(response.data) ? response.data : [])
-            .map(normalizeTrainTemplate)
-            .filter((item): item is TrainTemplate => item !== null)
-        if (trainTemplates.value.some((item) => item.trainTemplateID === previousSelectedId)) {
-            selectedTrainTemplateId.value = previousSelectedId
-            await loadMovementTemplates()
-        } else {
-            selectedTrainTemplateId.value = ''
-            clearMovementTemplates()
-        }
-    } catch (error) {
-        if (
-            loadVersion !== trainTemplateLoadVersion ||
-            instanceID !== props.selectedInstanceId ||
-            stationSchemeID !== currentStationSchemeId.value.trim()
-        ) {
-            return
-        }
-
-        console.error('Failed to load train templates:', error)
-        clearTrainTemplates()
-        ElMessage.error(t('operationPlan.train.messages.loadFailed'))
-    } finally {
-        if (loadVersion === trainTemplateLoadVersion) {
-            loadingTrainTemplates.value = false
-        }
-    }
-}
-
-async function loadMovementTemplates() {
-    const { instanceID, stationSchemeID } = getStationSchemeScope()
-    const trainTemplateID = selectedTrainTemplate.value?.trainTemplateID || ''
-    if (!instanceID || !stationSchemeID || !trainTemplateID) {
-        clearMovementTemplates()
-        return
-    }
-
-    const loadVersion = ++movementTemplateLoadVersion
-    loadingMovementTemplates.value = true
-    try {
-        const response = await axios.get('/OperationPlan/GetMovementTemplates', {
-            params: { instanceID, stationSchemeID, trainTemplateID },
-        })
-        if (
-            loadVersion !== movementTemplateLoadVersion ||
-            instanceID !== props.selectedInstanceId ||
-            stationSchemeID !== currentStationSchemeId.value.trim() ||
-            trainTemplateID !== selectedTrainTemplate.value?.trainTemplateID
-        ) {
-            return
-        }
-
-        movementTemplates.value = (Array.isArray(response.data) ? response.data : [])
-            .map(normalizeMovementTemplate)
-            .filter((item): item is MovementTemplate => item !== null)
-    } catch (error) {
-        if (
-            loadVersion !== movementTemplateLoadVersion ||
-            instanceID !== props.selectedInstanceId ||
-            stationSchemeID !== currentStationSchemeId.value.trim() ||
-            trainTemplateID !== selectedTrainTemplate.value?.trainTemplateID
-        ) {
-            return
-        }
-
-        console.error('Failed to load movement templates:', error)
-        movementTemplates.value = []
-        ElMessage.error(t('operationPlan.movement.messages.loadFailed'))
-    } finally {
-        if (loadVersion === movementTemplateLoadVersion) {
-            loadingMovementTemplates.value = false
-        }
-    }
+    return matchesStationSchemeScope(scope) && scope.operationPlanID === getCurrentOperationPlanID()
 }
 
 async function recalculateCellOccupations() {
@@ -7669,7 +6730,7 @@ async function loadStationProcessTrainSources() {
         stationProcessTrainSources.value = sources.filter(source => source.instanceID === scope.instanceID && source.stationSchemeID === scope.stationSchemeID)
         stationProcessTrainCatalog.value = catalog
         processConstraintCatalog.value = catalog
-        processConstraintCatalogScopeKey.value = processTrainScopeKey.value
+        processConstraintCatalogScopeKey.value = stationSchemeScopeKey.value
         const source = selectedStationProcessTrainSource.value
         if (!source) {
             stationProcessTrainSourceID.value = ''
@@ -8297,50 +7358,6 @@ async function loadOperationPlanChartData() {
     }
 }
 
-async function generateTrainOperationPlan() {
-    if (generatingPlanFromProcess.value || deletingTrainOperationPlanTrains.value) return
-    const { instanceID, stationSchemeID, operationPlanID } = getOperationPlanScope()
-    if (!instanceID || !stationSchemeID || !operationPlanID) {
-        ElMessage.warning(t('operationPlan.empty.selectScheme'))
-        return
-    }
-    if (operationPlanInlineActive.value) return
-
-    processPlanResult.value = null
-    generatingTrainOperationPlan.value = true
-    loadingTrainOperationPlan.value = true
-    try {
-        const response = await axios.post('/OperationPlan/GenerateTrainOperationPlan', {
-            instanceID,
-            stationSchemeID,
-            operationPlanID,
-            templateParameterSetIDs: { ...templateParameterSetIDs.value },
-            startTime: trainOperationPlanStartTime.value.trim(),
-            endTime: trainOperationPlanEndTime.value.trim(),
-        })
-        if (
-            instanceID !== props.selectedInstanceId ||
-            stationSchemeID !== currentStationSchemeId.value.trim() ||
-            operationPlanID !== getCurrentOperationPlanID()
-        ) {
-            return
-        }
-
-        trainGenerationDialogVisible.value = false
-        normalizeTrainOperationPlanResponse(response.data)
-        if (isOperationPlanChartDataTab(activeOperationPlanTab.value)) {
-            await loadOperationPlanChartData()
-        }
-        ElMessage.success(t('operationPlan.trainOperationPlan.messages.generateSuccess'))
-    } catch (error) {
-        console.error('Failed to generate train operation plan:', error)
-        ElMessage.error(t('operationPlan.trainOperationPlan.messages.generateFailed'))
-    } finally {
-        generatingTrainOperationPlan.value = false
-        loadingTrainOperationPlan.value = false
-    }
-}
-
 function startCreateTrainOperationPlanTrainInline() {
     if (deletingTrainOperationPlanTrains.value) return
     if (!hasScope.value) {
@@ -8551,7 +7568,6 @@ function startCreateTrainOperationPlanMovementInline() {
     trainOperationPlanMovementMode.value = 'create'
     trainOperationPlanMovementForm.value = createEmptyTrainOperationPlanMovement()
     trainOperationPlanMovementForm.value.trainID = selectedTrainOperationPlanTrain.value.id
-    trainOperationPlanMovementForm.value.trainTemplateID = selectedTrainOperationPlanTrain.value.trainTemplateID
     trainOperationPlanMovementForm.value.sortOrder = selectedTrainOperationPlanMovements.value.length
     trainOperationPlanMovementRouteIds.value = []
     syncTrainOperationPlanScope()
@@ -8680,12 +7696,12 @@ async function handleCellOccupancyImported(result: CellOccupancyImportResult, so
 
 async function refreshOperationPlanData() {
     if (!hasSchemeScope.value) {
-        clearTrainTemplates()
+        clearSchemePlanData()
         clearTrainOperationPlan()
         return
     }
 
-    await Promise.all([loadTrainTemplates(), loadStationRoutes(), loadTrainOperationPlan()])
+    await Promise.all([loadStationRoutes(), loadTrainOperationPlan()])
 }
 
 async function handleStationSchemeChange() {
@@ -8694,7 +7710,7 @@ async function handleStationSchemeChange() {
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value
     currentOperationPlanId.value = ''
-    clearTrainTemplates()
+    clearSchemePlanData()
     clearTrainOperationPlan()
     await loadOperationPlans()
     if (operationPlanDisposed || changeVersion !== stationSchemeChangeVersion ||
@@ -8705,19 +7721,6 @@ async function handleStationSchemeChange() {
 async function handleOperationPlanChange() {
     clearTrainOperationPlan()
     await loadTrainOperationPlan()
-}
-
-async function toggleTrainTemplateExpansion(row: TrainTemplate) {
-    if (operationPlanInlineActive.value || isTrainTemplateInlineEditing(row)) return
-
-    if (selectedTrainTemplateId.value === row.trainTemplateID) {
-        selectedTrainTemplateId.value = ''
-        clearMovementTemplates()
-        return
-    }
-
-    selectedTrainTemplateId.value = row.trainTemplateID
-    await loadMovementTemplates()
 }
 
 function handleTrainOperationPlanTrainRowClick(row: TrainOperationPlanTrain, column: { type?: string }, event: Event) {
@@ -8733,312 +7736,6 @@ function toggleTrainOperationPlanTrainExpansion(row: TrainOperationPlanTrain) {
         : row.id
 }
 
-function startCreateTrainTemplateInline() {
-    if (!hasSchemeScope.value) {
-        ElMessage.warning(t('operationPlan.empty.selectScheme'))
-        return
-    }
-    if (operationPlanInlineActive.value) return
-
-    movementTemplateCreating.value = false
-    movementTemplateEditingId.value = ''
-    trainTemplateEditingId.value = ''
-    trainTemplateMode.value = 'create'
-    trainTemplateOriginalId.value = ''
-    trainTemplateForm.value = createEmptyTrainTemplate()
-    syncTemplateScope()
-    trainTemplateCreating.value = true
-}
-
-function cancelCreateTrainTemplateInline() {
-    trainTemplateCreating.value = false
-    trainTemplateOriginalId.value = ''
-    trainTemplateForm.value = createEmptyTrainTemplate()
-}
-
-function cancelEditTrainTemplateInline() {
-    trainTemplateEditingId.value = ''
-    trainTemplateOriginalId.value = ''
-    trainTemplateForm.value = createEmptyTrainTemplate()
-}
-
-function cancelTrainTemplateInline(row: TrainTemplate) {
-    if (row.isDraft) {
-        cancelCreateTrainTemplateInline()
-        return
-    }
-
-    cancelEditTrainTemplateInline()
-}
-
-function startEditTrainTemplateInline(row: TrainTemplate) {
-    if (row.isDraft || !canEditTrainTemplates.value || operationPlanInlineActive.value) return
-
-    movementTemplateCreating.value = false
-    movementTemplateEditingId.value = ''
-    trainTemplateCreating.value = false
-    trainTemplateMode.value = 'edit'
-    trainTemplateEditingId.value = row.trainTemplateID
-    trainTemplateOriginalId.value = row.trainTemplateID
-    trainTemplateForm.value = { ...row }
-    syncTemplateScope()
-}
-
-async function saveTrainTemplate() {
-    syncTemplateScope()
-    const form = trainTemplateForm.value
-    if (!form.name.trim()) {
-        ElMessage.warning(t('operationPlan.train.messages.nameRequired'))
-        return
-    }
-
-    savingTrainTemplate.value = true
-    try {
-        const payload = {
-            instanceID: form.instanceID,
-            stationSchemeID: form.stationSchemeID,
-            originalTrainTemplateID: trainTemplateOriginalId.value,
-            trainTemplateID: form.trainTemplateID.trim(),
-            name: form.name.trim(),
-            type: form.type.trim(),
-            number: form.number,
-            isFixedOperation: form.isFixedOperation ? 1 : 0,
-        }
-        const response = trainTemplateMode.value === 'create'
-            ? await axios.post('/OperationPlan/CreateTrainTemplate', payload)
-            : await axios.put('/OperationPlan/EditTrainTemplate', payload)
-        const saved = normalizeTrainTemplate(response.data)
-        ElMessage.success(t(trainTemplateMode.value === 'create'
-            ? 'operationPlan.train.messages.createSuccess'
-            : 'operationPlan.train.messages.updateSuccess'))
-        trainTemplateCreating.value = false
-        trainTemplateEditingId.value = ''
-        trainTemplateOriginalId.value = ''
-        await loadTrainTemplates()
-        if (saved?.trainTemplateID) {
-            selectedTrainTemplateId.value = saved.trainTemplateID
-            await loadMovementTemplates()
-        }
-    } catch (error) {
-        console.error('Failed to save train template:', error)
-        ElMessage.error(t(trainTemplateMode.value === 'create'
-            ? 'operationPlan.train.messages.createFailed'
-            : 'operationPlan.train.messages.updateFailed'))
-    } finally {
-        savingTrainTemplate.value = false
-    }
-}
-
-async function updateTrainTemplateFixedOperation(row: TrainTemplate, checked: boolean) {
-    if (!canEditTrainTemplates.value || operationPlanInlineActive.value || row.isDraft) return
-    const previousValue = row.isFixedOperation
-    row.isFixedOperation = checked
-    savingTrainTemplate.value = true
-    try {
-        const response = await axios.put('/OperationPlan/EditTrainTemplate', {
-            instanceID: row.instanceID || props.selectedInstanceId,
-            stationSchemeID: row.stationSchemeID || currentStationSchemeId.value.trim(),
-            originalTrainTemplateID: row.trainTemplateID,
-            trainTemplateID: row.trainTemplateID,
-            name: row.name,
-            type: row.type,
-            number: row.number,
-            isFixedOperation: checked ? 1 : 0,
-        })
-        const saved = normalizeTrainTemplate(response.data)
-        if (saved) {
-            const index = trainTemplates.value.findIndex((item) => item.trainTemplateID === row.trainTemplateID)
-            if (index >= 0) trainTemplates.value[index] = saved
-        }
-    } catch (error) {
-        row.isFixedOperation = previousValue
-        console.error('Failed to update train template fixed operation:', error)
-        ElMessage.error(t('operationPlan.train.messages.updateFailed'))
-    } finally {
-        savingTrainTemplate.value = false
-    }
-}
-
-function confirmDeleteTrainTemplate(row: TrainTemplate) {
-    ElMessageBox.confirm(
-        t('operationPlan.train.messages.deleteConfirm', { name: row.name }),
-        t('operationPlan.train.dialogs.deleteTitle'),
-        {
-            confirmButtonText: t('operationPlan.actions.delete'),
-            cancelButtonText: t('operationPlan.actions.cancel'),
-            type: 'warning',
-        },
-    )
-        .then(() => deleteTrainTemplate(row))
-        .catch(() => {
-            return
-        })
-}
-
-async function deleteTrainTemplate(row: TrainTemplate) {
-    loadingTrainTemplates.value = true
-    try {
-        await axios.delete('/OperationPlan/DeleteTrainTemplate', {
-            params: {
-                instanceID: props.selectedInstanceId,
-                stationSchemeID: currentStationSchemeId.value.trim(),
-                trainTemplateID: row.trainTemplateID,
-            },
-        })
-        if (selectedTrainTemplateId.value === row.trainTemplateID) {
-            selectedTrainTemplateId.value = ''
-            clearMovementTemplates()
-        }
-        ElMessage.success(t('operationPlan.train.messages.deleteSuccess'))
-        await loadTrainTemplates()
-    } catch (error) {
-        console.error('Failed to delete train template:', error)
-        ElMessage.error(t('operationPlan.train.messages.deleteFailed'))
-    } finally {
-        loadingTrainTemplates.value = false
-    }
-}
-
-function startCreateMovementTemplateInline() {
-    if (!selectedTrainTemplate.value) {
-        ElMessage.warning(t('operationPlan.empty.expandTrain'))
-        return
-    }
-    if (operationPlanInlineActive.value) return
-
-    movementTemplateMode.value = 'create'
-    movementTemplateEditingId.value = ''
-    movementTemplateOriginalId.value = ''
-    movementTemplateForm.value = createEmptyMovementTemplate()
-    movementTemplateForm.value.sortOrder = movementTemplates.value.length
-    movementTemplateRouteIds.value = []
-    syncTemplateScope()
-    movementTemplateCreating.value = true
-}
-
-function cancelCreateMovementTemplateInline() {
-    movementTemplateCreating.value = false
-    movementTemplateOriginalId.value = ''
-    movementTemplateForm.value = createEmptyMovementTemplate()
-    movementTemplateRouteIds.value = []
-    routePickerVisible.value = false
-    routePickerSelectedIds.value = []
-}
-
-function cancelEditMovementTemplateInline() {
-    movementTemplateEditingId.value = ''
-    movementTemplateOriginalId.value = ''
-    movementTemplateForm.value = createEmptyMovementTemplate()
-    movementTemplateRouteIds.value = []
-    routePickerVisible.value = false
-    routePickerSelectedIds.value = []
-}
-
-function cancelMovementTemplateInline(row: MovementTemplate) {
-    if (row.isDraft) {
-        cancelCreateMovementTemplateInline()
-        return
-    }
-
-    cancelEditMovementTemplateInline()
-}
-
-function startEditMovementTemplateInline(row: MovementTemplate) {
-    if (row.isDraft || !canEditMovementTemplates.value || operationPlanInlineActive.value) return
-
-    movementTemplateCreating.value = false
-    movementTemplateMode.value = 'edit'
-    movementTemplateEditingId.value = row.movementID
-    movementTemplateOriginalId.value = row.movementID
-    movementTemplateForm.value = { ...row }
-    movementTemplateRouteIds.value = parseRouteIDList(row.routeIDList)
-    syncTemplateScope()
-}
-
-async function saveMovementTemplate() {
-    syncTemplateScope()
-    const form = movementTemplateForm.value
-    if (!form.name.trim()) {
-        ElMessage.warning(t('operationPlan.movement.messages.nameRequired'))
-        return
-    }
-
-    savingMovementTemplate.value = true
-    try {
-        const payload = {
-            instanceID: form.instanceID,
-            stationSchemeID: form.stationSchemeID,
-            trainTemplateID: form.trainTemplateID,
-            originalMovementID: movementTemplateOriginalId.value,
-            movementID: form.movementID.trim(),
-            name: form.name.trim(),
-            routeIDList: serializeRouteIDList(movementTemplateRouteIds.value),
-            minDuration: form.minDuration,
-            sortOrder: form.sortOrder,
-        }
-        const response = movementTemplateMode.value === 'create'
-            ? await axios.post('/OperationPlan/CreateMovementTemplate', payload)
-            : await axios.put('/OperationPlan/EditMovementTemplate', payload)
-        const saved = normalizeMovementTemplate(response.data)
-        ElMessage.success(t(movementTemplateMode.value === 'create'
-            ? 'operationPlan.movement.messages.createSuccess'
-            : 'operationPlan.movement.messages.updateSuccess'))
-        movementTemplateCreating.value = false
-        movementTemplateEditingId.value = ''
-        movementTemplateOriginalId.value = ''
-        routePickerVisible.value = false
-        routePickerSelectedIds.value = []
-        await loadMovementTemplates()
-        if (saved?.movementID) {
-            movementTemplateForm.value = saved
-        }
-    } catch (error) {
-        console.error('Failed to save movement template:', error)
-        ElMessage.error(t(movementTemplateMode.value === 'create'
-            ? 'operationPlan.movement.messages.createFailed'
-            : 'operationPlan.movement.messages.updateFailed'))
-    } finally {
-        savingMovementTemplate.value = false
-    }
-}
-
-function confirmDeleteMovementTemplate(row: MovementTemplate) {
-    ElMessageBox.confirm(
-        t('operationPlan.movement.messages.deleteConfirm', { name: row.name }),
-        t('operationPlan.movement.dialogs.deleteTitle'),
-        {
-            confirmButtonText: t('operationPlan.actions.delete'),
-            cancelButtonText: t('operationPlan.actions.cancel'),
-            type: 'warning',
-        },
-    )
-        .then(() => deleteMovementTemplate(row))
-        .catch(() => {
-            return
-        })
-}
-
-async function deleteMovementTemplate(row: MovementTemplate) {
-    loadingMovementTemplates.value = true
-    try {
-        await axios.delete('/OperationPlan/DeleteMovementTemplate', {
-            params: {
-                instanceID: props.selectedInstanceId,
-                stationSchemeID: currentStationSchemeId.value.trim(),
-                trainTemplateID: row.trainTemplateID,
-                movementID: row.movementID,
-            },
-        })
-        ElMessage.success(t('operationPlan.movement.messages.deleteSuccess'))
-        await loadMovementTemplates()
-    } catch (error) {
-        console.error('Failed to delete movement template:', error)
-        ElMessage.error(t('operationPlan.movement.messages.deleteFailed'))
-    } finally {
-        loadingMovementTemplates.value = false
-    }
-}
-
 watch(filteredRoutePickerRoutes, () => {
     if (routePickerVisible.value) syncRoutePickerPreviewWithFilteredRoutes()
 })
@@ -9052,13 +7749,6 @@ watch(activeOperationPlanTab, (tab) => {
     cancelOperationPlanChartDrag()
     if (!openingResultPlan.value && isOperationPlanChartDataTab(tab)) {
         void loadOperationPlanChartData()
-    }
-})
-
-watch(processTrainDialogVisible, visible => {
-    if (!visible) {
-        processTrainSourceRequestVersion++
-        loadingProcessTrainSources.value = false
     }
 })
 
@@ -9143,22 +7833,12 @@ watch(() => JSON.stringify(trainOperationPlanMovements.value), () => {
     if (!stationPlanActions.busy) stationPlanActions.clear()
 }, { flush: 'sync' })
 
-watch(processTrainScopeKey, () => {
+watch(stationSchemeScopeKey, () => {
     processConstraintCatalogVersion++
     processConstraintCatalog.value = { nodes: [], routes: [] }
     loadingProcessConstraintCatalog.value = false
     processConstraintCatalogError.value = ''
     processConstraintCatalogScopeKey.value = ''
-    processTrainSourceRequestVersion++
-    processTrainGenerationVersion++
-    processTrainDialogVisible.value = false
-    loadingProcessTrainSources.value = false
-    generatingTrainFromProcess.value = false
-    processTrainSources.value = []
-    processTrainSourceID.value = ''
-    processTrainLoadError.value = ''
-    processTrainGenerateError.value = ''
-    processTrainResult.value = null
 }, { flush: 'sync' })
 
 watch([operationOccupationTotalTimeSeconds, operationOccupationEmptyWasteFactor], () => {
@@ -9212,7 +7892,7 @@ watch(
             const changeVersion = ++stationSchemeChangeVersion
             clearOperationPlans()
             stationRouteOptions.value = []
-            clearTrainTemplates()
+            clearSchemePlanData()
             await loadStationSchemes()
             if (operationPlanDisposed || changeVersion !== stationSchemeChangeVersion || instanceID !== props.selectedInstanceId) return
             await handleStationSchemeChange()
@@ -9237,8 +7917,6 @@ onBeforeUnmount(() => {
     operationPlanObjectLoadVersion++
     stationRouteLoadVersion++
     stationRouteEndLoadVersion++
-    trainTemplateLoadVersion++
-    movementTemplateLoadVersion++
     trainOperationPlanLoadVersion++
     operationPlanChartLoadVersion++
     resetStationProcessTrain()
@@ -9253,8 +7931,6 @@ onBeforeUnmount(() => {
     processPlanGenerationVersion++
     processConstraintCatalogVersion++
     resultPlanNavigationVersion++
-    processTrainSourceRequestVersion++
-    processTrainGenerationVersion++
     if (operationBottleneckSummaryCategorySaveTimer) {
         window.clearTimeout(operationBottleneckSummaryCategorySaveTimer)
         operationBottleneckSummaryCategorySaveTimer = null
@@ -9319,7 +7995,6 @@ onBeforeUnmount(() => {
     width: clamp(100px, 15vw, 220px);
     min-width: 0;
 }
-
 
 .operation-plan-object-dialog :deep(.el-dialog__body) {
     padding-top: 8px;
@@ -9479,20 +8154,6 @@ onBeforeUnmount(() => {
     min-height: 0;
 }
 
-.operation-plan-grid {
-    display: grid;
-    grid-template-columns: minmax(420px, 760px);
-    align-items: stretch;
-    gap: 12px;
-    min-height: 0;
-    flex: 1;
-    overflow: hidden;
-}
-
-.operation-plan-sub-tab-pane .operation-plan-grid {
-    height: 100%;
-}
-
 .train-operation-plan-panel {
     display: flex;
     flex: 1;
@@ -9549,11 +8210,6 @@ onBeforeUnmount(() => {
 }
 
 .train-operation-plan-grid.is-expanded {
-    grid-template-columns: minmax(320px, var(--list-width)) 8px minmax(320px, 1fr);
-    gap: 0;
-}
-
-.operation-plan-grid.is-expanded {
     grid-template-columns: minmax(320px, var(--list-width)) 8px minmax(320px, 1fr);
     gap: 0;
 }
@@ -9619,21 +8275,8 @@ onBeforeUnmount(() => {
 .operation-process-locked-hint { flex: 0 0 auto; border-radius: 0; }
 .operation-process-generation-dialog :deep(.el-form-item) { margin-bottom: 0; }
 .operation-process-generation-help { margin: 0; color: #65758a; font-size: 13px; line-height: 1.7; }
-.operation-process-generation-select { width: 100%; }
 .operation-process-generation-result { flex: 0 0 auto; max-height: 170px; overflow: auto; border-radius: 0; }
 .operation-process-generation-result ul { margin: 6px 0 0; padding-left: 18px; line-height: 1.7; }
-
-.movement-template-context {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-height: 36px;
-    padding: 0 14px;
-    border-bottom: 1px solid #edf2f7;
-    color: #36506d;
-    font-size: 13px;
-    font-weight: 600;
-}
 
 .operation-plan-table {
     flex: 1;
@@ -9951,7 +8594,6 @@ onBeforeUnmount(() => {
 .station-plan-settings-options :deep(.el-checkbox) { margin-right: 8px; min-width: 0; }
 .station-plan-settings-options :deep(.el-checkbox__label) { overflow: hidden; text-overflow: ellipsis; }
 
-
 .operation-occupation-time-card {
     flex: 1;
     min-width: 0;
@@ -10200,8 +8842,6 @@ onBeforeUnmount(() => {
 
 @media (max-width: 960px) {
     .plan-pane-divider { display: none; }
-    .operation-plan-grid,
-    .operation-plan-grid.is-expanded,
     .train-operation-plan-grid,
     .train-operation-plan-grid.is-expanded {
         grid-template-columns: minmax(0, 1fr);
@@ -10226,7 +8866,6 @@ onBeforeUnmount(() => {
         width: 88px;
     }
 
-
     .train-operation-plan-toolbar,
     .train-operation-plan-time-range {
         align-items: stretch;
@@ -10239,4 +8878,15 @@ onBeforeUnmount(() => {
 }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .dialog-actions :deep(.el-button + .el-button) { margin-left: 0; }
+.plan-movement-context {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 36px;
+    padding: 0 14px;
+    border-bottom: 1px solid #edf2f7;
+    color: #36506d;
+    font-size: 13px;
+    font-weight: 600;
+}
 </style>

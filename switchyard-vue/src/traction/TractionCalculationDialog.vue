@@ -39,6 +39,7 @@ const resultRouteLabel = computed(() => [calculation.value?.selectedRouteId, cal
                     <TractionRunSummary :summary="summary" :pending-route-label="calculation.isCurrent ? undefined : resultRouteLabel" />
                     <TractionCharts compact :key="selectedSetID + '/' + selectedCaseID" v-model:split-ratio="splitRatio" :profile="profile" :result="calculation.result"
                         :calculated-signal="calculation.request.signal" :train-length-m="calculation.result.trainLengthM"
+                        :approach-distance-m="summary?.brakingDistanceM"
                         :visible-start-m="showOutsideStation ? 0 : summary?.brakingDistanceM" :limits-editable="false" />
                 </template>
                 <div v-else-if="error" class="preview-empty" role="alert">

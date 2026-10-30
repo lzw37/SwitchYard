@@ -35,16 +35,14 @@
         let templates = [template]
         const plans = [{ ...scope, name: '默认作业计划', description: '本页内存示例', sortOrder: 0 }]
         const schemes = [{ id: scope.stationSchemeID, name: '布局回归站场', revision: 1 }]
-        const trainTemplates = [{ ...scope, trainTemplateID: 'sample-train', name: '示例客车模板', type: '客车', number: 1, isFixedOperation: false }]
-        const movementTemplates = new Map([['sample-train', [{ ...scope, trainTemplateID: 'sample-train', movementID: 'sample-arrival', name: '示例接车作业', routeIDList: 'R1', minDuration: 240, sortOrder: 0 }]]])
-        const actualTrains = [{ ...scope, id: 'existing-train', trainTemplateID: '', trainNumber: '1', name: '原有列车（应保留）', trainType: '', isFixedOperation: false }]
+        const actualTrains = [{ ...scope, id: 'existing-train', trainNumber: '1', name: '原有列车（应保留）', trainType: '', isFixedOperation: false }]
         const actualMovements = []
         const processConstraints = []
         const fixtureOptions = new URLSearchParams(location.search)
         if (fixtureOptions.has('batchTrains')) {
             actualTrains[0].trainNumber = 'G101'
             actualTrains[0].trainType = 'EMU'
-            actualTrains.push({ ...scope, id: 'existing-freight', trainTemplateID: '', trainNumber: 'F202', name: '货运甲班', trainType: 'Freight', isFixedOperation: false })
+            actualTrains.push({ ...scope, id: 'existing-freight', trainNumber: 'F202', name: '货运甲班', trainType: 'Freight', isFixedOperation: false })
         }
         let nextActualTrainSequence = actualTrains.length + 1
         if (fixtureOptions.has('emptyProcesses')) templates = []
@@ -72,27 +70,6 @@
             else if (path === '/StationLayout/GetJson') data = layout
             else if (path === '/StationLayout/GetStationRoutes') data = routes
             else if (path === '/OperationPlan/GetOperationPlans') data = plans
-            else if (path === '/OperationPlan/GetTrainTemplates') data = trainTemplates
-            else if (path === '/OperationPlan/GetMovementTemplates') data = movementTemplates.get(config.params?.trainTemplateID) || []
-            else if (path === '/OperationPlan/GenerateTrainTemplateFromProcess' && method === 'post') {
-                const source = templates.find(item => item.id === body.processTemplateID)
-                if (!source || source.revision !== body.revision) {
-                    const error = new Error('源作业过程已更新，请重新选择。')
-                    error.response = { status: 409, data: { message: error.message } }
-                    throw error
-                }
-                // UI fixture only; the real converter and its transaction are verified by HTTP/SQLite tests.
-                const train = { ...scope, trainTemplateID: `from-process-${trainTemplates.length}`, name: source.name, type: '', number: 1, isFixedOperation: false }
-                const movements = source.activities.map((activity, index) => ({ ...scope, trainTemplateID: train.trainTemplateID,
-                    movementID: `generated-${index + 1}`, name: activity.name, routeIDList: activity.routeList.join(','),
-                    minDuration: Math.ceil(activity.minDuration * 60), sortOrder: index }))
-                trainTemplates.push(train)
-                movementTemplates.set(train.trainTemplateID, movements)
-                data = { trainTemplate: train, movementCount: movements.length, warnings: [
-                    '最大时长、事件时刻、次序间隔和锚等约束保留在原作业过程中，生成的列车模板仅采用顺序作业。',
-                    ...source.activities.filter(activity => !activity.routeList.length).map(activity => `${activity.name}尚未匹配进路，请补充进路后再用于计划生成或求解。`),
-                ] }
-            }
             else if (path === '/OperationPlan/GetTrainOperationPlan') data = { trains: actualTrains, movements: actualMovements, processConstraints }
             else if (path === '/OperationPlan/DeleteTrains' && method === 'post') {
                 const ids = [...new Set(body.trainIDs || [])]
@@ -127,13 +104,13 @@
                     const snapshot = { ...scope, trainID, sourceTemplateID: source.id, sourceRevision: source.revision, sourceName: source.name,
                         originSeconds, process: structuredClone(source), activityMovementMap: {}, eventTimes: {}, selectedTrackIDs: {} }
                     source.events.forEach((event, eventIndex) => { snapshot.eventTimes[event.id] = originSeconds + (event.time ?? eventIndex * 5) * 60 })
-                    actualTrains.push({ ...scope, id: trainID, trainTemplateID: '', trainNumber: String(sequence), name: `${source.name} ${index + 1}`, trainType: '', isFixedOperation: false })
+                    actualTrains.push({ ...scope, id: trainID, trainNumber: String(sequence), name: `${source.name} ${index + 1}`, trainType: '', isFixedOperation: false })
                     source.activities.forEach((activity, activityIndex) => {
                         const movementID = `${trainID}-m${activityIndex + 1}`
                         snapshot.activityMovementMap[activity.id] = movementID
                         if (activity.type === 'Dwelling') snapshot.selectedTrackIDs[activity.id] = activity.selectedTrack || activity.trackList[0] || ''
                         const formatTime = seconds => `${String(Math.floor(seconds / 3600)).padStart(2, '0')}:${String(Math.floor(seconds / 60) % 60).padStart(2, '0')}:${String(Math.round(seconds) % 60).padStart(2, '0')}`
-                        actualMovements.push({ ...scope, trainID, trainTemplateID: '', movementID, name: activity.name,
+                        actualMovements.push({ ...scope, trainID, movementID, name: activity.name,
                             routeIDList: activity.routeList.join(','), route: activity.selectedRoute || activity.routeList[index % Math.max(1, activity.routeList.length)] || '',
                             minDuration: Math.ceil(activity.minDuration * 60), earliestStartTime: formatTime(snapshot.eventTimes[activity.startEvent]),
                             latestEndTime: formatTime(snapshot.eventTimes[activity.endEvent]), tag: activity.name, sortOrder: activityIndex })

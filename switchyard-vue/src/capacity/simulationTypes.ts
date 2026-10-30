@@ -12,7 +12,6 @@ export interface StationRouteOption {
 
 export interface TrainOperationPlanTrain {
     id: string
-    trainTemplateID: string
     trainNumber: string
     name: string
     trainType: string
@@ -21,7 +20,6 @@ export interface TrainOperationPlanTrain {
 
 export interface TrainOperationPlanMovement {
     trainID: string
-    trainTemplateID: string
     movementID: string
     name: string
     routeIDList: string

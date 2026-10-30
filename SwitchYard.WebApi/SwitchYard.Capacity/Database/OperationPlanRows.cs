@@ -19,45 +19,7 @@ namespace SwitchYard.Capacity
         public DateTime? UpdatedDate { get; set; }
     }
 
-    public sealed class TrainTemplateRow
-    {
-        public string? InstanceID { get; set; }
 
-        public string? StationSchemeID { get; set; }
-
-        public string? OperationPlanID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
-
-        public string? Name { get; set; }
-
-        public string? Type { get; set; }
-
-        public int? Number { get; set; }
-
-        public int? IsFixedOperation { get; set; }
-    }
-
-    public sealed class MovementTemplateRow
-    {
-        public string? InstanceID { get; set; }
-
-        public string? StationSchemeID { get; set; }
-
-        public string? OperationPlanID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
-
-        public string? MovementID { get; set; }
-
-        public string? Name { get; set; }
-
-        public string? RouteIDList { get; set; }
-
-        public int? MinDuration { get; set; }
-
-        public int? SortOrder { get; set; }
-    }
 
     public sealed class TrainRow
     {
@@ -70,8 +32,6 @@ namespace SwitchYard.Capacity
         public string? OperationPlanID { get; set; }
 
         public string? ID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
 
         public string? TrainNumber { get; set; }
 
@@ -91,8 +51,6 @@ namespace SwitchYard.Capacity
         public string? OperationPlanID { get; set; }
 
         public string? TrainID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
 
         public string? MovementID { get; set; }
 

@@ -1765,7 +1765,6 @@
         "tabs": {
             "templateWorkspace": "作业模板",
             "planList": "计划列表",
-            "trainTemplate": "列车模板",
             "operationProcess": "作业过程编排",
             "trainOperationPlan": "列车作业计划",
             "planCharts": "作业计划图",
@@ -1783,8 +1782,7 @@
             "autoId": "留空则自动生成"
         },
         "empty": {
-            "selectScheme": "请先选择车站方案",
-            "expandTrain": "请先展开一个列车模板"
+            "selectScheme": "请先选择车站方案"
         },
         "planObject": {
             "label": "作业计划",
@@ -1821,100 +1819,6 @@
                 "deleteConfirm": "确定删除作业计划 {name} 吗？该计划下的列车作业和分析结果也会被删除，车站方案的共享模板会保留。",
                 "deleteSuccess": "作业计划已删除",
                 "deleteFailed": "删除作业计划失败"
-            }
-        },
-        "train": {
-            "title": "列车模板",
-            "count": "{count} 个列车模板",
-            "empty": "暂无列车模板",
-            "fromProcess": {
-                "action": "从作业过程生成",
-                "title": "从作业过程生成列车模板",
-                "description": "选择当前车站方案下已保存的作业过程，使用其名称创建共享列车模板，供该方案下的各个作业计划使用。未保存草稿不会出现在列表中。",
-                "sourceLabel": "作业过程模板",
-                "placeholder": "请选择已保存的作业过程模板",
-                "empty": "暂无已保存的作业过程模板，请先在作业过程编排中保存模板。",
-                "mapping": "全部活动都会生成作业模板，最小时长转换为秒。最大时长、并行与间隔、锚等约束仍保留在原作业过程中；生成结果会提示需要补充进路的活动。",
-                "reload": "重新加载",
-                "generate": "生成列车模板",
-                "loadFailed": "加载作业过程模板失败，请重新加载。",
-                "generateFailed": "生成列车模板失败，请检查提示后重试。",
-                "invalidResponse": "服务端未返回有效的列车模板，请刷新列车模板列表确认生成结果。",
-                "success": "已生成列车模板“{name}”，包含 {count} 个作业模板。",
-                "refreshDeferred": "当前有未保存的行内编辑，已保留其内容；完成编辑后请刷新列表查看生成结果。"
-            },
-            "fields": {
-                "trainTemplateID": "模板 ID",
-                "name": "名称",
-                "type": "类型",
-                "number": "数量",
-                "isFixedOperation": "固定作业"
-            },
-            "fixedOperation": {
-                "yes": "是",
-                "no": "否"
-            },
-            "dialogs": {
-                "createTitle": "新增列车模板",
-                "editTitle": "编辑列车模板",
-                "deleteTitle": "删除列车模板"
-            },
-            "placeholders": {
-                "name": "请输入列车模板名称",
-                "type": "请输入列车类型"
-            },
-            "messages": {
-                "loadFailed": "加载列车模板失败",
-                "nameRequired": "列车模板名称不能为空",
-                "createSuccess": "列车模板已创建",
-                "createFailed": "创建列车模板失败",
-                "updateSuccess": "列车模板已更新",
-                "updateFailed": "更新列车模板失败",
-                "deleteConfirm": "确定删除列车模板 {name} 吗？其下属移动模板也会被删除。",
-                "deleteSuccess": "列车模板已删除",
-                "deleteFailed": "删除列车模板失败"
-            }
-        },
-        "movement": {
-            "title": "移动模板",
-            "count": "{train} 下共有 {count} 个移动模板",
-            "empty": "暂无移动模板",
-            "fields": {
-                "movementID": "移动 ID",
-                "name": "名称",
-                "routeIDList": "进路列表",
-                "minDuration": "最小时长"
-            },
-            "dialogs": {
-                "createTitle": "新增移动模板",
-                "editTitle": "编辑移动模板",
-                "deleteTitle": "删除移动模板"
-            },
-            "placeholders": {
-                "name": "请输入移动模板名称",
-                "routeIDList": "请选择进路"
-            },
-            "routePicker": {
-                "title": "选择进路",
-                "openButton": "选择进路",
-                "count": "共有 {count} 条进路",
-                "filterCount": "筛选出 {filtered}/{total} 条进路",
-                "selectionCount": "已选择 {selected}/{total} 条进路",
-                "empty": "暂无进路",
-                "filterEmpty": "没有符合筛选条件的进路",
-                "previewTitle": "站场预览",
-                "previewEmpty": "暂无站场布置图"
-            },
-            "messages": {
-                "loadFailed": "加载移动模板失败",
-                "nameRequired": "移动模板名称不能为空",
-                "createSuccess": "移动模板已创建",
-                "createFailed": "创建移动模板失败",
-                "updateSuccess": "移动模板已更新",
-                "updateFailed": "更新移动模板失败",
-                "deleteConfirm": "确定删除移动模板 {name} 吗？",
-                "deleteSuccess": "移动模板已删除",
-                "deleteFailed": "删除移动模板失败"
             }
         },
         "trainOperationPlan": {
@@ -1958,16 +1862,26 @@
                 "routeAnchors": "进路端点锚",
                 "startAnchor": "起点锚",
                 "endAnchor": "终点锚",
-                "types": { "Arrival": "接车", "Departure": "发车", "Through": "通过", "Shunting": "调车", "Locomotive": "机车出入段", "Dwelling": "停留" }
+                "types": {
+                    "Arrival": "接车",
+                    "Departure": "发车",
+                    "Through": "通过",
+                    "Shunting": "调车",
+                    "Locomotive": "机车出入段",
+                    "Dwelling": "停留"
+                },
+                "action": "从作业过程生成",
+                "empty": "暂无已保存的作业过程模板，请先在作业过程编排中保存模板。",
+                "loadFailed": "加载作业过程模板失败，请重新加载。",
+                "refreshDeferred": "当前有未保存的行内编辑，已保留其内容；完成编辑后请刷新列表查看生成结果。",
+                "reload": "重新加载",
+                "sourceLabel": "作业过程模板"
             },
             "empty": "暂无列车作业计划",
             "timeRange": "总时间范围",
             "startTime": "开始时间",
             "endTime": "结束时间",
             "to": "至",
-            "actions": {
-                "autoGenerate": "自动生成列车作业计划"
-            },
             "train": {
                 "title": "列车",
                 "count": "{count} 列车",
@@ -1978,7 +1892,9 @@
                     "id": "列车 ID",
                     "trainNumber": "车次",
                     "trainType": "列车类型",
-                    "isFixedOperation": "固定作业"
+                    "isFixedOperation": "固定作业",
+                    "name": "名称",
+                    "type": "类型"
                 },
                 "dialogs": {
                     "deleteTitle": "删除列车",
@@ -2007,7 +1923,10 @@
                     "earliestStartTime": "开始时刻",
                     "latestEndTime": "结束时刻",
                     "route": "进路",
-                    "tag": "标签"
+                    "tag": "标签",
+                    "movementID": "移动 ID",
+                    "name": "名称",
+                    "minDuration": "最小时长"
                 },
                 "placeholders": {
                     "route": "请选择进路"
@@ -2027,9 +1946,7 @@
                 }
             },
             "messages": {
-                "loadFailed": "加载列车作业计划失败",
-                "generateSuccess": "列车作业计划已生成",
-                "generateFailed": "生成列车作业计划失败"
+                "loadFailed": "加载列车作业计划失败"
             }
         },
         "trainOperationChart": {
@@ -2192,6 +2109,17 @@
                     }
                 }
             }
+        },
+        "routePicker": {
+            "title": "选择进路",
+            "openButton": "选择进路",
+            "count": "共有 {count} 条进路",
+            "filterCount": "筛选出 {filtered}/{total} 条进路",
+            "selectionCount": "已选择 {selected}/{total} 条进路",
+            "empty": "暂无进路",
+            "filterEmpty": "没有符合筛选条件的进路",
+            "previewTitle": "站场预览",
+            "previewEmpty": "暂无站场布置图"
         }
     },
     "stationLayout": {
@@ -2696,9 +2624,7 @@
         "failed": "计算参数集操作失败，请重试",
         "cancel": "取消",
         "save": "保存",
-        "refresh": "刷新",
-        "generationTitle": "选择生成列车使用的计算参数",
-        "generate": "生成作业计划"
+        "refresh": "刷新"
     },
     "calculationParameters": {
         "batchSet": {

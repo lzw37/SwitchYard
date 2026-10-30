@@ -39,7 +39,7 @@ See [hump design and simulation](03-hump.md). Headway curves and playback do not
 
 1. Create a capacity instance and station scheme; edit or import its layout.
 2. Define route endpoints, movement routes, and dwelling routes; generate and maintain Cell occupancy timing.
-3. Build operation processes or train templates shared by the station scheme.
+3. Build operation process templates shared by the station scheme.
 4. Add trains and movements to an operation plan, or generate an initial plan from processes.
 5. Inspect plan charts, occupancy times, bottlenecks, and category summaries.
 6. Select a compatible agent and solver settings, submit a job, and inspect its status.

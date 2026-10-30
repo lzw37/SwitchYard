@@ -23,7 +23,7 @@ public sealed class StationCapacityInputBuilder
             StationSchemeID = stationSchemeId
         });
         var trainRows = dbConnector.Query<TrainRow>(
-            @"SELECT InstanceID, StationSchemeID, OperationPlanID, ID, TrainTemplateID,
+            @"SELECT InstanceID, StationSchemeID, OperationPlanID, ID,
                      TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation
               FROM train
               WHERE InstanceID = @instanceId
@@ -33,7 +33,7 @@ public sealed class StationCapacityInputBuilder
             new { instanceId, stationSchemeId, operationPlanId }) ?? new List<TrainRow>();
 
         var movementRows = dbConnector.Query<MovementRow>(
-            @"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainID, TrainTemplateID,
+            @"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainID,
                      MovementID, Name, RouteIDList, MinDuration, EarliestStartTime,
                      LatestEndTime, `Route` AS `Route`, Tag, SortOrder, CellOccupationOverridesJson, CellOccupationsJson
               FROM movement

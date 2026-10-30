@@ -13,8 +13,7 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
     private readonly HashSet<string> used = new(StringComparer.OrdinalIgnoreCase) { sourceID, targetID };
     private readonly HashSet<string> projectPresets = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Scheme, string Plan, string Train), string> trainProcesses = new();
-    private readonly Dictionary<(string Scheme, string ID), string> templatePlans = new();
-    private sealed record Scope(string Scheme = "", string Plan = "", string Train = "", string Template = "", string TrainTemplate = "", string Set = "", string Case = "");
+    private sealed record Scope(string Scheme = "", string Plan = "", string Train = "", string Template = "", string Set = "", string Case = "");
 
     public void Reserve(IEnumerable<string> ids) { foreach (var id in ids) used.Add(id); }
 
@@ -22,7 +21,6 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
     {
         var scope = RowScope(table, row);
         if (table == "tractionprojecttrainpreset") projectPresets.Add(Text(row, "PresetID"));
-        if (table == "traintemplate") templatePlans[(scope.Scheme, Text(row, "TrainTemplateID"))] = scope.Plan;
         if (table == "trainprocesssnapshot")
         {
             var document = Parse(Text(row, "Document"));
@@ -32,7 +30,7 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
 
     private static Scope RowScope(string table, Dictionary<string, object?> row) => new(
         table == "stationscheme" ? Text(row, "ID") : Text(row, "StationSchemeID"), Text(row, "OperationPlanID"),
-        table == "train" ? Text(row, "ID") : Text(row, "TrainID"), Text(row, "TemplateID"), Text(row, "TrainTemplateID"),
+        table == "train" ? Text(row, "ID") : Text(row, "TrainID"), Text(row, "TemplateID"),
         Text(row, "CalculationSetID"), Text(row, "RouteCaseID"));
 
     public Dictionary<string, object?> CopyRow(string table, Dictionary<string, object?> row)
@@ -105,9 +103,8 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
         {
             "scheme" or "job" or "projectpreset" => "",
             "plan" or "node" or "link" or "signal" or "switch" or "curve" or "insulationjoint" or "bufferstop" or "platform" or "annotation" or "cell" or "route" or "routeend" or "parameterset" or "process" or "calculationset" => scope.Scheme,
-            "traintemplate" => Join(scope.Scheme, templatePlans.GetValueOrDefault((scope.Scheme, id), scope.Plan)),
             "train" or "category" or "subtable" or "row" => Join(scope.Scheme, scope.Plan),
-            "movement" => Join(scope.Scheme, scope.Plan, scope.Train, scope.Train.Length == 0 ? scope.TrainTemplate : ""),
+            "movement" => Join(scope.Scheme, scope.Plan, scope.Train),
             "activity" or "event" or "anchor" or "precedence" => Join(scope.Scheme, scope.Template),
             "routecase" => Join(scope.Scheme, scope.Set),
             "preset" => Join(scope.Scheme, scope.Set, scope.Case),
@@ -157,7 +154,6 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
         "stationschemeid" or "schemeid" => "scheme",
         "operationplanid" or "sourceoperationplanid" or "resultoperationplanid" => "plan",
         "trainid" or "trainids" or "generatedtrainids" => "train",
-        "traintemplateid" => "traintemplate",
         "movementid" or "movementids" or "movementorder" => "movement",
         "templateid" or "sourcetemplateid" or "processtemplateid" or "operationprocessid" => "process",
         "activityid" or "dwellingactivityid" => "activity",

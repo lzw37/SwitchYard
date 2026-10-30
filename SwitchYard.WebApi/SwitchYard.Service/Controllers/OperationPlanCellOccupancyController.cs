@@ -183,9 +183,8 @@ public partial class OperationPlanController
         parameters.Add("StationSchemeID", scope.StationSchemeID);
         if (planScoped)
         {
-            columns.AddRange(new[] { "OperationPlanID", "TrainTemplateID" });
+            columns.AddRange(new[] { "OperationPlanID" });
             parameters.Add("OperationPlanID", scope.OperationPlanID);
-            parameters.Add("TrainTemplateID", "");
         }
         RequireCellImportInsert(db.ExecuteNonQuery($"INSERT INTO {QuoteIdentifier(table)} ({string.Join(",", columns.Select(QuoteIdentifier))}) VALUES ({string.Join(",", columns.Select(column => "@" + column))})", parameters));
     }

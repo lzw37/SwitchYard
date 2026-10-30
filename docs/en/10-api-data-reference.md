@@ -228,7 +228,9 @@ Not every GET is free of side effects. A legacy operation-plan list read can cre
 | `CapacityDatabase` | `capacityinstance`, `stationscheme`, Node/Link/Cell layout, `stationroute`, `stationroutetime`, plans, trains, movements, processes, charts, and analysis | Instance → station scheme → operation plan → train → movement |
 | `SketchLayoutDatabase` | `sketchlayoutscheme` | Ownership by `OwnerId`; `DocumentJson` stores the scheme, alongside name, description, and revision |
 
-Capacity train, movement, and process templates belong to the **station scheme's shared library**. The compatibility schema still includes `OperationPlanID`, but the shared key is `''`. Deleting an operation plan does not delete the scheme's shared templates.
+Capacity operation process templates belong to the **station scheme's shared library**. The compatibility schema still includes `OperationPlanID`, but the shared key is `''`. Deleting an operation plan does not delete the scheme's shared templates.
+
+The train template module has been removed. On startup, an idempotent migration drops the legacy `movementtemplate` and `traintemplate` tables and the `TrainTemplateID` columns in `train` and `movement`. Existing generated trains, movements, process snapshots, and scheme-shared operation process templates are preserved. Fresh databases do not create the retired tables or columns.
 
 A process train's `trainprocesssnapshot` is keyed by instance, scheme, plan, and train. It stores the source template ID and revision, complete process copy, origin in seconds, activity-to-movement mapping, event times, `SelectedRouteIDs`, and execution precedence. Dwelling activities now reference real StationRoute records. `SelectedTrackIDs` and temporary dwelling resources in older reviews describe an earlier implementation.
 
@@ -246,7 +248,7 @@ The application primarily maintains relationships using transactions and scoped 
 | Delete a station scheme | Removes its layout, routes, shared templates, and all plan-related data |
 | Delete an operation plan | Removes its trains, movements, snapshots, chart settings, and analysis; retains scheme-shared templates |
 | Delete a train | Removes its movements and snapshot and invalidates associated plan analysis |
-| Delete a route | Checks references from actual movements, templates, processes, and snapshots; refuses while referenced, then removes timing and related analysis once references are resolved |
+| Delete a route | Checks references from actual movements, process templates, and snapshots; refuses while referenced, then removes timing and related analysis once references are resolved |
 | Change hump geometry | May clear affected calculation curves, retarder states, and related headway results while retaining editable calculation settings for recalculation |
 | Delete a sketch scheme | Removes the scheme and facilities, routes, workflows, and settings within its JSON; requires the matching revision |
 | Delete a user | The current user deletion service deletes the user record; it is not a cascade across business data in all three databases |

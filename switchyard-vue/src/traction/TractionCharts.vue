@@ -28,6 +28,8 @@ const props = defineProps<{
     editableStartM?: number;
     /** Original route end; the appended departure section inherits its terminal line conditions. */
     editableEndM?: number;
+    /** Saved braking reserve, labelled on the position axis only. */
+    approachDistanceM?: number;
     /** Display-only crop in saved result coordinates; never changes calculation inputs. */
     visibleStartM?: number;
     /** Fit read-only popup plots into shorter panes while keeping the full axes visible. */
@@ -340,7 +342,14 @@ const totalLabels = computed(() => {
 // Circuit ranges and names always share one row on the common position scale.
 // Fit names inside their ranges; the title retains the complete name and mileage.
 const circuitAxis = computed(() => {
-    const source = (props.profile.cells ?? props.result?.cellOccupancies ?? [])
+    const ranges = (props.profile.cells ?? props.result?.cellOccupancies ?? [])
+        .map(cell => ({ ...cell, axisKey: 'cell:' + cell.id }));
+    // This axis annotation is not a track circuit and has no occupation timings.
+    if (finite(props.approachDistanceM) && props.approachDistanceM > 0) {
+        ranges.unshift({ id: '', axisKey: 'approach-distance', label: ui('接近距离', 'Approach distance'),
+            startM: 0, endM: props.approachDistanceM });
+    }
+    const source = ranges
         .filter(cell => finite(cell.startM) && finite(cell.endM) && cell.endM > viewStart.value && cell.startM < length.value)
         .map(cell => ({ ...cell, startM: Math.max(viewStart.value, cell.startM), endM: Math.min(length.value, cell.endM) }))
         .filter(cell => cell.endM > cell.startM)
@@ -633,7 +642,7 @@ const cellTitle = (cell: TractionCellOccupancy, total = cellTotalOccupancyInterv
                 <text :x="left" y="14" class="axis-unit">km/h</text>
                 <text :x="width - right" :y="speedHeight - 10" text-anchor="end" class="axis-unit">{{ ui("进路位置", "Route position") }} / m</text>
                 <g class="circuit-axis" :aria-label="ui('轨道电路区段范围', 'Track circuit extents')">
-                    <g v-for="cell in circuitAxis" :key="cell.id" class="circuit-axis-cell" :data-cell-id="cell.id"
+                    <g v-for="cell in circuitAxis" :key="cell.axisKey" class="circuit-axis-cell" :data-cell-id="cell.id || undefined"
                         :class="{ 'circuit-active': hoverPosition !== null && hoverPosition >= cell.startM && hoverPosition <= cell.endM }" :style="{ color: cell.color }">
                         <title>{{ cell.name }} · {{ numberLabel(cell.startM) }}–{{ numberLabel(cell.endM) }} m</title>
                         <line :x1="cell.start" :x2="cell.start" :y1="speedBottom" :y2="circuitY" class="circuit-boundary-guide" />

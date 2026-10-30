@@ -70,14 +70,14 @@ public partial class OperationPlanController
             }
             CapacityDataLifecycle.InvalidateAnalysis(db, scope.InstanceID, scope.StationSchemeID, scope.OperationPlanID);
             db.Commit();
-            // Train templates and source operation-process templates are never deleted here.
+            // Source operation-process templates are never deleted here.
             return Ok(new { deletedTrainIDs = trainIDs, deletedCount = trainIDs.Length });
         }
         catch (Exception ex)
         {
             db?.Rollback();
             _logger.LogError(ex, "Failed to atomically delete selected trains.");
-            return StatusCode(500, new { message = "批量删除失败，本次列车、移动及过程约束删除已全部回滚；列车模板和原作业过程未删除。" });
+            return StatusCode(500, new { message = "批量删除失败，本次列车、移动及过程约束删除已全部回滚；原作业过程未删除。" });
         }
     }
 }

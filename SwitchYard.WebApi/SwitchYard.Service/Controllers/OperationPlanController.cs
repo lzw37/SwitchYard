@@ -307,567 +307,6 @@ namespace SwitchYard.Service.Controllers
             }
         }
 
-        [HttpGet(Name = "GetTrainTemplates")]
-        public IActionResult GetTrainTemplates(
-            [FromQuery] string? instanceID = null,
-            [FromQuery] string? stationSchemeID = null,
-            [FromQuery] string? operationPlanID = null)
-        {
-            try
-            {
-                var scope = NormalizeTemplateScope(instanceID, stationSchemeID);
-                if (scope.ErrorResult != null)
-                {
-                    return scope.ErrorResult;
-                }
-
-                var dbConnector = GetCapacityDbConnector();
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, scope.InstanceID!, scope.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                return Ok(LoadTrainTemplates(dbConnector, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to load train templates.");
-                return StatusCode(500, "Failed to load train templates.");
-            }
-        }
-
-        [HttpPost(Name = "CreateTrainTemplate")]
-        public IActionResult CreateTrainTemplate([FromBody] TrainTemplateRequest? request)
-        {
-            try
-            {
-                var dbConnector = GetCapacityDbConnector();
-                var normalized = NormalizeTrainTemplateRequest(request, allowMissingID: true);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                var template = normalized.Template!;
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, template.InstanceID!, template.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (string.IsNullOrWhiteSpace(template.TrainTemplateID))
-                {
-                    template.TrainTemplateID = GenerateTrainTemplateID(dbConnector, template.InstanceID!, template.StationSchemeID!, template.OperationPlanID!);
-                }
-
-                if (TrainTemplateExists(dbConnector, template.InstanceID!, template.StationSchemeID!, template.OperationPlanID!, template.TrainTemplateID!))
-                {
-                    return BadRequest("Train template ID already exists in the selected station scheme.");
-                }
-
-                var tableName = QuoteIdentifier("traintemplate");
-                var result = dbConnector.ExecuteNonQuery(
-                    $@"INSERT INTO {tableName} (
-                           InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID, Name, {QuoteIdentifier("Type")}, {QuoteIdentifier("Number")}, IsFixedOperation)
-                       VALUES (
-                           @InstanceID, @StationSchemeID, @OperationPlanID, @TrainTemplateID, @Name, @Type, @Number, @IsFixedOperation)",
-                    template);
-                if (result <= 0)
-                {
-                    return StatusCode(500, "Failed to create train template.");
-                }
-
-                return Ok(template);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to create train template.");
-                return StatusCode(500, "Failed to create train template.");
-            }
-        }
-
-        [HttpPut(Name = "EditTrainTemplate")]
-        public IActionResult EditTrainTemplate([FromBody] TrainTemplateRequest? request)
-        {
-            DBConnector? dbConnector = null;
-            try
-            {
-                dbConnector = GetCapacityDbConnector();
-                var normalized = NormalizeTrainTemplateRequest(request, allowMissingID: false);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                var template = normalized.Template!;
-                var originalTrainTemplateID = request?.OriginalTrainTemplateID?.Trim();
-                if (string.IsNullOrWhiteSpace(originalTrainTemplateID))
-                {
-                    originalTrainTemplateID = template.TrainTemplateID;
-                }
-
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, template.InstanceID!, template.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!TrainTemplateExists(dbConnector, template.InstanceID!, template.StationSchemeID!, template.OperationPlanID!, originalTrainTemplateID!))
-                {
-                    return NotFound("Train template not found.");
-                }
-
-                if (!string.Equals(originalTrainTemplateID, template.TrainTemplateID, StringComparison.OrdinalIgnoreCase) &&
-                    TrainTemplateExists(dbConnector, template.InstanceID!, template.StationSchemeID!, template.OperationPlanID!, template.TrainTemplateID!))
-                {
-                    return BadRequest("Train template ID already exists in the selected station scheme.");
-                }
-
-                dbConnector.BeginTransaction();
-                var trainTableName = QuoteIdentifier("traintemplate");
-                var movementTableName = QuoteIdentifier("movementtemplate");
-                dbConnector.ExecuteNonQuery(
-                    $@"UPDATE {trainTableName}
-                       SET TrainTemplateID = @TrainTemplateID,
-                           Name = @Name,
-                           {QuoteIdentifier("Type")} = @Type,
-                           {QuoteIdentifier("Number")} = @Number,
-                           IsFixedOperation = @IsFixedOperation
-                        WHERE InstanceID = @InstanceID
-                          AND StationSchemeID = @StationSchemeID
-                          AND OperationPlanID = @OperationPlanID
-                          AND TrainTemplateID = @OriginalTrainTemplateID",
-                    new
-                    {
-                        template.InstanceID,
-                        template.StationSchemeID,
-                        template.OperationPlanID,
-                        template.TrainTemplateID,
-                        template.Name,
-                        template.Type,
-                        template.Number,
-                        template.IsFixedOperation,
-                        OriginalTrainTemplateID = originalTrainTemplateID
-                    });
-
-                if (!string.Equals(originalTrainTemplateID, template.TrainTemplateID, StringComparison.OrdinalIgnoreCase))
-                {
-                    dbConnector.ExecuteNonQuery(
-                        $@"UPDATE {movementTableName}
-                            SET TrainTemplateID = @TrainTemplateID
-                            WHERE InstanceID = @InstanceID
-                              AND StationSchemeID = @StationSchemeID
-                              AND OperationPlanID = @OperationPlanID
-                              AND TrainTemplateID = @OriginalTrainTemplateID",
-                        new
-                        {
-                            template.InstanceID,
-                            template.StationSchemeID,
-                            template.OperationPlanID,
-                            template.TrainTemplateID,
-                            OriginalTrainTemplateID = originalTrainTemplateID
-                        });
-                }
-
-                dbConnector.Commit();
-                return Ok(template);
-            }
-            catch (Exception ex)
-            {
-                dbConnector?.Rollback();
-                _logger.LogError(ex, "Failed to update train template.");
-                return StatusCode(500, "Failed to update train template.");
-            }
-        }
-
-        [HttpDelete(Name = "DeleteTrainTemplate")]
-        public IActionResult DeleteTrainTemplate(
-            [FromQuery] string? instanceID = null,
-            [FromQuery] string? stationSchemeID = null,
-            [FromQuery] string? operationPlanID = null,
-            [FromQuery] string? trainTemplateID = null)
-        {
-            DBConnector? dbConnector = null;
-            try
-            {
-                var scope = NormalizeTemplateScope(instanceID, stationSchemeID);
-                if (scope.ErrorResult != null)
-                {
-                    return scope.ErrorResult;
-                }
-
-                var normalizedTrainTemplateID = trainTemplateID?.Trim();
-                if (string.IsNullOrWhiteSpace(normalizedTrainTemplateID))
-                {
-                    return BadRequest("trainTemplateID is required.");
-                }
-
-                dbConnector = GetCapacityDbConnector();
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, scope.InstanceID!, scope.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!TrainTemplateExists(dbConnector, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!, normalizedTrainTemplateID))
-                {
-                    return NotFound("Train template not found.");
-                }
-
-                dbConnector.BeginTransaction();
-                DeleteMovementTemplatesForTrain(dbConnector, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!, normalizedTrainTemplateID);
-                dbConnector.ExecuteNonQuery(
-                    $@"DELETE FROM {QuoteIdentifier("traintemplate")}
-                       WHERE InstanceID = @instanceID
-                         AND StationSchemeID = @stationSchemeID
-                         AND OperationPlanID = @operationPlanID
-                         AND TrainTemplateID = @normalizedTrainTemplateID",
-                    new
-                    {
-                        instanceID = scope.InstanceID,
-                        stationSchemeID = scope.StationSchemeID,
-                        operationPlanID = scope.OperationPlanID,
-                        normalizedTrainTemplateID
-                    });
-                dbConnector.Commit();
-
-                return Ok("Train template deleted successfully.");
-            }
-            catch (Exception ex)
-            {
-                dbConnector?.Rollback();
-                _logger.LogError(ex, "Failed to delete train template.");
-                return StatusCode(500, "Failed to delete train template.");
-            }
-        }
-
-        [HttpGet(Name = "GetMovementTemplates")]
-        public IActionResult GetMovementTemplates(
-            [FromQuery] string? instanceID = null,
-            [FromQuery] string? stationSchemeID = null,
-            [FromQuery] string? operationPlanID = null,
-            [FromQuery] string? trainTemplateID = null)
-        {
-            try
-            {
-                var scope = NormalizeTemplateScope(instanceID, stationSchemeID);
-                if (scope.ErrorResult != null)
-                {
-                    return scope.ErrorResult;
-                }
-
-                var normalizedTrainTemplateID = trainTemplateID?.Trim();
-                if (string.IsNullOrWhiteSpace(normalizedTrainTemplateID))
-                {
-                    return BadRequest("trainTemplateID is required.");
-                }
-
-                var dbConnector = GetCapacityDbConnector();
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, scope.InstanceID!, scope.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!TrainTemplateExists(dbConnector, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!, normalizedTrainTemplateID))
-                {
-                    return Ok(new List<MovementTemplateRow>());
-                }
-
-                return Ok(LoadMovementTemplates(
-                    dbConnector,
-                    scope.InstanceID!,
-                    scope.StationSchemeID!,
-                    scope.OperationPlanID!,
-                    normalizedTrainTemplateID));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to load movement templates.");
-                return StatusCode(500, "Failed to load movement templates.");
-            }
-        }
-
-        [HttpPost(Name = "CreateMovementTemplate")]
-        public IActionResult CreateMovementTemplate([FromBody] MovementTemplateRequest? request)
-        {
-            try
-            {
-                var dbConnector = GetCapacityDbConnector();
-                var normalized = NormalizeMovementTemplateRequest(request, allowMissingID: true);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                var movement = normalized.Movement!;
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, movement.InstanceID!, movement.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!TrainTemplateExists(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!, movement.TrainTemplateID!))
-                {
-                    return NotFound("Train template not found.");
-                }
-
-                if (string.IsNullOrWhiteSpace(movement.MovementID))
-                {
-                    movement.MovementID = GenerateMovementID(
-                        dbConnector,
-                        movement.InstanceID!,
-                        movement.StationSchemeID!,
-                        movement.OperationPlanID!,
-                        movement.TrainTemplateID!);
-                }
-
-                if (MovementTemplateExists(
-                    dbConnector,
-                    movement.InstanceID!,
-                    movement.StationSchemeID!,
-                    movement.OperationPlanID!,
-                    movement.TrainTemplateID!,
-                    movement.MovementID!))
-                {
-                    return BadRequest("Movement template ID already exists under the selected train template.");
-                }
-
-                movement.SortOrder ??= GetNextMovementTemplateSortOrder(
-                    dbConnector,
-                    movement.InstanceID!,
-                    movement.StationSchemeID!,
-                    movement.OperationPlanID!,
-                    movement.TrainTemplateID!);
-                var tableName = QuoteIdentifier("movementtemplate");
-                var result = dbConnector.ExecuteNonQuery(
-                    $@"INSERT INTO {tableName} (
-                           InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID, MovementID, Name, RouteIDList, MinDuration, SortOrder)
-                       VALUES (
-                           @InstanceID, @StationSchemeID, @OperationPlanID, @TrainTemplateID, @MovementID, @Name, @RouteIDList, @MinDuration, @SortOrder)",
-                    movement);
-                if (result <= 0)
-                {
-                    return StatusCode(500, "Failed to create movement template.");
-                }
-
-                return Ok(movement);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to create movement template.");
-                return StatusCode(500, "Failed to create movement template.");
-            }
-        }
-
-        [HttpPut(Name = "EditMovementTemplate")]
-        public IActionResult EditMovementTemplate([FromBody] MovementTemplateRequest? request)
-        {
-            try
-            {
-                var dbConnector = GetCapacityDbConnector();
-                var normalized = NormalizeMovementTemplateRequest(request, allowMissingID: false);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                var movement = normalized.Movement!;
-                var originalMovementID = request?.OriginalMovementID?.Trim();
-                if (string.IsNullOrWhiteSpace(originalMovementID))
-                {
-                    originalMovementID = movement.MovementID;
-                }
-
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, movement.InstanceID!, movement.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!TrainTemplateExists(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!, movement.TrainTemplateID!))
-                {
-                    return NotFound("Train template not found.");
-                }
-
-                if (!MovementTemplateExists(
-                    dbConnector,
-                    movement.InstanceID!,
-                    movement.StationSchemeID!,
-                    movement.OperationPlanID!,
-                    movement.TrainTemplateID!,
-                    originalMovementID!))
-                {
-                    return NotFound("Movement template not found.");
-                }
-
-                if (!string.Equals(originalMovementID, movement.MovementID, StringComparison.OrdinalIgnoreCase) &&
-                    MovementTemplateExists(
-                        dbConnector,
-                        movement.InstanceID!,
-                        movement.StationSchemeID!,
-                        movement.OperationPlanID!,
-                        movement.TrainTemplateID!,
-                        movement.MovementID!))
-                {
-                    return BadRequest("Movement template ID already exists under the selected train template.");
-                }
-
-                var tableName = QuoteIdentifier("movementtemplate");
-                dbConnector.ExecuteNonQuery(
-                    $@"UPDATE {tableName}
-                       SET MovementID = @MovementID,
-                           Name = @Name,
-                           RouteIDList = @RouteIDList,
-                           MinDuration = @MinDuration,
-                           SortOrder = @SortOrder
-                        WHERE InstanceID = @InstanceID
-                          AND StationSchemeID = @StationSchemeID
-                          AND OperationPlanID = @OperationPlanID
-                          AND TrainTemplateID = @TrainTemplateID
-                          AND MovementID = @OriginalMovementID",
-                    new
-                    {
-                        movement.InstanceID,
-                        movement.StationSchemeID,
-                        movement.OperationPlanID,
-                        movement.TrainTemplateID,
-                        movement.MovementID,
-                        movement.Name,
-                        movement.RouteIDList,
-                        movement.MinDuration,
-                        movement.SortOrder,
-                        OriginalMovementID = originalMovementID
-                    });
-
-                return Ok(movement);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to update movement template.");
-                return StatusCode(500, "Failed to update movement template.");
-            }
-        }
-
-        [HttpPut(Name = "UpdateMovementTemplateOrder")]
-        public IActionResult UpdateMovementTemplateOrder([FromBody] MovementTemplateOrderRequest? request)
-        {
-            try
-            {
-                var scope = NormalizeTemplateScope(request?.InstanceID, request?.StationSchemeID);
-                if (scope.ErrorResult != null)
-                {
-                    return scope.ErrorResult;
-                }
-
-                var trainTemplateID = request?.TrainTemplateID?.Trim();
-                if (string.IsNullOrWhiteSpace(trainTemplateID))
-                {
-                    return BadRequest("trainTemplateID is required.");
-                }
-
-                var dbConnector = GetCapacityDbConnector();
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, scope.InstanceID!, scope.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!TrainTemplateExists(dbConnector, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!, trainTemplateID))
-                {
-                    return NotFound("Train template not found.");
-                }
-
-                var items = NormalizeMovementOrderItems(request?.Items);
-                UpdateMovementTemplateSortOrders(
-                    dbConnector,
-                    scope.InstanceID!,
-                    scope.StationSchemeID!,
-                    scope.OperationPlanID!,
-                    trainTemplateID,
-                    items);
-                return Ok(LoadMovementTemplates(
-                    dbConnector,
-                    scope.InstanceID!,
-                    scope.StationSchemeID!,
-                    scope.OperationPlanID!,
-                    trainTemplateID));
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to update movement template order.");
-                return StatusCode(500, "Failed to update movement template order.");
-            }
-        }
-
-        [HttpDelete(Name = "DeleteMovementTemplate")]
-        public IActionResult DeleteMovementTemplate(
-            [FromQuery] string? instanceID = null,
-            [FromQuery] string? stationSchemeID = null,
-            [FromQuery] string? operationPlanID = null,
-            [FromQuery] string? trainTemplateID = null,
-            [FromQuery] string? movementID = null)
-        {
-            try
-            {
-                var scope = NormalizeTemplateScope(instanceID, stationSchemeID);
-                if (scope.ErrorResult != null)
-                {
-                    return scope.ErrorResult;
-                }
-
-                var normalizedTrainTemplateID = trainTemplateID?.Trim();
-                var normalizedMovementID = movementID?.Trim();
-                if (string.IsNullOrWhiteSpace(normalizedTrainTemplateID) ||
-                    string.IsNullOrWhiteSpace(normalizedMovementID))
-                {
-                    return BadRequest("trainTemplateID and movementID are required.");
-                }
-
-                var dbConnector = GetCapacityDbConnector();
-                var authResult = ValidateTemplateSchemeOrFail(dbConnector, scope.InstanceID!, scope.StationSchemeID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!MovementTemplateExists(
-                    dbConnector,
-                    scope.InstanceID!,
-                    scope.StationSchemeID!,
-                    scope.OperationPlanID!,
-                    normalizedTrainTemplateID,
-                    normalizedMovementID))
-                {
-                    return NotFound("Movement template not found.");
-                }
-
-                dbConnector.ExecuteNonQuery(
-                    $@"DELETE FROM {QuoteIdentifier("movementtemplate")}
-                       WHERE InstanceID = @instanceID
-                         AND StationSchemeID = @stationSchemeID
-                         AND OperationPlanID = @operationPlanID
-                         AND TrainTemplateID = @normalizedTrainTemplateID
-                         AND MovementID = @normalizedMovementID",
-                    new
-                    {
-                        instanceID = scope.InstanceID,
-                        stationSchemeID = scope.StationSchemeID,
-                        operationPlanID = scope.OperationPlanID,
-                        normalizedTrainTemplateID,
-                        normalizedMovementID
-                    });
-
-                return Ok("Movement template deleted successfully.");
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to delete movement template.");
-                return StatusCode(500, "Failed to delete movement template.");
-            }
-        }
-
         [HttpGet(Name = "GetTrainOperationPlan")]
         public IActionResult GetTrainOperationPlan(
             [FromQuery] string? instanceID = null,
@@ -896,54 +335,6 @@ namespace SwitchYard.Service.Controllers
             {
                 _logger.LogError(ex, "Failed to load train operation plan.");
                 return StatusCode(500, "Failed to load train operation plan.");
-            }
-        }
-
-        [HttpPost(Name = "GenerateTrainOperationPlan")]
-        public IActionResult GenerateTrainOperationPlan([FromBody] GenerateTrainOperationPlanRequest? request)
-        {
-            DBConnector? dbConnector = null;
-            try
-            {
-                var normalized = NormalizeTrainOperationPlanRequest(request);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                dbConnector = GetCapacityDbConnector();
-                var authResult = ValidateCapacityInstanceOwnershipOrFail(dbConnector, normalized.InstanceID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                EnsureDefaultOperationPlan(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!);
-                var generatedPlan = BuildGeneratedTrainOperationPlan(
-                    dbConnector,
-                    normalized.InstanceID!,
-                    normalized.StationSchemeID!,
-                    normalized.OperationPlanID!,
-                    normalized.StartMinutes,
-                    normalized.EndMinutes, request?.CalculationParameterSetID, request?.TemplateParameterSetIDs);
-
-                dbConnector.BeginTransaction();
-                DeleteTrainOperationPlan(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!, normalized.OperationPlanID!);
-                InsertTrainOperationPlan(dbConnector, generatedPlan);
-                dbConnector.Commit();
-
-                return Ok(generatedPlan);
-            }
-            catch (ArgumentException ex)
-            {
-                dbConnector?.Rollback();
-                return BadRequest(new { message = ex.Message });
-            }
-            catch (Exception ex)
-            {
-                dbConnector?.Rollback();
-                _logger.LogError(ex, "Failed to generate train operation plan.");
-                return StatusCode(500, "Failed to generate train operation plan.");
             }
         }
 
@@ -1599,22 +990,6 @@ namespace SwitchYard.Service.Controllers
             return (scope.InstanceID, scope.StationSchemeID, TrimToMaxLength(normalizedOperationPlanID, 50), null);
         }
 
-        private IActionResult? ValidateTemplateSchemeOrFail(DBConnector db, string instanceID, string stationSchemeID)
-        {
-            var authorization = ValidateCapacityInstanceOwnershipOrFail(db, instanceID);
-            if (authorization is not null) return authorization;
-            return (db.Query<int>("SELECT COUNT(1) FROM stationscheme WHERE InstanceID = @instanceID AND ID = @stationSchemeID",
-                new { instanceID, stationSchemeID })?.FirstOrDefault() ?? 0) == 0
-                ? NotFound("Station scheme not found.") : null;
-        }
-
-        private (string? InstanceID, string? StationSchemeID, string? OperationPlanID, IActionResult? ErrorResult)
-            NormalizeTemplateScope(string? instanceID, string? stationSchemeID)
-        {
-            var scope = NormalizeScope(instanceID, stationSchemeID);
-            return (scope.InstanceID, scope.StationSchemeID, SchemeTemplateStore.PlanKey, scope.ErrorResult);
-        }
-
         private (OperationPlanRow? OperationPlan, IActionResult? ErrorResult) NormalizeOperationPlanRequest(
             OperationPlanRequest? request,
             bool allowMissingID)
@@ -1653,108 +1028,6 @@ namespace SwitchYard.Service.Controllers
             }, null);
         }
 
-        private (TrainTemplateRow? Template, IActionResult? ErrorResult) NormalizeTrainTemplateRequest(
-            TrainTemplateRequest? request,
-            bool allowMissingID)
-        {
-            var scope = NormalizeTemplateScope(request?.InstanceID, request?.StationSchemeID);
-            if (scope.ErrorResult != null)
-            {
-                return (null, scope.ErrorResult);
-            }
-
-            var trainTemplateID = request?.TrainTemplateID?.Trim();
-            if (!allowMissingID && string.IsNullOrWhiteSpace(trainTemplateID))
-            {
-                return (null, BadRequest("trainTemplateID is required."));
-            }
-
-            var name = request?.Name?.Trim();
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return (null, BadRequest("Name is required."));
-            }
-
-            return (new TrainTemplateRow
-            {
-                InstanceID = scope.InstanceID,
-                StationSchemeID = scope.StationSchemeID,
-                OperationPlanID = scope.OperationPlanID,
-                TrainTemplateID = trainTemplateID,
-                Name = name,
-                Type = request?.Type?.Trim() ?? string.Empty,
-                Number = request?.Number,
-                IsFixedOperation = NormalizeBinaryFlag(request?.IsFixedOperation)
-            }, null);
-        }
-
-        private (MovementTemplateRow? Movement, IActionResult? ErrorResult) NormalizeMovementTemplateRequest(
-            MovementTemplateRequest? request,
-            bool allowMissingID)
-        {
-            var scope = NormalizeTemplateScope(request?.InstanceID, request?.StationSchemeID);
-            if (scope.ErrorResult != null)
-            {
-                return (null, scope.ErrorResult);
-            }
-
-            var trainTemplateID = request?.TrainTemplateID?.Trim();
-            if (string.IsNullOrWhiteSpace(trainTemplateID))
-            {
-                return (null, BadRequest("trainTemplateID is required."));
-            }
-
-            var movementID = request?.MovementID?.Trim();
-            if (!allowMissingID && string.IsNullOrWhiteSpace(movementID))
-            {
-                return (null, BadRequest("movementID is required."));
-            }
-
-            var name = request?.Name?.Trim();
-            if (string.IsNullOrWhiteSpace(name))
-            {
-                return (null, BadRequest("Name is required."));
-            }
-
-            return (new MovementTemplateRow
-            {
-                InstanceID = scope.InstanceID,
-                StationSchemeID = scope.StationSchemeID,
-                OperationPlanID = scope.OperationPlanID,
-                TrainTemplateID = trainTemplateID,
-                MovementID = movementID,
-                Name = name,
-                RouteIDList = request?.RouteIDList?.Trim() ?? string.Empty,
-                MinDuration = request?.MinDuration,
-                SortOrder = request?.SortOrder
-            }, null);
-        }
-
-        private (string? InstanceID, string? StationSchemeID, string? OperationPlanID, int StartMinutes, int EndMinutes, IActionResult? ErrorResult)
-            NormalizeTrainOperationPlanRequest(GenerateTrainOperationPlanRequest? request)
-        {
-            var scope = NormalizeOperationPlanScope(request?.InstanceID, request?.StationSchemeID, request?.OperationPlanID);
-            if (scope.ErrorResult != null)
-            {
-                return (null, null, null, 0, 0, scope.ErrorResult);
-            }
-
-            var startTime = string.IsNullOrWhiteSpace(request?.StartTime) ? "00:00" : request.StartTime.Trim();
-            var endTime = string.IsNullOrWhiteSpace(request?.EndTime) ? "24:00" : request.EndTime.Trim();
-            if (!TryParsePlanTime(startTime, out var startMinutes) ||
-                !TryParsePlanTime(endTime, out var endMinutes))
-            {
-                return (null, null, null, 0, 0, BadRequest("startTime and endTime must be valid time values."));
-            }
-
-            while (endMinutes <= startMinutes)
-            {
-                endMinutes += 24 * 60;
-            }
-
-            return (scope.InstanceID, scope.StationSchemeID, scope.OperationPlanID, startMinutes, endMinutes, null);
-        }
-
         private (TrainRow? Train, IActionResult? ErrorResult) NormalizeTrainRowRequest(
             TrainRow? request,
             bool allowMissingID)
@@ -1777,7 +1050,6 @@ namespace SwitchYard.Service.Controllers
                 StationSchemeID = scope.StationSchemeID,
                 OperationPlanID = scope.OperationPlanID,
                 ID = id,
-                TrainTemplateID = request?.TrainTemplateID?.Trim() ?? string.Empty,
                 TrainNumber = TrimToMaxLength(request?.TrainNumber ?? string.Empty, 50),
                 Name = request?.Name?.Trim() ?? string.Empty,
                 TrainType = TrimToMaxLength(request?.TrainType ?? string.Empty, 20),
@@ -1824,7 +1096,6 @@ namespace SwitchYard.Service.Controllers
                 StationSchemeID = scope.StationSchemeID,
                 OperationPlanID = scope.OperationPlanID,
                 TrainID = trainID,
-                TrainTemplateID = request?.TrainTemplateID?.Trim() ?? string.Empty,
                 MovementID = movementID,
                 Name = request?.Name?.Trim() ?? string.Empty,
                 RouteIDList = request?.RouteIDList?.Trim() ?? string.Empty,
@@ -2022,262 +1293,6 @@ namespace SwitchYard.Service.Controllers
                 .ToList();
         }
 
-        private TrainOperationPlanResponse BuildGeneratedTrainOperationPlan(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            int startMinutes,
-            int endMinutes,
-            string? calculationParameterSetID,
-            Dictionary<string, string>? templateParameterSetIDs)
-        {
-            var parameterSets = new CalculationParameterSets(dbConnector, instanceID, stationSchemeID);
-            var templates = LoadTrainTemplates(dbConnector, instanceID, stationSchemeID, operationPlanID);
-            var movementTemplatesByTrainTemplate = LoadMovementTemplatesByTrainTemplate(
-                dbConnector,
-                instanceID,
-                stationSchemeID,
-                operationPlanID);
-            var generatedTrainCountByTemplate = templates.ToDictionary(
-                template => template.TrainTemplateID ?? string.Empty,
-                template => Math.Max(0, template.Number ?? 0),
-                StringComparer.OrdinalIgnoreCase);
-            var generatedTrainPlans = BuildGeneratedTrainPlans(
-                templates,
-                generatedTrainCountByTemplate,
-                movementTemplatesByTrainTemplate);
-            var catalog = OperationProcessController.LoadCatalog(dbConnector, new ProcessScope
-            {
-                InstanceID = instanceID, StationSchemeID = stationSchemeID, OperationPlanID = operationPlanID
-            });
-            var totalMovementCount = generatedTrainPlans.Sum(plan => plan.MovementTemplates.Count);
-            var maxMinDuration = movementTemplatesByTrainTemplate.Values
-                .SelectMany(movementTemplates => movementTemplates)
-                .Select(movement => Math.Max(0, movement.MinDuration ?? 0))
-                .DefaultIfEmpty(0)
-                .Max();
-            var maxMinDurationMinutes = (int)Math.Ceiling(maxMinDuration / 60d);
-            var distributionEndMinutes = Math.Max(startMinutes, endMinutes - maxMinDurationMinutes);
-            var availableMinutes = Math.Max(0, distributionEndMinutes - startMinutes);
-            var movementSlotSize = totalMovementCount > 1
-                ? availableMinutes / (double)(totalMovementCount - 1)
-                : 0d;
-            var generatedMovementIndex = 0;
-            var generatedTrainSequence = 1;
-            var usedTrainIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            var result = new TrainOperationPlanResponse();
-
-            foreach (var trainPlan in generatedTrainPlans)
-            {
-                var template = trainPlan.Template;
-                var trainTemplateID = trainPlan.TrainTemplateID;
-                var trainSequence = trainPlan.TrainSequence;
-                var movementTemplates = trainPlan.MovementTemplates;
-                List<string> selectedRoutes;
-                try
-                {
-                    selectedRoutes = OperationRouteSequenceSelector.Select(catalog,
-                        movementTemplates.Select(movement => ParseRouteIDList(movement.RouteIDList)).ToList(), trainSequence - 1);
-                }
-                catch (ArgumentException ex) { throw new ArgumentException($"列车模板“{template.Name}”：{ex.Message}", ex); }
-                var trainID = BuildGeneratedTrainID(trainTemplateID, trainSequence, usedTrainIds);
-                usedTrainIds.Add(trainID);
-                result.Trains.Add(new TrainRow
-                {
-                    InstanceID = instanceID,
-                    StationSchemeID = stationSchemeID,
-                    OperationPlanID = operationPlanID,
-                    ID = trainID,
-                    TrainTemplateID = trainTemplateID,
-                    TrainNumber = (generatedTrainSequence++).ToString(),
-                    Name = TrimToMaxLength(template.Name ?? string.Empty, 50),
-                    TrainType = TrimToMaxLength(template.Type ?? string.Empty, 20),
-                    CalculationParameterSetID = parameterSets.ResolveSelection(templateParameterSetIDs?.GetValueOrDefault(trainTemplateID) ?? calculationParameterSetID),
-                    IsFixedOperation = NormalizeBinaryFlag(template.IsFixedOperation)
-                });
-
-                var trainCursorMinutes = startMinutes;
-                for (var movementSortOrder = 0; movementSortOrder < movementTemplates.Count; movementSortOrder++)
-                {
-                    var movementTemplate = movementTemplates[movementSortOrder];
-                    var minDuration = Math.Max(0, movementTemplate.MinDuration ?? 0);
-                    var plannedStartMinutes = startMinutes + (int)Math.Round(generatedMovementIndex * movementSlotSize);
-                    var earliestStartMinutes = Math.Max(plannedStartMinutes, trainCursorMinutes);
-                    var minDurationMinutes = (int)Math.Ceiling(minDuration / 60d);
-                    // MinDuration is seconds; the displayed plan cursor has minute precision.
-                    // Use a wider sum so very long templates cannot wrap into negative times.
-                    var latestEndMinutes = (int)Math.Min(int.MaxValue, (long)earliestStartMinutes + minDurationMinutes);
-                    var route = selectedRoutes[movementSortOrder];
-
-                    result.Movements.Add(new MovementRow
-                    {
-                        InstanceID = instanceID,
-                        StationSchemeID = stationSchemeID,
-                        OperationPlanID = operationPlanID,
-                        TrainID = trainID,
-                        TrainTemplateID = TrimToMaxLength(movementTemplate.TrainTemplateID ?? string.Empty, 50),
-                        MovementID = TrimToMaxLength(movementTemplate.MovementID ?? string.Empty, 50),
-                        Name = TrimToMaxLength(movementTemplate.Name ?? string.Empty, 50),
-                        RouteIDList = movementTemplate.RouteIDList ?? string.Empty,
-                        MinDuration = movementTemplate.MinDuration,
-                        EarliestStartTime = FormatPlanTime(earliestStartMinutes),
-                        LatestEndTime = FormatPlanTime(latestEndMinutes),
-                        Route = TrimToMaxLength(route, 50),
-                        Tag = TrimToMaxLength(movementTemplate.Name ?? string.Empty, 50),
-                        SortOrder = movementSortOrder
-                    });
-
-                    trainCursorMinutes = latestEndMinutes;
-                    generatedMovementIndex++;
-                }
-            }
-
-            return result;
-        }
-
-        private static List<GeneratedTrainPlan> BuildGeneratedTrainPlans(
-            IReadOnlyList<TrainTemplateRow> templates,
-            IReadOnlyDictionary<string, int> generatedTrainCountByTemplate,
-            IReadOnlyDictionary<string, List<MovementTemplateRow>> movementTemplatesByTrainTemplate)
-        {
-            var trainPlans = new List<GeneratedTrainPlan>();
-            for (var templateOrder = 0; templateOrder < templates.Count; templateOrder++)
-            {
-                var template = templates[templateOrder];
-                var trainTemplateID = template.TrainTemplateID ?? string.Empty;
-                if (!generatedTrainCountByTemplate.TryGetValue(trainTemplateID, out var trainCount))
-                {
-                    trainCount = Math.Max(0, template.Number ?? 0);
-                }
-                if (trainCount <= 0)
-                {
-                    continue;
-                }
-
-                movementTemplatesByTrainTemplate.TryGetValue(trainTemplateID, out var movementTemplates);
-                movementTemplates ??= new List<MovementTemplateRow>();
-                for (var trainSequence = 1; trainSequence <= trainCount; trainSequence++)
-                {
-                    var distributionPosition = trainCount == 1
-                        ? 0.5d
-                        : (trainSequence - 1) / (double)(trainCount - 1);
-                    trainPlans.Add(new GeneratedTrainPlan
-                    {
-                        Template = template,
-                        TrainTemplateID = trainTemplateID,
-                        MovementTemplates = movementTemplates,
-                        TrainSequence = trainSequence,
-                        TemplateOrder = templateOrder,
-                        DistributionPosition = distributionPosition
-                    });
-                }
-            }
-
-            // Interleave templates by their relative train sequence so each template spans the full generated window.
-            return trainPlans
-                .OrderBy(plan => plan.DistributionPosition)
-                .ThenBy(plan => plan.TemplateOrder)
-                .ThenBy(plan => plan.TrainSequence)
-                .ToList();
-        }
-
-        private sealed class GeneratedTrainPlan
-        {
-            public TrainTemplateRow Template { get; set; } = new();
-
-            public string TrainTemplateID { get; set; } = string.Empty;
-
-            public List<MovementTemplateRow> MovementTemplates { get; set; } = new();
-
-            public int TrainSequence { get; set; }
-
-            public int TemplateOrder { get; set; }
-
-            public double DistributionPosition { get; set; }
-        }
-
-        private static bool TryParsePlanTime(string? value, out int minutes)
-        {
-            minutes = 0;
-            var text = value?.Trim();
-            if (string.IsNullOrWhiteSpace(text))
-            {
-                return false;
-            }
-
-            var dayOffset = 0;
-            if (text.StartsWith("D+", StringComparison.OrdinalIgnoreCase))
-            {
-                var parts = text.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
-                if (parts.Length != 2 ||
-                    !int.TryParse(parts[0].Substring(2), out dayOffset) ||
-                    dayOffset < 0)
-                {
-                    return false;
-                }
-
-                text = parts[1].Trim();
-            }
-
-            var timeParts = text.Split(':', StringSplitOptions.RemoveEmptyEntries);
-            if (timeParts.Length < 2 ||
-                !int.TryParse(timeParts[0], out var hours) ||
-                !int.TryParse(timeParts[1], out var minutePart) ||
-                hours < 0 ||
-                minutePart < 0 ||
-                minutePart >= 60)
-            {
-                return false;
-            }
-
-            minutes = dayOffset * 24 * 60 + hours * 60 + minutePart;
-            return true;
-        }
-
-        private static string FormatPlanTime(int totalMinutes)
-        {
-            if (totalMinutes < 0)
-            {
-                totalMinutes = 0;
-            }
-
-            if (totalMinutes == 24 * 60)
-            {
-                return "24:00";
-            }
-
-            var days = totalMinutes / (24 * 60);
-            var minutesInDay = totalMinutes % (24 * 60);
-            var hours = minutesInDay / 60;
-            var minutes = minutesInDay % 60;
-            var timeText = $"{hours:D2}:{minutes:D2}";
-            return days > 0 ? $"D+{days} {timeText}" : timeText;
-        }
-
-        private static string BuildGeneratedTrainID(
-            string trainTemplateID,
-            int trainSequence,
-            HashSet<string> usedTrainIds)
-        {
-            var baseID = string.IsNullOrWhiteSpace(trainTemplateID)
-                ? "TRAIN"
-                : trainTemplateID.Trim();
-            for (var attempt = 0; attempt < 1000; attempt++)
-            {
-                var suffix = attempt == 0
-                    ? $"-{trainSequence:000}"
-                    : $"-{trainSequence:000}-{attempt}";
-                var candidate = $"{TrimToMaxLength(baseID, Math.Max(1, 50 - suffix.Length))}{suffix}";
-                if (!usedTrainIds.Contains(candidate))
-                {
-                    return candidate;
-                }
-            }
-
-            return Guid.NewGuid().ToString("N");
-        }
-
         private static string TrimToMaxLength(string value, int maxLength)
         {
             var normalized = value.Trim();
@@ -2455,71 +1470,6 @@ namespace SwitchYard.Service.Controllers
                 .Max() + 1;
         }
 
-        private List<TrainTemplateRow> LoadTrainTemplates(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID)
-        {
-            operationPlanID = SchemeTemplateStore.PlanKey;
-            return dbConnector.Query<TrainTemplateRow>(
-                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID, Name,
-                           {QuoteIdentifier("Type")} AS {QuoteIdentifier("Type")},
-                           {QuoteIdentifier("Number")} AS {QuoteIdentifier("Number")},
-                           IsFixedOperation
-                   FROM {QuoteIdentifier("traintemplate")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                   ORDER BY {QuoteIdentifier("Number")} IS NULL,
-                            {QuoteIdentifier("Number")},
-                            TrainTemplateID",
-                new { instanceID, stationSchemeID, operationPlanID }) ?? new List<TrainTemplateRow>();
-        }
-
-        private List<MovementTemplateRow> LoadMovementTemplates(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID)
-        {
-            operationPlanID = SchemeTemplateStore.PlanKey;
-            return dbConnector.Query<MovementTemplateRow>(
-                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID, MovementID, Name, RouteIDList, MinDuration, SortOrder
-                   FROM {QuoteIdentifier("movementtemplate")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                     AND TrainTemplateID = @trainTemplateID
-                   ORDER BY SortOrder IS NULL, SortOrder, MinDuration IS NULL, MinDuration, MovementID",
-                new { instanceID, stationSchemeID, operationPlanID, trainTemplateID }) ?? new List<MovementTemplateRow>();
-        }
-
-        private Dictionary<string, List<MovementTemplateRow>> LoadMovementTemplatesByTrainTemplate(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID)
-        {
-            operationPlanID = SchemeTemplateStore.PlanKey;
-            var rows = dbConnector.Query<MovementTemplateRow>(
-                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID, MovementID, Name, RouteIDList, MinDuration, SortOrder
-                   FROM {QuoteIdentifier("movementtemplate")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                   ORDER BY TrainTemplateID, SortOrder IS NULL, SortOrder, MinDuration IS NULL, MinDuration, MovementID",
-                new { instanceID, stationSchemeID, operationPlanID }) ?? new List<MovementTemplateRow>();
-            return rows
-                .Where(row => !string.IsNullOrWhiteSpace(row.TrainTemplateID))
-                .GroupBy(row => row.TrainTemplateID!, StringComparer.OrdinalIgnoreCase)
-                .ToDictionary(
-                    group => group.Key,
-                    group => group.ToList(),
-                    StringComparer.OrdinalIgnoreCase);
-        }
-
         private TrainOperationPlanResponse LoadTrainOperationPlan(
             DBConnector dbConnector,
             string instanceID,
@@ -2543,7 +1493,7 @@ namespace SwitchYard.Service.Controllers
             string operationPlanID)
         {
             var trains = dbConnector.Query<TrainRow>(
-                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainTemplateID, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation
+                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation
                    FROM {QuoteIdentifier("train")}
                    WHERE InstanceID = @instanceID
                      AND StationSchemeID = @stationSchemeID
@@ -2552,7 +1502,6 @@ namespace SwitchYard.Service.Controllers
             return trains
                 .OrderBy(train => GetTrainNumberSortValue(train.TrainNumber))
                 .ThenBy(train => train.TrainNumber, StringComparer.OrdinalIgnoreCase)
-                .ThenBy(train => train.TrainTemplateID, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(train => train.ID, StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
@@ -2564,7 +1513,7 @@ namespace SwitchYard.Service.Controllers
             string operationPlanID)
         {
             var movements = dbConnector.Query<MovementRow>(
-                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainID, TrainTemplateID, MovementID, Name, RouteIDList,
+                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainID, MovementID, Name, RouteIDList,
                            MinDuration, EarliestStartTime, LatestEndTime, StartNodeID, EndNodeID,
                            {QuoteIdentifier("Route")}, Tag, SortOrder, CellOccupationOverridesJson, CellOccupationsJson
                    FROM {QuoteIdentifier("movement")}
@@ -3251,51 +2200,14 @@ namespace SwitchYard.Service.Controllers
             batch.Flush();
         }
 
-        private void DeleteTrainOperationPlan(DBConnector dbConnector, string instanceID, string stationSchemeID, string operationPlanID)
-        {
-            TrainProcessSnapshotStore.DeleteScope(dbConnector, new ProcessScope {
-                InstanceID = instanceID, StationSchemeID = stationSchemeID, OperationPlanID = operationPlanID
-            });
-            dbConnector.ExecuteNonQuery(
-                $@"DELETE FROM {QuoteIdentifier("movement")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID",
-                new { instanceID, stationSchemeID, operationPlanID });
-            dbConnector.ExecuteNonQuery(
-                $@"DELETE FROM {QuoteIdentifier("train")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID",
-                new { instanceID, stationSchemeID, operationPlanID });
-        }
-
-        private void InsertTrainOperationPlan(DBConnector dbConnector, TrainOperationPlanResponse plan)
-        {
-            foreach (var train in plan.Trains)
-            {
-                CalculationParameterSets.ResolveTrain(dbConnector, train);
-                dbConnector.ExecuteNonQuery(
-                    $@"INSERT INTO {QuoteIdentifier("train")} (
-                           InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainTemplateID, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation)
-                       VALUES (
-                           @InstanceID, @StationSchemeID, @OperationPlanID, @ID, @TrainTemplateID, @TrainNumber, @Name, @TrainType, @CalculationParameterSetID, @IsFixedOperation)",
-                    train);
-            }
-
-            var occupations = plan.Movements.Count == 0 ? null : new MovementCellOccupationStore(dbConnector,
-                plan.Movements[0].InstanceID!, plan.Movements[0].StationSchemeID!, plan.Movements[0].OperationPlanID!);
-            foreach (var movement in plan.Movements) InsertMovement(dbConnector, movement, occupations);
-        }
-
         private int InsertTrain(DBConnector dbConnector, TrainRow train)
         {
             CalculationParameterSets.ResolveTrain(dbConnector, train);
             return dbConnector.ExecuteNonQuery(
                 $@"INSERT INTO {QuoteIdentifier("train")} (
-                       InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainTemplateID, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation)
+                       InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation)
                    VALUES (
-                       @InstanceID, @StationSchemeID, @OperationPlanID, @ID, @TrainTemplateID, @TrainNumber, @Name, @TrainType, @CalculationParameterSetID, @IsFixedOperation)",
+                       @InstanceID, @StationSchemeID, @OperationPlanID, @ID, @TrainNumber, @Name, @TrainType, @CalculationParameterSetID, @IsFixedOperation)",
                 train);
         }
 
@@ -3304,8 +2216,7 @@ namespace SwitchYard.Service.Controllers
             CalculationParameterSets.ResolveTrain(dbConnector, train);
             dbConnector.ExecuteNonQuery(
                 $@"UPDATE {QuoteIdentifier("train")}
-                   SET TrainTemplateID = @TrainTemplateID,
-                       TrainNumber = @TrainNumber,
+                   SET TrainNumber = @TrainNumber,
                        Name = @Name,
                        TrainType = @TrainType,
                        CalculationParameterSetID = @CalculationParameterSetID,
@@ -3322,11 +2233,11 @@ namespace SwitchYard.Service.Controllers
             (occupations ?? new MovementCellOccupationStore(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!)).Prepare(movement);
             return dbConnector.ExecuteNonQuery(
                 $@"INSERT INTO {QuoteIdentifier("movement")} (
-                       InstanceID, StationSchemeID, OperationPlanID, TrainID, TrainTemplateID, MovementID, Name, RouteIDList,
+                       InstanceID, StationSchemeID, OperationPlanID, TrainID, MovementID, Name, RouteIDList,
                        MinDuration, EarliestStartTime, LatestEndTime, StartNodeID, EndNodeID,
                        {QuoteIdentifier("Route")}, Tag, SortOrder, CellOccupationOverridesJson, CellOccupationsJson)
                    VALUES (
-                       @InstanceID, @StationSchemeID, @OperationPlanID, @TrainID, @TrainTemplateID, @MovementID, @Name, @RouteIDList,
+                       @InstanceID, @StationSchemeID, @OperationPlanID, @TrainID, @MovementID, @Name, @RouteIDList,
                        @MinDuration, @EarliestStartTime, @LatestEndTime, @StartNodeID, @EndNodeID,
                        @Route, @Tag, @SortOrder, @CellOccupationOverridesJson, @CellOccupationsJson)",
                 movement);
@@ -3343,8 +2254,7 @@ namespace SwitchYard.Service.Controllers
             (occupations ?? new MovementCellOccupationStore(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!)).Prepare(movement, previous);
             return dbConnector.ExecuteNonQuery(
                 $@"UPDATE {QuoteIdentifier("movement")}
-                   SET TrainTemplateID = @TrainTemplateID,
-                       Name = @Name,
+                   SET Name = @Name,
                        RouteIDList = @RouteIDList,
                        MinDuration = @MinDuration,
                        EarliestStartTime = @EarliestStartTime,
@@ -3388,19 +2298,6 @@ namespace SwitchYard.Service.Controllers
             return result;
         }
 
-        private int GetNextMovementTemplateSortOrder(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID)
-        {
-            var existing = LoadMovementTemplates(dbConnector, instanceID, stationSchemeID, operationPlanID, trainTemplateID);
-            return existing.Count == 0
-                ? 0
-                : existing.Select(item => item.SortOrder ?? -1).DefaultIfEmpty(-1).Max() + 1;
-        }
-
         private int GetNextMovementSortOrder(
             DBConnector dbConnector,
             string instanceID,
@@ -3414,37 +2311,6 @@ namespace SwitchYard.Service.Controllers
             return existing.Count == 0
                 ? 0
                 : existing.Select(item => item.SortOrder ?? -1).DefaultIfEmpty(-1).Max() + 1;
-        }
-
-        private static void UpdateMovementTemplateSortOrders(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID,
-            IReadOnlyList<MovementOrderItem> items)
-        {
-            for (var index = 0; index < items.Count; index++)
-            {
-                var item = items[index];
-                dbConnector.ExecuteNonQuery(
-                    $@"UPDATE {QuoteIdentifier("movementtemplate")}
-                       SET SortOrder = @sortOrder
-                       WHERE InstanceID = @instanceID
-                         AND StationSchemeID = @stationSchemeID
-                         AND OperationPlanID = @operationPlanID
-                         AND TrainTemplateID = @trainTemplateID
-                         AND MovementID = @movementID",
-                    new
-                    {
-                        instanceID,
-                        stationSchemeID,
-                        operationPlanID,
-                        trainTemplateID,
-                        movementID = item.MovementID,
-                        sortOrder = item.SortOrder ?? index
-                    });
-            }
         }
 
         private static void UpdateMovementSortOrders(
@@ -3476,44 +2342,6 @@ namespace SwitchYard.Service.Controllers
                         sortOrder = item.SortOrder ?? index
                     });
             }
-        }
-
-        private bool TrainTemplateExists(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID)
-        {
-            return (dbConnector.Query<TrainTemplateRow>(
-                $@"SELECT TrainTemplateID
-                   FROM {QuoteIdentifier("traintemplate")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                     AND TrainTemplateID = @trainTemplateID
-                   LIMIT 1",
-                new { instanceID, stationSchemeID, operationPlanID, trainTemplateID }) ?? new List<TrainTemplateRow>()).Any();
-        }
-
-        private bool MovementTemplateExists(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID,
-            string movementID)
-        {
-            return (dbConnector.Query<MovementTemplateRow>(
-                $@"SELECT MovementID
-                   FROM {QuoteIdentifier("movementtemplate")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                     AND TrainTemplateID = @trainTemplateID
-                     AND MovementID = @movementID
-                   LIMIT 1",
-                new { instanceID, stationSchemeID, operationPlanID, trainTemplateID, movementID }) ?? new List<MovementTemplateRow>()).Any();
         }
 
         private bool OperationPlanExists(
@@ -3570,22 +2398,6 @@ namespace SwitchYard.Service.Controllers
                 new { instanceID, stationSchemeID, operationPlanID, trainID, movementID }) ?? new List<MovementRow>()).Any();
         }
 
-        private void DeleteMovementTemplatesForTrain(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID)
-        {
-            dbConnector.ExecuteNonQuery(
-                $@"DELETE FROM {QuoteIdentifier("movementtemplate")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                     AND TrainTemplateID = @trainTemplateID",
-                new { instanceID, stationSchemeID, operationPlanID, trainTemplateID });
-        }
-
         private string GenerateOperationPlanID(DBConnector dbConnector, string instanceID, string stationSchemeID)
         {
             for (var attempt = 0; attempt < 5; attempt++)
@@ -3598,39 +2410,6 @@ namespace SwitchYard.Service.Controllers
             }
 
             throw new InvalidOperationException("Failed to generate a unique operation plan ID.");
-        }
-
-        private string GenerateTrainTemplateID(DBConnector dbConnector, string instanceID, string stationSchemeID, string operationPlanID)
-        {
-            for (var attempt = 0; attempt < 5; attempt++)
-            {
-                var candidate = _snowflakeIdGenerator.NextIdString();
-                if (!TrainTemplateExists(dbConnector, instanceID, stationSchemeID, operationPlanID, candidate))
-                {
-                    return candidate;
-                }
-            }
-
-            throw new InvalidOperationException("Failed to generate a unique train template ID.");
-        }
-
-        private string GenerateMovementID(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string operationPlanID,
-            string trainTemplateID)
-        {
-            for (var attempt = 0; attempt < 5; attempt++)
-            {
-                var candidate = _snowflakeIdGenerator.NextIdString();
-                if (!MovementTemplateExists(dbConnector, instanceID, stationSchemeID, operationPlanID, trainTemplateID, candidate))
-                {
-                    return candidate;
-                }
-            }
-
-            throw new InvalidOperationException("Failed to generate a unique movement template ID.");
         }
 
         private string GenerateOperationTrainID(DBConnector dbConnector, string instanceID, string stationSchemeID, string operationPlanID)
@@ -3691,20 +2470,12 @@ namespace SwitchYard.Service.Controllers
         {
             foreach (var table in CapacityDataLifecycle.PlanTables.Where(table => table is "train" or "movement" || table.StartsWith("operation", StringComparison.Ordinal)))
                 BackfillOperationPlanID(db, table);
-            BackfillMovementTemplateSortOrder(db);
             BackfillMovementSortOrder(db);
-        }
-
-        private static void EnsureOperationPlanTemplateSchema(DBConnector dbConnector)
-        {
-            EnsureOperationPlanObjectSchema(dbConnector);
-            EnsureTrainTemplateSchema(dbConnector);
-            EnsureMovementTemplateSchema(dbConnector);
         }
 
         internal static void EnsureSchemaForMigration(DBConnector dbConnector)
         {
-            EnsureOperationPlanTemplateSchema(dbConnector);
+            EnsureOperationPlanObjectSchema(dbConnector);
             EnsureTrainSchema(dbConnector);
             EnsureMovementSchema(dbConnector);
             EnsureOperationBottleneckSummaryCategorySchema(dbConnector);
@@ -3768,116 +2539,6 @@ namespace SwitchYard.Service.Controllers
             });
         }
 
-        private static void EnsureTrainTemplateSchema(DBConnector dbConnector)
-        {
-            var tableName = QuoteIdentifier("traintemplate");
-            if (!TableExists(dbConnector, "traintemplate"))
-            {
-                if (DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName))
-                {
-                    dbConnector.ExecuteNonQuery(
-                        $@"CREATE TABLE IF NOT EXISTS {tableName} (
-                            {QuoteIdentifier("InstanceID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("StationSchemeID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("OperationPlanID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("TrainTemplateID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("Name")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("Type")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("Number")} INT NULL,
-                            {QuoteIdentifier("IsFixedOperation")} TINYINT NULL
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-                }
-                else
-                {
-                    dbConnector.ExecuteNonQuery(
-                        $@"CREATE TABLE IF NOT EXISTS {tableName} (
-                            {QuoteIdentifier("InstanceID")} TEXT NULL,
-                            {QuoteIdentifier("StationSchemeID")} TEXT NULL,
-                            {QuoteIdentifier("OperationPlanID")} TEXT NULL,
-                            {QuoteIdentifier("TrainTemplateID")} TEXT NULL,
-                            {QuoteIdentifier("Name")} TEXT NULL,
-                            {QuoteIdentifier("Type")} TEXT NULL,
-                            {QuoteIdentifier("Number")} INTEGER NULL,
-                            {QuoteIdentifier("IsFixedOperation")} INTEGER NULL
-                        )");
-                }
-
-                return;
-            }
-
-            var textType = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? "VARCHAR(50) NULL" : "TEXT NULL";
-            var intType = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? "INT NULL" : "INTEGER NULL";
-            var boolType = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? "TINYINT NULL" : "INTEGER NULL";
-            EnsureColumns(dbConnector, "traintemplate", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["InstanceID"] = textType,
-                ["StationSchemeID"] = textType,
-                ["OperationPlanID"] = textType,
-                ["TrainTemplateID"] = textType,
-                ["Name"] = textType,
-                ["Type"] = textType,
-                ["Number"] = intType,
-                ["IsFixedOperation"] = boolType
-            });
-        }
-
-        private static void EnsureMovementTemplateSchema(DBConnector dbConnector)
-        {
-            var tableName = QuoteIdentifier("movementtemplate");
-            if (!TableExists(dbConnector, "movementtemplate"))
-            {
-                if (DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName))
-                {
-                    dbConnector.ExecuteNonQuery(
-                        $@"CREATE TABLE IF NOT EXISTS {tableName} (
-                            {QuoteIdentifier("InstanceID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("StationSchemeID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("OperationPlanID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("TrainTemplateID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("MovementID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("Name")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("RouteIDList")} LONGTEXT NULL,
-                            {QuoteIdentifier("MinDuration")} INT NULL,
-                            {QuoteIdentifier("SortOrder")} INT NULL
-                        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
-                }
-                else
-                {
-                    dbConnector.ExecuteNonQuery(
-                        $@"CREATE TABLE IF NOT EXISTS {tableName} (
-                            {QuoteIdentifier("InstanceID")} TEXT NULL,
-                            {QuoteIdentifier("StationSchemeID")} TEXT NULL,
-                            {QuoteIdentifier("OperationPlanID")} TEXT NULL,
-                            {QuoteIdentifier("TrainTemplateID")} TEXT NULL,
-                            {QuoteIdentifier("MovementID")} TEXT NULL,
-                            {QuoteIdentifier("Name")} TEXT NULL,
-                            {QuoteIdentifier("RouteIDList")} TEXT NULL,
-                            {QuoteIdentifier("MinDuration")} INTEGER NULL,
-                            {QuoteIdentifier("SortOrder")} INTEGER NULL
-                        )");
-                }
-
-                return;
-            }
-
-            var shortTextType = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? "VARCHAR(50) NULL" : "TEXT NULL";
-            var longTextType = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? "LONGTEXT NULL" : "TEXT NULL";
-            var intType = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? "INT NULL" : "INTEGER NULL";
-            EnsureColumns(dbConnector, "movementtemplate", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["InstanceID"] = shortTextType,
-                ["StationSchemeID"] = shortTextType,
-                ["OperationPlanID"] = shortTextType,
-                ["TrainTemplateID"] = shortTextType,
-                ["MovementID"] = shortTextType,
-                ["Name"] = shortTextType,
-                ["RouteIDList"] = longTextType,
-                ["MinDuration"] = intType,
-                ["SortOrder"] = intType
-            });
-
-        }
-
         private static void EnsureTrainSchema(DBConnector dbConnector)
         {
             var tableName = QuoteIdentifier("train");
@@ -3891,7 +2552,6 @@ namespace SwitchYard.Service.Controllers
                             {QuoteIdentifier("StationSchemeID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("OperationPlanID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("ID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("TrainTemplateID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("TrainNumber")} VARCHAR(50) NULL,
                             {QuoteIdentifier("Name")} VARCHAR(50) NULL,
                             {QuoteIdentifier("TrainType")} VARCHAR(20) NULL,
@@ -3906,7 +2566,6 @@ namespace SwitchYard.Service.Controllers
                             {QuoteIdentifier("StationSchemeID")} TEXT NULL,
                             {QuoteIdentifier("OperationPlanID")} TEXT NULL,
                             {QuoteIdentifier("ID")} TEXT NULL,
-                            {QuoteIdentifier("TrainTemplateID")} TEXT NULL,
                             {QuoteIdentifier("TrainNumber")} TEXT NULL,
                             {QuoteIdentifier("Name")} TEXT NULL,
                             {QuoteIdentifier("TrainType")} TEXT NULL,
@@ -3926,7 +2585,6 @@ namespace SwitchYard.Service.Controllers
                 ["StationSchemeID"] = shortTextType,
                 ["OperationPlanID"] = shortTextType,
                 ["ID"] = shortTextType,
-                ["TrainTemplateID"] = shortTextType,
                 ["TrainNumber"] = shortTextType,
                 ["Name"] = shortTextType,
                 ["TrainType"] = trainTypeTextType,
@@ -3948,7 +2606,6 @@ namespace SwitchYard.Service.Controllers
                             {QuoteIdentifier("StationSchemeID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("OperationPlanID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("TrainID")} VARCHAR(50) NULL,
-                            {QuoteIdentifier("TrainTemplateID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("MovementID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("Name")} VARCHAR(50) NULL,
                             {QuoteIdentifier("RouteIDList")} LONGTEXT NULL,
@@ -3972,7 +2629,6 @@ namespace SwitchYard.Service.Controllers
                             {QuoteIdentifier("StationSchemeID")} TEXT NULL,
                             {QuoteIdentifier("OperationPlanID")} TEXT NULL,
                             {QuoteIdentifier("TrainID")} TEXT NULL,
-                            {QuoteIdentifier("TrainTemplateID")} TEXT NULL,
                             {QuoteIdentifier("MovementID")} TEXT NULL,
                             {QuoteIdentifier("Name")} TEXT NULL,
                             {QuoteIdentifier("RouteIDList")} TEXT NULL,
@@ -4001,7 +2657,6 @@ namespace SwitchYard.Service.Controllers
                 ["StationSchemeID"] = shortTextType,
                 ["OperationPlanID"] = shortTextType,
                 ["TrainID"] = shortTextType,
-                ["TrainTemplateID"] = shortTextType,
                 ["MovementID"] = shortTextType,
                 ["Name"] = shortTextType,
                 ["RouteIDList"] = longTextType,
@@ -4415,57 +3070,6 @@ namespace SwitchYard.Service.Controllers
                    SET OperationPlanID = @operationPlanID
                    WHERE OperationPlanID IS NULL OR TRIM(OperationPlanID) = ''",
                 new { operationPlanID = DefaultOperationPlanID });
-        }
-
-        private static void BackfillMovementTemplateSortOrder(DBConnector dbConnector)
-        {
-            var rows = dbConnector.Query<MovementTemplateRow>(
-                $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID, MovementID, MinDuration, SortOrder
-                   FROM {QuoteIdentifier("movementtemplate")}
-                   ORDER BY InstanceID, StationSchemeID, OperationPlanID, TrainTemplateID,
-                            SortOrder IS NULL, SortOrder, MinDuration IS NULL, MinDuration, MovementID") ?? new List<MovementTemplateRow>();
-            foreach (var group in rows
-                .Where(row => !string.IsNullOrWhiteSpace(row.InstanceID) &&
-                              !string.IsNullOrWhiteSpace(row.StationSchemeID) &&
-                              !string.IsNullOrWhiteSpace(row.TrainTemplateID) &&
-                              !string.IsNullOrWhiteSpace(row.MovementID))
-                .GroupBy(row => new
-                {
-                    row.InstanceID,
-                    row.StationSchemeID,
-                    row.OperationPlanID,
-                    row.TrainTemplateID
-                }))
-            {
-                var index = 0;
-                foreach (var row in group)
-                {
-                    if (row.SortOrder == index)
-                    {
-                        index++;
-                        continue;
-                    }
-
-                    dbConnector.ExecuteNonQuery(
-                        $@"UPDATE {QuoteIdentifier("movementtemplate")}
-                           SET SortOrder = @sortOrder
-                           WHERE InstanceID = @instanceID
-                             AND StationSchemeID = @stationSchemeID
-                             AND OperationPlanID = @operationPlanID
-                             AND TrainTemplateID = @trainTemplateID
-                             AND MovementID = @movementID",
-                        new
-                        {
-                            instanceID = row.InstanceID,
-                            stationSchemeID = row.StationSchemeID,
-                            operationPlanID = row.OperationPlanID,
-                            trainTemplateID = row.TrainTemplateID,
-                            movementID = row.MovementID,
-                            sortOrder = index
-                        });
-                    index++;
-                }
-            }
         }
 
         private static void BackfillMovementSortOrder(DBConnector dbConnector)

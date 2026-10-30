@@ -27,6 +27,7 @@ import { buildTractionApiRequest } from './tractionApi'
 import { applySpeedLimitPoints, pointsFromSegments, setIntervalLimit, validateSpeedLimitPoints, type SpeedLimitPoint } from './speedLimitPoints'
 import { loadTractionRoutes, openTractionRoute, deleteTractionRoute, type TractionRouteCase, loadTractionSets, selectTractionSet, manageTractionSet, type TractionCalculationSet, type TractionSetAction, loadTractionWorkspace, loadTractionCalculation, TractionWorkspaceSession, calculateStoredTraction, workspaceFingerprint, overrideKey, type StoredTractionCalculation, type TractionWorkspace, type TractionWorkspaceContent, type TractionSegmentOverride } from './tractionWorkspace'
 import { tractionMessages } from './tractionMessages'
+import { commitSignalTime } from './signalParameters'
 
 const props = defineProps<{ selectedInstanceId: string; active?: boolean }>()
 const { locale } = useI18n()
@@ -984,6 +985,7 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
                 <div v-if="calculationError" class="result-notice calculation-error" role="alert"><strong>{{ errorTitle }}</strong><span>{{ errorMessages.join(' · ') }}</span></div>
                 <div v-if="reducedSpeedMessages.length" class="result-notice" role="status"><span v-for="message in reducedSpeedMessages" :key="message">{{ message }}</span></div>
                 <TractionCharts v-if="chartProfile" :key="scopeKey()" v-model:split-ratio="chartSplitRatio" :profile="chartProfile" :result="result" :calculated-signal="calculation?.request.signal ?? null" :train-length-m="result?.trainLengthM ?? train.lengthM"
+                    :approach-distance-m="approachDistanceM"
                     :visible-start-m="showOutsideStation ? 0 : approachDistanceM" :limit-points="chartLimitPoints" :editable-start-m="approachDistanceM" :editable-end-m="approachDistanceM + (profile?.lengthM ?? 0)" :limits-editable="canEditLimits" @update:limit-points="updateChartLimitPoints" />
                 <div v-else-if="loadError" class="empty-panel" role="alert"><strong>{{ ui('站场数据加载失败', 'Could not load station data') }}</strong><p>{{ ui('请检查网络和登录状态，点击刷新重试。', 'Check your connection and sign-in, then refresh.') }}</p><el-button @click="loadSchemes">{{ ui('重试', 'Retry') }}</el-button></div>
                 <div v-else-if="!selectedRoute" class="empty-panel"><div class="empty-graphic">⌁</div><strong>{{ ui('选择一条进路，查看全程运行曲线', 'Select a route to calculate the complete run') }}</strong><p>{{ ui('请先在站场布局和进路设计中保存方案与进路。通过进路可直接计算，也可选择首尾相连的接续进路。', 'Save a layout and routes in Station layout and Route design. Calculate a through route directly, or join consecutive routes.') }}</p></div>
@@ -1025,7 +1027,11 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
                         <el-button class="parameter-dialog-button" :disabled="!workspaceReady || savingTrain" @click="trainSaveError = ''; trainParametersVisible = true">{{ ui('维护项目列车参数', 'Manage project train parameters') }}</el-button>
                     </el-collapse-item>
                     <el-collapse-item name="signal" :title="ui('02  信号系统', '02  Signalling')">
-                        <div class="field-grid"><label>{{ ui('进路办理 (s)', 'Route setting (s)') }}<el-input-number v-model="signal.routeSettingS" :min="0" :max="3600" controls-position="right" /></label><label>{{ ui('反应时间 (s)', 'Reaction (s)') }}<el-input-number v-model="signal.reactionS" :min="0" :max="600" controls-position="right" /></label><label>{{ ui('出清延时 (s)', 'Release delay (s)') }}<el-input-number v-model="signal.clearanceS" :min="0" :max="600" controls-position="right" /></label></div>
+                        <div class="field-grid">
+                            <label>{{ ui('进路办理 (s)', 'Route setting (s)') }}<el-input-number :model-value="signal.routeSettingS" :value-on-clear="signal.routeSettingS" :min="0" :max="3600" controls-position="right" @change="commitSignalTime(signal, 'routeSettingS', $event)" /></label>
+                            <label>{{ ui('反应时间 (s)', 'Reaction (s)') }}<el-input-number :model-value="signal.reactionS" :value-on-clear="signal.reactionS" :min="0" :max="600" controls-position="right" @change="commitSignalTime(signal, 'reactionS', $event)" /></label>
+                            <label>{{ ui('出清延时 (s)', 'Release delay (s)') }}<el-input-number :model-value="signal.clearanceS" :value-on-clear="signal.clearanceS" :min="0" :max="600" controls-position="right" @change="commitSignalTime(signal, 'clearanceS', $event)" /></label>
+                        </div>
                         <p class="help-text">{{ ui('t=0 为开始办理进路；车头进入起点前计办理与反应时间。出清延时加在车尾通过之后。', 't=0 is the route request. Setting and reaction precede head entry; release delay follows tail clearance.') }}</p>
                     </el-collapse-item>
                     <el-collapse-item name="line" :title="ui('03  线路与分段限速', '03  Line & section limits')">

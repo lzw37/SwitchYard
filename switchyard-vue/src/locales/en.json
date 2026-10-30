@@ -1765,7 +1765,6 @@
         "tabs": {
             "templateWorkspace": "Operation Templates",
             "planList": "Plan List",
-            "trainTemplate": "Train Templates",
             "operationProcess": "Operation Process",
             "trainOperationPlan": "Train Operation Plan",
             "planCharts": "Operation Plan Charts",
@@ -1783,8 +1782,7 @@
             "autoId": "Leave blank to generate automatically"
         },
         "empty": {
-            "selectScheme": "Select a station scheme first",
-            "expandTrain": "Expand a train template first"
+            "selectScheme": "Select a station scheme first"
         },
         "planObject": {
             "label": "Operation Plan",
@@ -1821,100 +1819,6 @@
                 "deleteConfirm": "Delete operation plan {name}? Its train operations and analysis results will also be deleted. Shared station scheme templates will be retained.",
                 "deleteSuccess": "Operation plan deleted",
                 "deleteFailed": "Failed to delete operation plan"
-            }
-        },
-        "train": {
-            "title": "Train Templates",
-            "count": "{count} train templates",
-            "empty": "No train templates",
-            "fromProcess": {
-                "action": "Generate from Process",
-                "title": "Generate Train Template from Operation Process",
-                "description": "Choose a saved operation process in the current station scheme to create a shared train template with its name, available to every operation plan in the scheme. Unsaved drafts are not listed.",
-                "sourceLabel": "Operation process template",
-                "placeholder": "Select a saved operation process template",
-                "empty": "No saved operation process templates. Save one in the process editor first.",
-                "mapping": "All activities become operation templates, with minimum durations converted to seconds. Maximum durations, parallel and interval constraints, and anchors remain in the source process. The result identifies activities that need routes.",
-                "reload": "Reload",
-                "generate": "Generate Train Template",
-                "loadFailed": "Failed to load operation process templates. Please reload.",
-                "generateFailed": "Failed to generate the train template. Review the error and try again.",
-                "invalidResponse": "The server did not return a valid train template. Refresh the train template list to check the result.",
-                "success": "Created train template \"{name}\" with {count} operation templates.",
-                "refreshDeferred": "Your unsaved inline edits have been preserved. Refresh the list after finishing them to view the generated template."
-            },
-            "fields": {
-                "trainTemplateID": "Template ID",
-                "name": "Name",
-                "type": "Type",
-                "number": "Number",
-                "isFixedOperation": "Fixed Operation"
-            },
-            "fixedOperation": {
-                "yes": "Yes",
-                "no": "No"
-            },
-            "dialogs": {
-                "createTitle": "Add Train Template",
-                "editTitle": "Edit Train Template",
-                "deleteTitle": "Delete Train Template"
-            },
-            "placeholders": {
-                "name": "Enter a train template name",
-                "type": "Enter a train type"
-            },
-            "messages": {
-                "loadFailed": "Failed to load train templates",
-                "nameRequired": "Train template name is required",
-                "createSuccess": "Train template created",
-                "createFailed": "Failed to create train template",
-                "updateSuccess": "Train template updated",
-                "updateFailed": "Failed to update train template",
-                "deleteConfirm": "Delete train template {name}? Its movement templates will also be deleted.",
-                "deleteSuccess": "Train template deleted",
-                "deleteFailed": "Failed to delete train template"
-            }
-        },
-        "movement": {
-            "title": "Movement Templates",
-            "count": "{count} movement templates under {train}",
-            "empty": "No movement templates",
-            "fields": {
-                "movementID": "Movement ID",
-                "name": "Name",
-                "routeIDList": "Route List",
-                "minDuration": "Min Duration"
-            },
-            "dialogs": {
-                "createTitle": "Add Movement Template",
-                "editTitle": "Edit Movement Template",
-                "deleteTitle": "Delete Movement Template"
-            },
-            "placeholders": {
-                "name": "Enter a movement template name",
-                "routeIDList": "Select routes"
-            },
-            "routePicker": {
-                "title": "Select Routes",
-                "openButton": "Select Routes",
-                "count": "{count} routes",
-                "filterCount": "{filtered}/{total} routes after filtering",
-                "selectionCount": "{selected}/{total} routes selected",
-                "empty": "No routes",
-                "filterEmpty": "No routes match the filters",
-                "previewTitle": "Layout Preview",
-                "previewEmpty": "No station layout"
-            },
-            "messages": {
-                "loadFailed": "Failed to load movement templates",
-                "nameRequired": "Movement template name is required",
-                "createSuccess": "Movement template created",
-                "createFailed": "Failed to create movement template",
-                "updateSuccess": "Movement template updated",
-                "updateFailed": "Failed to update movement template",
-                "deleteConfirm": "Delete movement template {name}?",
-                "deleteSuccess": "Movement template deleted",
-                "deleteFailed": "Failed to delete movement template"
             }
         },
         "trainOperationPlan": {
@@ -1958,16 +1862,26 @@
                 "routeAnchors": "Route endpoint anchors",
                 "startAnchor": "Start anchor",
                 "endAnchor": "End anchor",
-                "types": { "Arrival": "Arrival", "Departure": "Departure", "Through": "Through", "Shunting": "Shunting", "Locomotive": "Locomotive", "Dwelling": "Dwelling" }
+                "types": {
+                    "Arrival": "Arrival",
+                    "Departure": "Departure",
+                    "Through": "Through",
+                    "Shunting": "Shunting",
+                    "Locomotive": "Locomotive",
+                    "Dwelling": "Dwelling"
+                },
+                "action": "Generate from Process",
+                "empty": "No saved operation process templates. Save one in the process editor first.",
+                "loadFailed": "Failed to load operation process templates. Please reload.",
+                "refreshDeferred": "Your unsaved inline edits have been preserved. Refresh the list after finishing them to view the generated template.",
+                "reload": "Reload",
+                "sourceLabel": "Operation process template"
             },
             "empty": "No train operation plan",
             "timeRange": "Total time range",
             "startTime": "Start time",
             "endTime": "End time",
             "to": "to",
-            "actions": {
-                "autoGenerate": "Auto Generate Train Operation Plan"
-            },
             "train": {
                 "title": "Trains",
                 "searchPlaceholder": "Search train number, name or type",
@@ -1978,7 +1892,9 @@
                     "id": "Train ID",
                     "trainNumber": "Train No.",
                     "trainType": "Train Type",
-                    "isFixedOperation": "Fixed Operation"
+                    "isFixedOperation": "Fixed Operation",
+                    "name": "Name",
+                    "type": "Type"
                 },
                 "dialogs": {
                     "deleteTitle": "Delete Train",
@@ -2007,7 +1923,10 @@
                     "earliestStartTime": "Start Time",
                     "latestEndTime": "End Time",
                     "route": "Route",
-                    "tag": "Tag"
+                    "tag": "Tag",
+                    "movementID": "Movement ID",
+                    "name": "Name",
+                    "minDuration": "Min Duration"
                 },
                 "placeholders": {
                     "route": "Select a route"
@@ -2027,9 +1946,7 @@
                 }
             },
             "messages": {
-                "loadFailed": "Failed to load train operation plan",
-                "generateSuccess": "Train operation plan generated",
-                "generateFailed": "Failed to generate train operation plan"
+                "loadFailed": "Failed to load train operation plan"
             }
         },
         "trainOperationChart": {
@@ -2192,6 +2109,17 @@
                     }
                 }
             }
+        },
+        "routePicker": {
+            "title": "Select Routes",
+            "openButton": "Select Routes",
+            "count": "{count} routes",
+            "filterCount": "{filtered}/{total} routes after filtering",
+            "selectionCount": "{selected}/{total} routes selected",
+            "empty": "No routes",
+            "filterEmpty": "No routes match the filters",
+            "previewTitle": "Layout Preview",
+            "previewEmpty": "No station layout"
         }
     },
     "stationLayout": {
@@ -2696,9 +2624,7 @@
         "failed": "Parameter set operation failed. Please retry.",
         "cancel": "Cancel",
         "save": "Save",
-        "refresh": "Refresh",
-        "generationTitle": "Choose parameters for generated trains",
-        "generate": "Generate operation plan"
+        "refresh": "Refresh"
     },
     "calculationParameters": {
         "batchSet": {

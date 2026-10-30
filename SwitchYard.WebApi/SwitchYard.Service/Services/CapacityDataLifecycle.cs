@@ -24,7 +24,7 @@ public static class CapacityDataLifecycle
 
     public static readonly IReadOnlyList<string> SchemeTables = PlanTables.Concat(TractionRouteSchemaMigration.Tables).Concat(TractionSchemaMigration.Tables).Concat(TractionSchemaMigration.LegacyTables).Concat(new[]
     {
-        "operationplan", "operationprocesstemplate", "movementtemplate", "traintemplate",
+        "operationplan", "operationprocesstemplate",
         "stationroutetime", "stationrouteoperationtime", "calculationparameterset", "stationroute", "stationrouteend", "switchbranchvector", "switch",
         "bufferstop", "insulationjoint", "signal", "platform", "cell", "annotation", "curve", "link", "node",
         "stationlayoutrevision"
@@ -70,7 +70,7 @@ public static class CapacityDataLifecycle
         var scope = new { instanceID, stationSchemeID };
         const string filter = "InstanceID=@instanceID AND StationSchemeID=@stationSchemeID";
         var lockSuffix = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? " FOR UPDATE" : "";
-        foreach (var table in new[] { "movement", "movementtemplate" })
+        foreach (var table in new[] { "movement" })
         {
             if (!TableExists(db, table)) continue;
             var rows = db.Query<RouteReferenceRow>($"SELECT * FROM {Q(table)} WHERE {filter}{lockSuffix}", scope) ?? new();

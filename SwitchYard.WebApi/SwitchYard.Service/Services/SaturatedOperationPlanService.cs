@@ -165,7 +165,7 @@ public sealed partial class SaturatedOperationPlanService
             ?? throw new InvalidOperationException("源作业计划不存在。");
 
         var sourceTrains = db.Query<TrainRow>(
-            $@"SELECT InstanceID, StationSchemeID, OperationPlanID, {Quote("ID")}, TrainTemplateID,
+            $@"SELECT InstanceID, StationSchemeID, OperationPlanID, {Quote("ID")},
                       TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation
                FROM {Quote("train")}
                WHERE InstanceID = @instanceId
@@ -178,7 +178,7 @@ public sealed partial class SaturatedOperationPlanService
                 sourceOperationPlanId = context.SourceOperationPlanId
             }) ?? new List<TrainRow>();
         var sourceMovements = db.Query<MovementRow>(
-            $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainID, TrainTemplateID,
+            $@"SELECT InstanceID, StationSchemeID, OperationPlanID, TrainID,
                       MovementID, Name, RouteIDList, MinDuration, EarliestStartTime, LatestEndTime, StartNodeID, EndNodeID,
                       {Quote("Route")}, Tag, SortOrder, CellOccupationOverridesJson
                FROM {Quote("movement")}
@@ -283,10 +283,10 @@ public sealed partial class SaturatedOperationPlanService
 
             var insertedTrain = db.ExecuteNonQuery(
                 $@"INSERT INTO {Quote("train")} (
-                       InstanceID, StationSchemeID, OperationPlanID, {Quote("ID")}, TrainTemplateID,
+                       InstanceID, StationSchemeID, OperationPlanID, {Quote("ID")},
                        TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation)
                    VALUES (
-                       @InstanceID, @StationSchemeID, @OperationPlanID, @ID, @TrainTemplateID,
+                       @InstanceID, @StationSchemeID, @OperationPlanID, @ID,
                        @TrainNumber, @Name, @TrainType, @CalculationParameterSetID, @IsFixedOperation)",
                 new TrainRow
                 {
@@ -294,7 +294,6 @@ public sealed partial class SaturatedOperationPlanService
                     StationSchemeID = context.StationSchemeId,
                     OperationPlanID = targetPlanId,
                     ID = sourceTrain.ID,
-                    TrainTemplateID = sourceTrain.TrainTemplateID,
                     TrainNumber = sourceTrain.TrainNumber,
                     Name = sourceTrain.Name,
                     TrainType = sourceTrain.TrainType,
@@ -318,7 +317,6 @@ public sealed partial class SaturatedOperationPlanService
                         StationSchemeID = context.StationSchemeId,
                         OperationPlanID = targetPlanId,
                         TrainID = sourceMovement.TrainID,
-                        TrainTemplateID = sourceMovement.TrainTemplateID,
                         MovementID = sourceMovement.MovementID,
                         Name = sourceMovement.Name,
                         RouteIDList = sourceMovement.RouteIDList,
@@ -345,11 +343,11 @@ public sealed partial class SaturatedOperationPlanService
                 movement.CellOccupationsJson = MovementCellOccupations.Write(cells);
                 var insertedMovement = db.ExecuteNonQuery(
                     $@"INSERT INTO {Quote("movement")} (
-                           InstanceID, StationSchemeID, OperationPlanID, TrainID, TrainTemplateID,
+                           InstanceID, StationSchemeID, OperationPlanID, TrainID,
                            MovementID, Name, RouteIDList, MinDuration, EarliestStartTime, LatestEndTime, StartNodeID, EndNodeID,
                            {Quote("Route")}, Tag, SortOrder, CellOccupationOverridesJson, CellOccupationsJson)
                        VALUES (
-                           @InstanceID, @StationSchemeID, @OperationPlanID, @TrainID, @TrainTemplateID,
+                           @InstanceID, @StationSchemeID, @OperationPlanID, @TrainID,
                            @MovementID, @Name, @RouteIDList, @MinDuration, @EarliestStartTime, @LatestEndTime, @StartNodeID, @EndNodeID,
                            @Route, @Tag, @SortOrder, @CellOccupationOverridesJson, @CellOccupationsJson)",
                     movement);

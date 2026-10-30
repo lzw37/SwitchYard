@@ -228,7 +228,9 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 | `CapacityDatabase` | `capacityinstance`、`stationscheme`、Node/Link/Cell 等布局、`stationroute`、`stationroutetime`、计划、列车、移动、过程、图表和分析 | 实例 → 站场方案 → 作业计划 → 列车 → 移动 |
 | `SketchLayoutDatabase` | `sketchlayoutscheme` | 按 `OwnerId` 归属，文档保存在 `DocumentJson`，另存名称、说明和 revision |
 
-能力模块的列车模板、移动模板和过程模板属于**站场方案共享库**。兼容存储仍有 `OperationPlanID` 列，但共享键为 `''`；删除一个作业计划不应理解为删除方案模板。
+能力模块的作业过程模板属于**站场方案共享库**。兼容存储仍有 `OperationPlanID` 列，但共享键为 `''`；删除一个作业计划不应理解为删除方案模板。
+
+列车模板模块已移除。服务启动时会幂等删除旧 `movementtemplate`、`traintemplate` 表及 `train`、`movement` 中的 `TrainTemplateID` 字段；已经生成的列车、移动、过程快照和方案共享的作业过程模板保持不变。新库不再创建这些表和字段。
 
 过程列车的 `trainprocesssnapshot` 使用实例、方案、计划和列车联合定位，保存源模板 ID 与版本、完整过程副本、基准秒数、活动到移动映射、事件时刻、`SelectedRouteIDs` 及执行次序。当前停留活动同样引用真实 StationRoute，旧审阅记录中的 `SelectedTrackIDs` 和临时停留资源是历史实现。
 

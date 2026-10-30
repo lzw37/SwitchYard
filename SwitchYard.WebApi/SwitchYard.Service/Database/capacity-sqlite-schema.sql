@@ -229,36 +229,12 @@ CREATE TABLE IF NOT EXISTS "operationplan" (
     "UpdatedDate" DATETIME NULL
 );
 
-CREATE TABLE IF NOT EXISTS "traintemplate" (
-    "InstanceID" TEXT NULL,
-    "StationSchemeID" TEXT NULL,
-    "OperationPlanID" TEXT NULL,
-    "TrainTemplateID" TEXT NULL,
-    "Name" TEXT NULL,
-    "Type" TEXT NULL,
-    "Number" INTEGER NULL,
-    "IsFixedOperation" INTEGER NULL
-);
-
-CREATE TABLE IF NOT EXISTS "movementtemplate" (
-    "InstanceID" TEXT NULL,
-    "StationSchemeID" TEXT NULL,
-    "OperationPlanID" TEXT NULL,
-    "TrainTemplateID" TEXT NULL,
-    "MovementID" TEXT NULL,
-    "Name" TEXT NULL,
-    "RouteIDList" TEXT NULL,
-    "MinDuration" INTEGER NULL,
-    "SortOrder" INTEGER NULL
-);
-
 CREATE TABLE IF NOT EXISTS "train" (
     "CalculationParameterSetID" TEXT NULL,
     "InstanceID" TEXT NULL,
     "StationSchemeID" TEXT NULL,
     "OperationPlanID" TEXT NULL,
     "ID" TEXT NULL,
-    "TrainTemplateID" TEXT NULL,
     "TrainNumber" TEXT NULL,
     "Name" TEXT NULL,
     "TrainType" TEXT NULL,
@@ -270,7 +246,6 @@ CREATE TABLE IF NOT EXISTS "movement" (
     "StationSchemeID" TEXT NULL,
     "OperationPlanID" TEXT NULL,
     "TrainID" TEXT NULL,
-    "TrainTemplateID" TEXT NULL,
     "MovementID" TEXT NULL,
     "Name" TEXT NULL,
     "RouteIDList" TEXT NULL,

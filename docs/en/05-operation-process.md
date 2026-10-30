@@ -6,7 +6,7 @@ An operation process uses activities, events, precedences, and anchors to expres
 
 ## Scope and objects
 
-Open Capacity → Operation plan → Operation process. Select an instance and station scheme first. Process templates and traditional train templates are shared by the scheme; no operation plan is needed until you generate actual trains.
+Open Capacity → Operation plan → Operation process. Select an instance and station scheme first. Process templates are shared by the scheme; no operation plan is needed until you generate actual trains.
 
 | Object | Meaning | Main fields |
 | --- | --- | --- |
@@ -68,15 +68,7 @@ Adding a dwelling activity creates an owned anchor whose candidate routes follow
 
 Do not independently change or delete an automatic anchor through the anchor list; change its owning dwelling activity. The backend derives candidate Nodes and automatic relations on save/read, so submitted fields cannot override them. The old single `routeID` is read as a one-element `routeIDs` array.
 
-## Three generation workflows
-
-### Convert to a traditional train template
-
-In Train templates, choose Generate from process and select a saved process and its current revision in the same scheme. This creates a shared train template without overwriting templates, modifying the source, or requiring a target plan.
-
-Each activity becomes one traditional movement template, retaining alternative routes and converting minimum duration to integer seconds. Ordering uses a stable topological order of the event graph, not canvas positions. Maximum durations, relative fixed times, precedence intervals, parallelism, and anchors cannot all fit in the traditional sequential format; the conversion returns warnings.
-
-Initial quantity is 1, train type is empty, and fixed operation is off. Generate process trains directly when complete constraints must be retained.
+## Two generation workflows
 
 ### Append process trains in a batch
 

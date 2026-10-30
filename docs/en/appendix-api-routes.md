@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [中文](../zh-CN/appendix-api-routes.md) · [API and data reference](10-api-data-reference.md)
 
-This inventory lists all 175 HTTP operations declared by the main service controllers as of 11 October 2026. Routes are expanded from their attributes; `{...}` denotes a path parameter. Follow the action links for query/body bindings and DTOs. One path may support different methods. SignalR negotiation, Swagger, and static-file endpoints are excluded.
+This reference lists 164 HTTP operations from the main service controllers, updated on 30 October 2026 to remove retired operations. Routes are expanded from their attributes; `{...}` denotes a path parameter. Follow the action links for query/body bindings and DTOs. One path may support different methods. SignalR negotiation, Swagger, and static-file endpoints are excluded.
 
 These are not all anonymous endpoints or a list to execute automatically as tests. See the API and data reference for authentication, scope, revisions, errors, and examples.
 
@@ -163,51 +163,40 @@ These are not all anonymous endpoints or a list to execute automatically as test
 
 | Method | Path | Action implementation |
 | --- | --- | --- |
-| POST | `/OperationPlan/DeleteTrains` | [DeleteTrains](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanBatchDeletionController.cs#L9) |
-| POST | `/OperationPlan/PreviewCellOccupancyImport` | [PreviewCellOccupancyImport](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanCellOccupancyController.cs#L19) |
-| POST | `/OperationPlan/ImportCellOccupancy` | [ImportCellOccupancy](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanCellOccupancyController.cs#L24) |
-| POST | `/OperationPlan/RecalculateCellOccupations` | [RecalculateCellOccupations](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanCellOccupationRecalculationController.cs#L10) |
-| GET | `/OperationPlan/GetOperationPlans` | [GetOperationPlans](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L29) |
-| POST | `/OperationPlan/CreateOperationPlan` | [CreateOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L59) |
-| PUT | `/OperationPlan/EditOperationPlan` | [EditOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L101) |
-| POST | `/OperationPlan/CopyOperationPlan` | [CopyOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L163) |
-| DELETE | `/OperationPlan/DeleteOperationPlan` | [DeleteOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L251) |
-| GET | `/OperationPlan/GetTrainTemplates` | [GetTrainTemplates](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L310) |
-| POST | `/OperationPlan/CreateTrainTemplate` | [CreateTrainTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L340) |
-| PUT | `/OperationPlan/EditTrainTemplate` | [EditTrainTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L390) |
-| DELETE | `/OperationPlan/DeleteTrainTemplate` | [DeleteTrainTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L484) |
-| GET | `/OperationPlan/GetMovementTemplates` | [GetMovementTemplates](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L545) |
-| POST | `/OperationPlan/CreateMovementTemplate` | [CreateMovementTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L592) |
-| PUT | `/OperationPlan/EditMovementTemplate` | [EditMovementTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L664) |
-| PUT | `/OperationPlan/UpdateMovementTemplateOrder` | [UpdateMovementTemplateOrder](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L753) |
-| DELETE | `/OperationPlan/DeleteMovementTemplate` | [DeleteMovementTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L804) |
-| GET | `/OperationPlan/GetTrainOperationPlan` | [GetTrainOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L871) |
-| POST | `/OperationPlan/GenerateTrainOperationPlan` | [GenerateTrainOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L902) |
-| POST | `/OperationPlan/CreateTrain` | [CreateTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L950) |
-| PUT | `/OperationPlan/EditTrain` | [EditTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L994) |
-| DELETE | `/OperationPlan/DeleteTrain` | [DeleteTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1038) |
-| POST | `/OperationPlan/CreateMovement` | [CreateMovement](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1124) |
-| PUT | `/OperationPlan/EditMovement` | [EditMovement](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1183) |
-| PUT | `/OperationPlan/UpdateMovementOrder` | [UpdateMovementOrder](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1223) |
-| DELETE | `/OperationPlan/DeleteMovement` | [DeleteMovement](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1273) |
-| GET | `/OperationPlan/GetBottleneckSummaryCategories` | [GetBottleneckSummaryCategories](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1343) |
-| PUT | `/OperationPlan/SaveBottleneckSummaryCategories` | [SaveBottleneckSummaryCategories](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1374) |
-| GET | `/OperationPlan/GetOperationAnalysisResult` | [GetOperationAnalysisResult](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1409) |
-| PUT | `/OperationPlan/SaveOperationAnalysisResult` | [SaveOperationAnalysisResult](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1440) |
-| GET | `/OperationPlan/GetOperationOccupationTimeSubTables` | [GetOperationOccupationTimeSubTables](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1476) |
-| PUT | `/OperationPlan/SaveOperationOccupationTimeSubTables` | [SaveOperationOccupationTimeSubTables](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L1511) |
-| POST | `/OperationPlan/GenerateTrainOperationPlanFromProcess` | [GenerateTrainOperationPlanFromProcess](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanFromProcessController.cs#L13) |
-| PUT | `/OperationPlan/EditMovements` | [EditMovements](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanMovementBatchController.cs#L12) |
-| POST | `/OperationPlan/GenerateTrainTemplateFromProcess` | [GenerateTrainTemplateFromProcess](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessGenerationController.cs#L11) |
-| POST | `/OperationPlan/PreviewProcessTrain` | [PreviewProcessTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessTrainCreationController.cs#L12) |
-| POST | `/OperationPlan/CreateProcessTrain` | [CreateProcessTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessTrainCreationController.cs#L15) |
-| GET | `/OperationPlan/GetResourceOccupancyCharts` | [GetResourceOccupancyCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanResourceOccupancyController.cs#L12) |
-| PUT | `/OperationPlan/SaveResourceOccupancyCharts` | [SaveResourceOccupancyCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanResourceOccupancyController.cs#L35) |
-| GET | `/OperationPlan/GetStationPlanCharts` | [GetStationPlanCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationChartsController.cs#L12) |
-| PUT | `/OperationPlan/SaveStationPlanCharts` | [SaveStationPlanCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationChartsController.cs#L41) |
-| GET | `/OperationPlan/GetStationPlanViewSettings` | [GetStationPlanViewSettings](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationViewController.cs#L12) |
-| PUT | `/OperationPlan/SaveStationPlanViewSettings` | [SaveStationPlanViewSettings](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationViewController.cs#L35) |
-| POST | `/OperationPlan/CreateTrainWithMovements` | [CreateTrainWithMovements](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanTrainCreationController.cs#L10) |
+| POST | `/OperationPlan/DeleteTrains` | [DeleteTrains](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanBatchDeletionController.cs#L10) |
+| POST | `/OperationPlan/PreviewCellOccupancyImport` | [PreviewCellOccupancyImport](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanCellOccupancyController.cs#L21) |
+| POST | `/OperationPlan/ImportCellOccupancy` | [ImportCellOccupancy](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanCellOccupancyController.cs#L26) |
+| POST | `/OperationPlan/RecalculateCellOccupations` | [RecalculateCellOccupations](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanCellOccupationRecalculationController.cs#L11) |
+| GET | `/OperationPlan/GetOperationPlans` | [GetOperationPlans](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L30) |
+| POST | `/OperationPlan/CreateOperationPlan` | [CreateOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L60) |
+| PUT | `/OperationPlan/EditOperationPlan` | [EditOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L102) |
+| POST | `/OperationPlan/CopyOperationPlan` | [CopyOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L164) |
+| DELETE | `/OperationPlan/DeleteOperationPlan` | [DeleteOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L252) |
+| GET | `/OperationPlan/GetTrainOperationPlan` | [GetTrainOperationPlan](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L311) |
+| POST | `/OperationPlan/CreateTrain` | [CreateTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L342) |
+| PUT | `/OperationPlan/EditTrain` | [EditTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L386) |
+| DELETE | `/OperationPlan/DeleteTrain` | [DeleteTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L431) |
+| POST | `/OperationPlan/CreateMovement` | [CreateMovement](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L517) |
+| PUT | `/OperationPlan/EditMovement` | [EditMovement](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L576) |
+| PUT | `/OperationPlan/UpdateMovementOrder` | [UpdateMovementOrder](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L616) |
+| DELETE | `/OperationPlan/DeleteMovement` | [DeleteMovement](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L666) |
+| GET | `/OperationPlan/GetBottleneckSummaryCategories` | [GetBottleneckSummaryCategories](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L736) |
+| PUT | `/OperationPlan/SaveBottleneckSummaryCategories` | [SaveBottleneckSummaryCategories](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L767) |
+| GET | `/OperationPlan/GetOperationAnalysisResult` | [GetOperationAnalysisResult](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L802) |
+| PUT | `/OperationPlan/SaveOperationAnalysisResult` | [SaveOperationAnalysisResult](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L833) |
+| GET | `/OperationPlan/GetOperationOccupationTimeSubTables` | [GetOperationOccupationTimeSubTables](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L869) |
+| PUT | `/OperationPlan/SaveOperationOccupationTimeSubTables` | [SaveOperationOccupationTimeSubTables](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L904) |
+| POST | `/OperationPlan/GenerateTrainOperationPlanFromProcess` | [GenerateTrainOperationPlanFromProcess](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanFromProcessController.cs#L14) |
+| PUT | `/OperationPlan/EditMovements` | [EditMovements](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanMovementBatchController.cs#L13) |
+| POST | `/OperationPlan/PreviewProcessTrain` | [PreviewProcessTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessTrainCreationController.cs#L13) |
+| POST | `/OperationPlan/CreateProcessTrain` | [CreateProcessTrain](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessTrainCreationController.cs#L16) |
+| GET | `/OperationPlan/GetResourceOccupancyCharts` | [GetResourceOccupancyCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanResourceOccupancyController.cs#L13) |
+| PUT | `/OperationPlan/SaveResourceOccupancyCharts` | [SaveResourceOccupancyCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanResourceOccupancyController.cs#L36) |
+| GET | `/OperationPlan/GetStationPlanCharts` | [GetStationPlanCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationChartsController.cs#L13) |
+| PUT | `/OperationPlan/SaveStationPlanCharts` | [SaveStationPlanCharts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationChartsController.cs#L42) |
+| GET | `/OperationPlan/GetStationPlanViewSettings` | [GetStationPlanViewSettings](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationViewController.cs#L13) |
+| PUT | `/OperationPlan/SaveStationPlanViewSettings` | [SaveStationPlanViewSettings](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanStationViewController.cs#L36) |
+| POST | `/OperationPlan/CreateTrainWithMovements` | [CreateTrainWithMovements](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanTrainCreationController.cs#L11) |
 
 ## Agents and jobs
 

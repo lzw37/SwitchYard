@@ -229,36 +229,12 @@ CREATE TABLE IF NOT EXISTS `operationplan` (
     `UpdatedDate` DATETIME NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS `traintemplate` (
-    `InstanceID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `StationSchemeID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `OperationPlanID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `TrainTemplateID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `Name` VARCHAR(50) NULL,
-    `Type` VARCHAR(50) NULL,
-    `Number` INT NULL,
-    `IsFixedOperation` TINYINT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
-CREATE TABLE IF NOT EXISTS `movementtemplate` (
-    `InstanceID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `StationSchemeID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `OperationPlanID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `TrainTemplateID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `MovementID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `Name` VARCHAR(50) NULL,
-    `RouteIDList` LONGTEXT NULL,
-    `MinDuration` INT NULL,
-    `SortOrder` INT NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS `train` (
     `CalculationParameterSetID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `InstanceID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `StationSchemeID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `OperationPlanID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `ID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `TrainTemplateID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `TrainNumber` VARCHAR(50) NULL,
     `Name` VARCHAR(50) NULL,
     `TrainType` VARCHAR(20) NULL,
@@ -270,7 +246,6 @@ CREATE TABLE IF NOT EXISTS `movement` (
     `StationSchemeID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `OperationPlanID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `TrainID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
-    `TrainTemplateID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `MovementID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `Name` VARCHAR(50) NULL,
     `RouteIDList` LONGTEXT NULL,

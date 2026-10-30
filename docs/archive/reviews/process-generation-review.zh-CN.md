@@ -19,7 +19,7 @@
 
 列车模板入口调用 `POST /OperationPlan/GenerateTrainTemplateFromProcess`。每个活动转换为一条移动模板，最小时长从分钟向上取整为秒；停留活动尝试匹配已有的、只对应一条备选股道的停留进路。缺少停留进路时仍生成模板行，并返回警告。最大时长、事件时刻、次序间隔和并行关系等不能完整写入旧模板字段。
 
-依据：[实际计划生成接口](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanFromProcessController.cs#L14)、[列车模板生成接口](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessGenerationController.cs#L12)、[模板字段转换](../../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessTrainTemplateGenerator.cs#L13)。
+依据：[实际计划生成接口](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanFromProcessController.cs#L14)。历史列车模板生成接口 `OperationPlanProcessGenerationController.cs` 和字段转换 `OperationProcessTrainTemplateGenerator.cs` 已于 2026-10-30 随列车模板模块移除。
 
 ## 作业过程的数据模型
 
@@ -95,7 +95,7 @@ flowchart TD
 
 数据库插入列车、移动和快照时，均要求恰好写入一行。正常结束前，接口读取完整计划，附加 `GeneratedTrainIDs` 和 `Warnings`，提交事务后返回。典型响应为：参数或不可行排布返回 400，范围或模板不存在返回 404，源版本变化返回 409，非所有者且非管理员返回 403，数据库异常返回 500。
 
-依据：[主接口及事务](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanFromProcessController.cs#L14)、[权限检查](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessGenerationController.cs#L88)、[模板读取和行锁](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L197)、[模板迁移](../../../SwitchYard.WebApi/SwitchYard.Service/Services/SchemeTemplateStore.cs#L17)。
+依据：[主接口及事务](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanFromProcessController.cs#L14)、[权限检查（现位置）](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanProcessAuthorization.cs#L14)、[模板读取和行锁](../../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L197)、[模板迁移](../../../SwitchYard.WebApi/SwitchYard.Service/Services/SchemeTemplateStore.cs#L17)。
 
 ## 初始时间排布算法
 

@@ -52,7 +52,7 @@
     "workflow": {
         "eyebrow": "WORKFLOW",
         "title": "Modeling and analysis workflow",
-        "description": "Data are organized by calculation instance, station scheme and operation plan. Process and train templates are shared within a scheme; solving, analysis and playback apply to the selected plan.",
+        "description": "Data are organized by calculation instance, station scheme and operation plan. Process templates are shared within a scheme; solving, analysis and playback apply to the selected plan.",
         "steps": [
             { "title": "Station modeling", "description": "A station scheme defines geometry, topology and equipment properties within a calculation instance." },
             { "title": "Operation planning", "description": "Routes, section occupancy parameters and process templates form the basis for generating or importing train plans." },
@@ -80,7 +80,7 @@
             "label": "02 / OPERATION PLANNING",
             "title": "Process modeling and plan generation",
             "description": "Activities and events represent operation processes, with duration ranges, precedence and alternative resources specified as constraints. Process templates are instantiated as train operation plans.",
-            "points": ["Shared process and train templates within a station scheme", "Batch operation generation by train count and time range", "CellOccupancy CSV import and section matching preview"],
+            "points": ["Shared process templates within a station scheme", "Batch operation generation by train count and time range", "CellOccupancy CSV import and section matching preview"],
             "images": {
                 "process": {
                     "title": "Operation process editor",

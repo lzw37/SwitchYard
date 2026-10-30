@@ -13,6 +13,7 @@ public static class OperationPlanSchemaMigration
         db.ExecuteNonQuery(mysql
             ? "CREATE TABLE IF NOT EXISTS capacityschemamigration (Version VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, AppliedAtUtc DATETIME NOT NULL)"
             : "CREATE TABLE IF NOT EXISTS capacityschemamigration (Version TEXT PRIMARY KEY, AppliedAtUtc TEXT NOT NULL)");
+        TrainTemplateRemovalMigration.Apply(db);
         if (Completed(db, "plan-chart-schema-v1")) return;
         OperationPlanController.EnsureSchemaForMigration(db);
         StationLayoutController.EnsureChartSchemaForMigration(db);
@@ -25,8 +26,6 @@ public static class OperationPlanSchemaMigration
             ["operationplan"] = ["InstanceID", "StationSchemeID", "OperationPlanID"],
             ["train"] = ["InstanceID", "StationSchemeID", "OperationPlanID", "ID"],
             ["movement"] = ["InstanceID", "StationSchemeID", "OperationPlanID", "TrainID", "MovementID"],
-            ["traintemplate"] = ["InstanceID", "StationSchemeID", "OperationPlanID", "TrainTemplateID"],
-            ["movementtemplate"] = ["InstanceID", "StationSchemeID", "OperationPlanID", "TrainTemplateID", "MovementID"],
             ["stationroutetime"] = ["InstanceID", "StationSchemeID", "RouteID", "TrainTypeID"],
             ["switchbranchvector"] = ["InstanceID", "StationSchemeID", "SwitchID"]
         };
@@ -42,7 +41,7 @@ public static class OperationPlanSchemaMigration
     {
         if (!Completed(db, "plan-chart-backfill-v1"))
         {
-            var scopes = db.Query<ProcessScope>("SELECT DISTINCT InstanceID, StationSchemeID FROM traintemplate UNION SELECT DISTINCT InstanceID, StationSchemeID FROM movementtemplate UNION SELECT DISTINCT InstanceID, StationSchemeID FROM operationprocesstemplate") ?? [];
+            var scopes = db.Query<ProcessScope>("SELECT DISTINCT InstanceID, StationSchemeID FROM operationprocesstemplate") ?? [];
             foreach (var scope in scopes.Where(scope => !string.IsNullOrWhiteSpace(scope.InstanceID) && !string.IsNullOrWhiteSpace(scope.StationSchemeID)))
                 SchemeTemplateStore.Migrate(db, scope.InstanceID, scope.StationSchemeID);
             db.BeginTransaction();

@@ -1430,7 +1430,6 @@ function normalizeTrain(item: unknown): TrainOperationPlanTrain | null {
     if (!id) return null
     return {
         id,
-        trainTemplateID: readString(item, 'trainTemplateID', 'TrainTemplateID').trim(),
         trainNumber: readString(item, 'trainNumber', 'TrainNumber').trim(),
         name: readString(item, 'name', 'Name').trim(),
         trainType: readString(item, 'trainType', 'TrainType').trim(),
@@ -1444,7 +1443,6 @@ function normalizeMovement(item: unknown): TrainOperationPlanMovement | null {
     if (!trainID || !movementID) return null
     return {
         trainID,
-        trainTemplateID: readString(item, 'trainTemplateID', 'TrainTemplateID').trim(),
         movementID,
         name: readString(item, 'name', 'Name').trim(),
         routeIDList: readString(item, 'routeIDList', 'RouteIDList').trim(),

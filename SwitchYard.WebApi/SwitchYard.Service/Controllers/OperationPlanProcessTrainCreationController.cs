@@ -76,7 +76,7 @@ public partial class OperationPlanController
             var warnings = new List<string> { "已按完整作业过程约束生成单列车；本次未做跨列车 Cell 占用冲突优化。" };
             var train = new TrainRow {
                 InstanceID = scope.InstanceID, StationSchemeID = scope.StationSchemeID, OperationPlanID = scope.OperationPlanID,
-                ID = trainID, TrainTemplateID = "", TrainNumber = trainNumber,
+                ID = trainID, TrainNumber = trainNumber,
                 Name = ProcessPlanName(string.IsNullOrWhiteSpace(request.Train?.Name) ? source.Name : request.Train.Name.Trim(), "列车", warnings),
                 TrainType = trainType, CalculationParameterSetID = request.Train?.CalculationParameterSetID, IsFixedOperation = 0
             };
@@ -95,7 +95,7 @@ public partial class OperationPlanController
                 var routeID = schedule.SelectedRouteIDs[activity.Id];
                 movements.Add(new MovementRow {
                     InstanceID = scope.InstanceID, StationSchemeID = scope.StationSchemeID, OperationPlanID = scope.OperationPlanID,
-                    TrainID = trainID, TrainTemplateID = "", MovementID = movementID,
+                    TrainID = trainID, MovementID = movementID,
                     Name = ProcessPlanName(activity.Name, $"活动 {activity.Id}", warnings), MinDuration = ProcessPlanDurationSeconds(activity),
                     Route = routeID, RouteIDList = routeID, SortOrder = movements.Count, Tag = "",
                     EarliestStartTime = OperationProcessPlanScheduler.FormatTime(schedule.EventTimes[activity.StartEvent]),

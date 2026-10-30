@@ -88,7 +88,7 @@ public partial class OperationPlanController
                     var trainID = GenerateOperationTrainID(db, scope.InstanceID, scope.StationSchemeID, scope.OperationPlanID);
                     var train = new TrainRow {
                         InstanceID = scope.InstanceID, StationSchemeID = scope.StationSchemeID, OperationPlanID = scope.OperationPlanID,
-                        ID = trainID, TrainTemplateID = "", TrainNumber = (nextTrainNumber++).ToString(CultureInfo.InvariantCulture),
+                        ID = trainID, TrainNumber = (nextTrainNumber++).ToString(CultureInfo.InvariantCulture),
                         Name = trainName, TrainType = "", CalculationParameterSetID = selection.CalculationParameterSetID ?? request.CalculationParameterSetID, IsFixedOperation = 0
                     };
                     InsertProcessPlanTrain(db, train);
@@ -108,7 +108,7 @@ public partial class OperationPlanController
                         snapshot.ActivityMovementMap.Add(activity.Id, movementID);
                         InsertProcessPlanMovement(db, new MovementRow {
                             InstanceID = scope.InstanceID, StationSchemeID = scope.StationSchemeID, OperationPlanID = scope.OperationPlanID,
-                            TrainID = trainID, TrainTemplateID = "", MovementID = movementID, Name = activityNames[activity.Id],
+                            TrainID = trainID, MovementID = movementID, Name = activityNames[activity.Id],
                             RouteIDList = string.Join(",", activity.RouteList), MinDuration = ProcessPlanDurationSeconds(activity),
                             EarliestStartTime = OperationProcessPlanScheduler.FormatTime(schedule.EventTimes[activity.StartEvent]),
                             LatestEndTime = OperationProcessPlanScheduler.FormatTime(schedule.EventTimes[activity.EndEvent]),
@@ -148,8 +148,8 @@ public partial class OperationPlanController
     {
         CalculationParameterSets.ResolveTrain(db, train);
         var inserted = db.ExecuteNonQuery($@"INSERT INTO {QuoteIdentifier("train")}
-            (InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainTemplateID, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation)
-            VALUES (@InstanceID, @StationSchemeID, @OperationPlanID, @ID, @TrainTemplateID, @TrainNumber, @Name, @TrainType, @CalculationParameterSetID, @IsFixedOperation)", train);
+            (InstanceID, StationSchemeID, OperationPlanID, {QuoteIdentifier("ID")}, TrainNumber, Name, TrainType, CalculationParameterSetID, IsFixedOperation)
+            VALUES (@InstanceID, @StationSchemeID, @OperationPlanID, @ID, @TrainNumber, @Name, @TrainType, @CalculationParameterSetID, @IsFixedOperation)", train);
         if (inserted != 1) throw new InvalidOperationException("Expected exactly one process train to be inserted.");
     }
 
@@ -157,9 +157,9 @@ public partial class OperationPlanController
     {
         occupations.Prepare(movement);
         var inserted = db.ExecuteNonQuery($@"INSERT INTO {QuoteIdentifier("movement")}
-            (InstanceID, StationSchemeID, OperationPlanID, TrainID, TrainTemplateID, MovementID, Name, RouteIDList,
+            (InstanceID, StationSchemeID, OperationPlanID, TrainID, MovementID, Name, RouteIDList,
              MinDuration, EarliestStartTime, LatestEndTime, {QuoteIdentifier("Route")}, Tag, SortOrder, CellOccupationsJson)
-            VALUES (@InstanceID, @StationSchemeID, @OperationPlanID, @TrainID, @TrainTemplateID, @MovementID, @Name, @RouteIDList,
+            VALUES (@InstanceID, @StationSchemeID, @OperationPlanID, @TrainID, @MovementID, @Name, @RouteIDList,
              @MinDuration, @EarliestStartTime, @LatestEndTime, @Route, @Tag, @SortOrder, @CellOccupationsJson)", movement);
         if (inserted != 1) throw new InvalidOperationException("Expected exactly one process movement to be inserted.");
     }

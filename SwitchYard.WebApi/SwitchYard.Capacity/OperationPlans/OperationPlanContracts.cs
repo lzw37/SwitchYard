@@ -36,49 +36,7 @@ namespace SwitchYard.Capacity
         public int? SortOrder { get; set; }
     }
 
-    public sealed class TrainTemplateRequest
-    {
-        public string? InstanceID { get; set; }
 
-        public string? StationSchemeID { get; set; }
-
-        public string? OperationPlanID { get; set; }
-
-        public string? OriginalTrainTemplateID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
-
-        public string? Name { get; set; }
-
-        public string? Type { get; set; }
-
-        public int? Number { get; set; }
-
-        public int? IsFixedOperation { get; set; }
-    }
-
-    public sealed class MovementTemplateRequest
-    {
-        public string? InstanceID { get; set; }
-
-        public string? StationSchemeID { get; set; }
-
-        public string? OperationPlanID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
-
-        public string? OriginalMovementID { get; set; }
-
-        public string? MovementID { get; set; }
-
-        public string? Name { get; set; }
-
-        public string? RouteIDList { get; set; }
-
-        public int? MinDuration { get; set; }
-
-        public int? SortOrder { get; set; }
-    }
 
     public sealed class MovementBatchEditItem
     {
@@ -112,18 +70,6 @@ namespace SwitchYard.Capacity
         public int? SortOrder { get; set; }
     }
 
-    public sealed class MovementTemplateOrderRequest
-    {
-        public string? InstanceID { get; set; }
-
-        public string? StationSchemeID { get; set; }
-
-        public string? OperationPlanID { get; set; }
-
-        public string? TrainTemplateID { get; set; }
-
-        public List<MovementOrderItem> Items { get; set; } = new();
-    }
 
     public sealed class MovementOrderRequest
     {
@@ -138,22 +84,6 @@ namespace SwitchYard.Capacity
         public List<MovementOrderItem> Items { get; set; } = new();
     }
 
-    public sealed class GenerateTrainOperationPlanRequest
-    {
-        public Dictionary<string, string>? TemplateParameterSetIDs { get; set; }
-
-        public string? CalculationParameterSetID { get; set; }
-
-        public string? InstanceID { get; set; }
-
-        public string? StationSchemeID { get; set; }
-
-        public string? OperationPlanID { get; set; }
-
-        public string? StartTime { get; set; }
-
-        public string? EndTime { get; set; }
-    }
 
     public sealed class TrainOperationPlanResponse
     {

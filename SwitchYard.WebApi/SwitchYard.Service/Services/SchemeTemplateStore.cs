@@ -18,7 +18,7 @@ public static class SchemeTemplateStore
     {
         lock (MigrationLock)
         {
-            var tables = new[] { "operationprocesstemplate", "traintemplate", "movementtemplate" }
+            var tables = new[] { "operationprocesstemplate" }
                 .Where(table => HasColumn(db, table, "OperationPlanID")).ToHashSet(StringComparer.Ordinal);
             if (!tables.Any(table => (db.Query<int>($"SELECT COUNT(1) FROM {table} WHERE {Scope} AND (OperationPlanID IS NULL OR OperationPlanID <> '')",
                     new { instanceID, stationSchemeID })?.FirstOrDefault() ?? 0) > 0)) return;
@@ -30,7 +30,6 @@ public static class SchemeTemplateStore
                 if (DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName))
                     db.Query<string>("SELECT ID FROM stationscheme WHERE InstanceID = @instanceID AND ID = @stationSchemeID FOR UPDATE", new { instanceID, stationSchemeID });
                 if (tables.Contains("operationprocesstemplate")) MigrateProcesses(db, instanceID, stationSchemeID);
-                if (tables.Contains("traintemplate") && tables.Contains("movementtemplate")) MigrateTrains(db, instanceID, stationSchemeID);
                 db.Commit();
             }
             catch { db.Rollback(); throw; }
@@ -75,25 +74,6 @@ public static class SchemeTemplateStore
         }
     }
 
-    private static void MigrateTrains(DBConnector db, string instanceID, string stationSchemeID)
-    {
-        var rows = db.Query<TrainRow>($"SELECT OperationPlanID, TrainTemplateID, Name FROM traintemplate WHERE {Scope} ORDER BY OperationPlanID, TrainTemplateID", new { instanceID, stationSchemeID }) ?? new();
-        var used = rows.Where(row => row.OperationPlanID == PlanKey).Select(row => row.TrainTemplateID).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var reserved = rows.Select(row => row.TrainTemplateID).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var row in rows.Where(row => row.OperationPlanID != PlanKey))
-        {
-            var id = ReserveID(row.TrainTemplateID, row.OperationPlanID, 50, used, reserved);
-            var parameters = new { instanceID, stationSchemeID, id, oldID = row.TrainTemplateID, oldPlanID = row.OperationPlanID,
-                name = id == row.TrainTemplateID ? row.Name : ImportedName(row.Name, row.OperationPlanID, 50) };
-            const string source = "TrainTemplateID = @oldID AND (OperationPlanID = @oldPlanID OR (OperationPlanID IS NULL AND @oldPlanID IS NULL))";
-            db.ExecuteNonQuery($"UPDATE traintemplate SET OperationPlanID = '', TrainTemplateID = @id, Name = @name WHERE {Scope} AND {source}", parameters);
-            db.ExecuteNonQuery($"UPDATE movementtemplate SET OperationPlanID = '', TrainTemplateID = @id WHERE {Scope} AND {source}", parameters);
-            if (id != row.TrainTemplateID)
-                foreach (var table in new[] { "train", "movement" })
-                    if (HasColumn(db, table, "TrainTemplateID") && HasColumn(db, table, "OperationPlanID"))
-                        db.ExecuteNonQuery($"UPDATE {table} SET TrainTemplateID = @id WHERE {Scope} AND {source}", parameters);
-        }
-    }
 
     private static string ReserveID(string original, string? planID, int maxLength, HashSet<string> used, HashSet<string> reserved)
     {
@@ -117,7 +97,7 @@ public static class SchemeTemplateStore
 
     public static void DeleteScheme(DBConnector db, string instanceID, string stationSchemeID)
     {
-        foreach (var table in new[] { "operationprocesstemplate", "movementtemplate", "traintemplate" })
+        foreach (var table in new[] { "operationprocesstemplate" })
             if (HasColumn(db, table, "StationSchemeID"))
                 db.ExecuteNonQuery($"DELETE FROM {table} WHERE {Scope}", new { instanceID, stationSchemeID });
     }
@@ -128,6 +108,5 @@ public static class SchemeTemplateStore
 
     private sealed class ColumnRow { public string Name { get; set; } = ""; }
     private sealed class ProcessRow { public string? OperationPlanID { get; set; } public string TemplateID { get; set; } = ""; public string Document { get; set; } = ""; }
-    private sealed class TrainRow { public string? OperationPlanID { get; set; } public string TrainTemplateID { get; set; } = ""; public string? Name { get; set; } }
     private sealed class SnapshotRow { public string TrainID { get; set; } = ""; public string Document { get; set; } = ""; }
 }
