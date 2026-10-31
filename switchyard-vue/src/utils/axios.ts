@@ -9,6 +9,7 @@ import { i18n } from "../i18n";
 import config from "../config";
 import pinia from "@/stores";
 import { useAuthStore } from "@/stores/auth";
+import { getLoginUrl } from "./authRedirect";
 
 interface RefreshResponse {
     token: string;
@@ -78,9 +79,9 @@ const getTimeoutMessage = () =>
 const redirectToLogin = () => {
     authStore.clearAuth();
 
-    const currentPath = window.location.pathname.replace(/\/+$/, "");
-    if (!currentPath.endsWith("/login")) {
-        window.location.replace("/login");
+    const loginUrl = getLoginUrl(window.location, import.meta.env.BASE_URL);
+    if (loginUrl) {
+        window.location.replace(loginUrl);
     }
 };
 

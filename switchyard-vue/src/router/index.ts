@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from "vue-router";
 import pinia from "@/stores";
 import { useAuthStore } from "@/stores/auth";
+import { sanitizeRedirect } from "@/utils/authRedirect";
 
 const authStore = useAuthStore(pinia);
 
@@ -117,7 +118,10 @@ router.beforeEach((to) => {
         if (isLoginRoute) {
             return {
                 path: "/userinfo",
-                query: { forcePasswordChange: "1" },
+                query: {
+                    forcePasswordChange: "1",
+                    redirect: sanitizeRedirect(to.query.redirect),
+                },
             };
         }
 

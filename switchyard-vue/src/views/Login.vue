@@ -34,7 +34,7 @@
 
                 <div class="register-link">
                     <span>{{ t("login.registerPrompt") }}</span>
-                    <router-link to="/createuser">{{ t("login.registerLink") }}</router-link>
+                    <router-link :to="{ path: '/createuser', query: { redirect: sanitizeRedirect(route.query.redirect) } }">{{ t("login.registerLink") }}</router-link>
                 </div>
             </el-form>
         </div>
@@ -52,6 +52,7 @@ import { actionIcons } from '@/components/ui/actionIcons';
 import CryptoJS from "crypto-js";
 import axios from "@/utils/axios";
 import { useAuthStore } from "@/stores/auth";
+import { sanitizeRedirect } from "@/utils/authRedirect";
 
 interface LoginResponse {
     token: string;
@@ -109,25 +110,6 @@ const hashPassword = (password: string): string => {
     return CryptoJS.SHA256(password).toString();
 };
 
-// 防止 open redirect：只允许跳转到内部路径。
-// 必须以单个 "/" 开头，不允许 "//"（协议相对 URL）或反斜杠。
-const sanitizeRedirect = (value: unknown): string => {
-    if (typeof value !== "string" || value.length === 0) {
-        return "/";
-    }
-    if (!value.startsWith("/")) {
-        return "/";
-    }
-    if (value.startsWith("//") || value.startsWith("/\\")) {
-        return "/";
-    }
-    // 不允许绝对 URL 混入
-    if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(value)) {
-        return "/";
-    }
-    return value;
-};
-
 const handleLogin = async () => {
     if (!loginFormRef.value) return;
 
@@ -144,6 +126,7 @@ const handleLogin = async () => {
             });
 
             const data = response.data;
+            const redirect = sanitizeRedirect(route.query.redirect);
             if (data.token && data.name) {
                 authStore.setAuth({
                     token: data.token,
@@ -159,15 +142,17 @@ const handleLogin = async () => {
 
                 if (data.mustChangePassword === true) {
                     ElMessage.warning(t('userInfo.messages.passwordChangeRequired'));
-                    await router.push("/userinfo?forcePasswordChange=1");
+                    await router.replace({
+                        path: "/userinfo",
+                        query: { forcePasswordChange: "1", redirect },
+                    });
                     return;
                 }
             } else {
                 throw new Error(t("login.incompleteResponse"));
             }
 
-            const redirect = sanitizeRedirect(route.query.redirect);
-            await router.push(redirect);
+            await router.replace(redirect);
         } catch (error: any) {
             console.error("login error:", error);
             if (error.response?.data?.message) {

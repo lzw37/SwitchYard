@@ -110,6 +110,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import axios from '@/utils/axios'
 import { useAuthStore } from '@/stores/auth'
+import { sanitizeRedirect } from '@/utils/authRedirect'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import ActionButton from '@/components/ui/ActionButton.vue'
@@ -254,8 +255,9 @@ const clearPasswordForm = () => {
 }
 
 const clearAuthAndRedirectToLogin = () => {
+    const redirect = sanitizeRedirect(isForcedPasswordChange.value ? route.query.redirect : route.fullPath)
     authStore.clearAuth()
-    router.replace('/login')
+    router.replace({ path: '/login', query: { redirect } })
 }
 
 const logoutCurrentAccount = () => {

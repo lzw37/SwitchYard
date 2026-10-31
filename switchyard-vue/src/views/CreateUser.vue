@@ -40,7 +40,7 @@
                 </el-form-item>
 
                 <div class="back-to-login">
-                    <router-link to="/login">{{ t('createUser.buttons.returnLogin') }}</router-link>
+                    <router-link :to="{ path: '/login', query: { redirect: sanitizeRedirect(route.query.redirect) } }">{{ t('createUser.buttons.returnLogin') }}</router-link>
                 </div>
             </el-form>
         </div>
@@ -52,10 +52,11 @@ import ActionButton from '@/components/ui/ActionButton.vue'
 import { actionIcons } from '@/components/ui/actionIcons'
 import { ref, reactive } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import axios from '@/utils/axios'
+import { sanitizeRedirect } from '@/utils/authRedirect'
 import CryptoJS from 'crypto-js'
 
 // 定义创建用户请求接口
@@ -78,6 +79,7 @@ interface CreateUserResponse {
 }
 
 const router = useRouter()
+const route = useRoute()
 const { t } = useI18n()
 const createUserFormRef = ref<FormInstance>()
 const loading = ref(false)
@@ -162,7 +164,7 @@ const handleCreateUser = async () => {
 
                 // 创建成功后跳转到登录页
                 setTimeout(() => {
-                    router.push('/login')
+                    router.replace({ path: '/login', query: { redirect: sanitizeRedirect(route.query.redirect) } })
                 }, 1500)
             } catch (error: any) {
                 console.error('创建用户错误:', error)
