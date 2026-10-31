@@ -6,10 +6,13 @@ import { test } from "node:test";
 import { parse, compileScript, compileTemplate } from "@vue/compiler-sfc";
 import ts from "typescript";
 import * as vue from "vue";
+import { createClientId } from '../utils/clientId.ts';
+import { commitNumber } from '../utils/numberInput.ts';
 
 function evaluate(
   source,
-  require = () => {
+  require = (name) => {
+    if (name === '@/utils/clientId') return { createClientId };
     throw new Error("Unexpected import");
   },
 ) {
@@ -104,6 +107,8 @@ function component(file, props, extra = {}) {
     compileScript(descriptor, { id: "sketch-tests" }).content,
     (name) => {
       if (extra[name]) return extra[name];
+      if (name === '@/utils/clientId') return { createClientId };
+      if (name === '@/utils/numberInput') return { commitNumber };
       if (name === "vue")
         return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "vue-i18n")

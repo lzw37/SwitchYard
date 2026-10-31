@@ -188,7 +188,7 @@
                         </el-table-column>
                         <el-table-column :label="t('operationPlan.trainOperationPlan.fromProcess.trainCount')" width="180" align="center">
                             <template #default="{ row }">
-                                <el-input-number v-model="row.trainCount" :min="0" :max="1000" :precision="0" controls-position="right" :aria-label="`${row.name} — ${t('operationPlan.trainOperationPlan.fromProcess.trainCount')}`" />
+                                <el-input-number :model-value="row.trainCount" :value-on-clear="row.trainCount" @change="commitNumber($event, value => { row.trainCount = value })" :min="0" :max="1000" :precision="0" controls-position="right" :aria-label="`${row.name} — ${t('operationPlan.trainOperationPlan.fromProcess.trainCount')}`" />
                             </template>
                         </el-table-column>
                         <el-table-column :label="t('calculationParameterSets.title')" min-width="220">
@@ -921,7 +921,7 @@
                             <label class="operation-occupation-time-total-control">
                                 <span>{{ t('operationPlan.operationOccupationTimeTable.totalTime') }}</span>
                                 <el-input-number
-                                    v-model="operationOccupationTotalTimeSeconds"
+                                    :model-value="operationOccupationTotalTimeSeconds" :value-on-clear="operationOccupationTotalTimeSeconds" @change="commitNumber($event, value => { operationOccupationTotalTimeSeconds = value })"
                                     :min="1"
                                     :step="60"
                                     :precision="0"
@@ -933,7 +933,7 @@
                             <label class="operation-occupation-time-factor-control">
                                 <span>{{ t('operationPlan.operationOccupationTimeTable.emptyWasteFactor') }}</span>
                                 <el-input-number
-                                    v-model="operationOccupationEmptyWasteFactor"
+                                    :model-value="operationOccupationEmptyWasteFactor" :value-on-clear="operationOccupationEmptyWasteFactor" @change="commitNumber($event, value => { operationOccupationEmptyWasteFactor = value })"
                                     :min="0"
                                     :max="0.99"
                                     :step="0.01"
@@ -1117,7 +1117,7 @@
                             <label class="operation-occupation-time-total-control">
                                 <span>{{ t('operationPlan.operationOccupationTimeTable.totalTime') }}</span>
                                 <el-input-number
-                                    v-model="operationOccupationTotalTimeSeconds"
+                                    :model-value="operationOccupationTotalTimeSeconds" :value-on-clear="operationOccupationTotalTimeSeconds" @change="commitNumber($event, value => { operationOccupationTotalTimeSeconds = value })"
                                     :min="1"
                                     :step="60"
                                     :precision="0"
@@ -1129,7 +1129,7 @@
                             <label class="operation-occupation-time-factor-control">
                                 <span>{{ t('operationPlan.operationOccupationTimeTable.emptyWasteFactor') }}</span>
                                 <el-input-number
-                                    v-model="operationOccupationEmptyWasteFactor"
+                                    :model-value="operationOccupationEmptyWasteFactor" :value-on-clear="operationOccupationEmptyWasteFactor" @change="commitNumber($event, value => { operationOccupationEmptyWasteFactor = value })"
                                     :min="0"
                                     :max="0.99"
                                     :step="0.01"
@@ -1658,6 +1658,7 @@
 </template>
 
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 const planListWidth = ref(460)
 import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'

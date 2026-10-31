@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { commitNumber } from '@/utils/numberInput'
 
 interface LineParameterRow {
     id: string
@@ -43,7 +44,7 @@ function updateDefault(value: number | undefined) {
             <el-table :data="defaults" border class="default-limit-table">
                 <el-table-column prop="name" :label="ui('适用范围', 'Applies to')" min-width="220" />
                 <el-table-column :label="ui('限速 (km/h)', 'Speed limit (km/h)')" width="180">
-                    <template #default="{ row }"><el-input-number :model-value="row.speedLimitKmh" :min="1" :max="500" :controls="false" :aria-label="ui('缺省限速 (km/h)', 'Default speed limit (km/h)')" @update:model-value="updateDefault" /></template>
+                    <template #default="{ row }"><el-input-number :model-value="row.speedLimitKmh" :value-on-clear="row.speedLimitKmh" :min="1" :max="500" :controls="false" :aria-label="ui('缺省限速 (km/h)', 'Default speed limit (km/h)')" @change="updateDefault" /></template>
                 </el-table-column>
             </el-table>
             <h3>{{ ui('进路分段参数', 'Route section parameters') }} <span>{{ segments.length }} {{ ui('段', 'sections') }}</span></h3>
@@ -53,13 +54,13 @@ function updateDefault(value: number | undefined) {
                 <el-table-column :label="ui('起点位置 (m)', 'Start (m)')" min-width="120"><template #default="{ row }">{{ row.startM.toFixed(1) }}</template></el-table-column>
                 <el-table-column :label="ui('终点位置 (m)', 'End (m)')" min-width="120"><template #default="{ row }">{{ row.endM.toFixed(1) }}</template></el-table-column>
                 <el-table-column :label="ui('限速 (km/h)', 'Speed limit (km/h)')" min-width="155">
-                    <template #default="{ row }"><el-input-number :model-value="row.speedLimitKmh" :min="0.001" :max="1000" :precision="3" :controls="false" :aria-label="fieldLabel(row, 'limit')" @update:model-value="(value: number | undefined) => emit('limitChange', row.startM, row.endM, value)" /></template>
+                    <template #default="{ row }"><el-input-number :model-value="row.speedLimitKmh" :value-on-clear="row.speedLimitKmh" :min="0.001" :max="1000" :precision="3" :controls="false" :aria-label="fieldLabel(row, 'limit')" @change="commitNumber($event, value => emit('limitChange', row.startM, row.endM, value))" /></template>
                 </el-table-column>
                 <el-table-column :label="ui('坡度 (‰)', 'Gradient (‰)')" min-width="155">
-                    <template #default="{ row }"><el-input-number :model-value="row.gradientPermille" :min="-100" :max="100" :step="0.1" :controls="false" :aria-label="fieldLabel(row, 'gradient')" @update:model-value="(value: number | undefined) => emit('change', row.id, row.index, 'gradientPermille', value)" /></template>
+                    <template #default="{ row }"><el-input-number :model-value="row.gradientPermille" :value-on-clear="row.gradientPermille" :min="-100" :max="100" :step="0.1" :controls="false" :aria-label="fieldLabel(row, 'gradient')" @change="commitNumber($event, value => emit('change', row.id, row.index, 'gradientPermille', value))" /></template>
                 </el-table-column>
                 <el-table-column :label="ui('附加阻力 (kN)', 'Extra resistance (kN)')" min-width="170">
-                    <template #default="{ row }"><el-input-number :model-value="row.additionalResistanceKn" :min="0" :max="10000000" :step="0.1" :precision="3" :controls="false" :aria-label="fieldLabel(row, 'resistance')" @update:model-value="(value: number | undefined) => emit('change', row.id, row.index, 'additionalResistanceKn', value)" /></template>
+                    <template #default="{ row }"><el-input-number :model-value="row.additionalResistanceKn" :value-on-clear="row.additionalResistanceKn" :min="0" :max="10000000" :step="0.1" :precision="3" :controls="false" :aria-label="fieldLabel(row, 'resistance')" @change="commitNumber($event, value => emit('change', row.id, row.index, 'additionalResistanceKn', value))" /></template>
                 </el-table-column>
             </el-table>
             <p class="dialog-help">{{ ui('曲线与道岔限速请按实际资料填写。附加阻力为整列车的额外阻力，默认 0 kN；不要重复填写 Davis 阻力。修改后自动保存到数据库。', 'Use surveyed curve and turnout limits. Extra resistance is additional total train resistance (default 0 kN); exclude Davis resistance already entered. Changes are saved automatically to the database.') }}</p>

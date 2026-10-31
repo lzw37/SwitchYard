@@ -511,6 +511,7 @@
         "switchDirectionLabel": "Switch Direction",
         "retarder": {
             "addParam": "Add Parameter",
+            "invalidParam": "Enter a valid integer parameter.",
             "confirm": "Confirm",
             "cancel": "Cancel",
             "add": "+",

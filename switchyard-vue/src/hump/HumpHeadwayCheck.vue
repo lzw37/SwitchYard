@@ -38,7 +38,7 @@
             </div>
             <div class="headway-toolbar__group">
                 <label>{{ t('hump.headway.labels.pushVelocity') }}</label>
-                <el-input-number v-model="selectedWagonVelocityOnTop" size="small" :min="0" :step="0.1" :precision="3"
+                <el-input-number :model-value="selectedWagonVelocityOnTop" :value-on-clear="selectedWagonVelocityOnTop" @change="commitNumber($event, value => { selectedWagonVelocityOnTop = value })" size="small" :min="0" :step="0.1" :precision="3"
                     controls-position="right" />
             </div>
             <div class="headway-toolbar__group">
@@ -110,7 +110,7 @@
                 <el-table-column prop="wagonVelocityOnTop" :label="t('hump.headway.labels.pushVelocityUnit')"
                     width="170">
                     <template #default="{ row }">
-                        <el-input-number v-if="editingHeadwaySchemeID === row.id" v-model="row.wagonVelocityOnTop"
+                        <el-input-number v-if="editingHeadwaySchemeID === row.id" :model-value="row.wagonVelocityOnTop" :value-on-clear="row.wagonVelocityOnTop" @change="commitNumber($event, value => { row.wagonVelocityOnTop = value })"
                             size="small" :min="0" :step="0.1" :precision="3" controls-position="right" />
                         <span v-else>{{ row.wagonVelocityOnTop }}</span>
                     </template>
@@ -151,6 +151,7 @@
 </template>
 
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue'
 import axios from '@/utils/axios'
 import { ElMessage, ElMessageBox } from 'element-plus'

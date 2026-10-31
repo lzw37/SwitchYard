@@ -26,7 +26,7 @@
                     </div>
                 </template>
                 <template #default="{ row }">
-                    <el-input v-if="row.isEditing" v-model.number="row.wagonVelocityOnTop" size="small"
+                    <el-input-number :controls="false" v-if="row.isEditing" :model-value="row.wagonVelocityOnTop" :value-on-clear="row.wagonVelocityOnTop" @change="commitNumber($event, value => { row.wagonVelocityOnTop = value })" size="small"
                         inputmode="decimal" class="table-number-input" />
                     <span v-else>{{ formatNumber(row.wagonVelocityOnTop, 2) }}</span>
                 </template>
@@ -40,7 +40,7 @@
                     </div>
                 </template>
                 <template #default="{ row }">
-                    <el-input v-if="row.isEditing" v-model.number="row.wagonVelocityOnSlope" size="small"
+                    <el-input-number :controls="false" v-if="row.isEditing" :model-value="row.wagonVelocityOnSlope" :value-on-clear="row.wagonVelocityOnSlope" @change="commitNumber($event, value => { row.wagonVelocityOnSlope = value })" size="small"
                         inputmode="decimal" class="table-number-input" />
                     <span v-else>{{ formatNumber(row.wagonVelocityOnSlope, 2) }}</span>
                 </template>
@@ -54,7 +54,7 @@
                     </div>
                 </template>
                 <template #default="{ row }">
-                    <el-input v-if="row.isEditing" v-model.number="row.wagonVelocityOnYard" size="small"
+                    <el-input-number :controls="false" v-if="row.isEditing" :model-value="row.wagonVelocityOnYard" :value-on-clear="row.wagonVelocityOnYard" @change="commitNumber($event, value => { row.wagonVelocityOnYard = value })" size="small"
                         inputmode="decimal" class="table-number-input" />
                     <span v-else>{{ formatNumber(row.wagonVelocityOnYard, 2) }}</span>
                 </template>
@@ -68,7 +68,7 @@
                     </div>
                 </template>
                 <template #default="{ row }">
-                    <el-input v-if="row.isEditing" v-model.number="row.windVelocity" size="small"
+                    <el-input-number :controls="false" v-if="row.isEditing" :model-value="row.windVelocity" :value-on-clear="row.windVelocity" @change="commitNumber($event, value => { row.windVelocity = value })" size="small"
                         inputmode="decimal" class="table-number-input" />
                     <span v-else>{{ formatNumber(row.windVelocity, 2) }}</span>
                 </template>
@@ -93,7 +93,7 @@
                     </div>
                 </template>
                 <template #default="{ row }">
-                    <el-input v-if="row.isEditing" v-model.number="row.airDensity" size="small"
+                    <el-input-number :controls="false" v-if="row.isEditing" :model-value="row.airDensity" :value-on-clear="row.airDensity" @change="commitNumber($event, value => { row.airDensity = value })" size="small"
                         inputmode="decimal" class="table-number-input" />
                     <span v-else>{{ formatNumber(row.airDensity, 4) }}</span>
                 </template>
@@ -107,7 +107,7 @@
                     </div>
                 </template>
                 <template #default="{ row }">
-                    <el-input v-if="row.isEditing" v-model.number="row.temperature" size="small"
+                    <el-input-number :controls="false" v-if="row.isEditing" :model-value="row.temperature" :value-on-clear="row.temperature" @change="commitNumber($event, value => { row.temperature = value })" size="small"
                         inputmode="decimal" class="table-number-input" />
                     <span v-else>{{ formatNumber(row.temperature, 0) }}</span>
                 </template>
@@ -144,6 +144,7 @@
 </template>
 
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { ref, watch } from "vue";
 import { ElMessage, ElMessageBox } from "element-plus";
 import { useI18n } from "vue-i18n";

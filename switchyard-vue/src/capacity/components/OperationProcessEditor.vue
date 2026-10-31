@@ -69,7 +69,7 @@
                                     <el-form-item :label="ui('活动名称', 'Activity name')"><el-input :model-value="selectedActivity.name" maxlength="100" @update:model-value="changeActivityName" /></el-form-item>
                                     <el-form-item :label="ui('活动类型', 'Activity type')"><el-select :model-value="selectedActivity.type" @change="changeActivityType"><el-option v-for="type in activityTypes" :key="type" :label="activityLabel(type)" :value="type" /></el-select></el-form-item>
 
-                                    <div class="process-form-pair"><el-form-item :label="ui('最小持续时间（分钟）', 'Minimum duration (min)')"><el-input-number v-model="selectedActivity.minDuration" :min="0" :precision="2" controls-position="right" /></el-form-item><el-form-item :label="ui('最大持续时间（分钟）', 'Maximum duration (min)')"><el-input-number v-model="selectedActivity.maxDuration" :min="0" :precision="2" controls-position="right" /></el-form-item></div>
+                                    <div class="process-form-pair"><el-form-item :label="ui('最小持续时间（分钟）', 'Minimum duration (min)')"><el-input-number :model-value="selectedActivity.minDuration" :value-on-clear="selectedActivity.minDuration" @change="commitNumber($event, value => { if (selectedActivity) selectedActivity.minDuration = value })" :min="0" :precision="2" controls-position="right" /></el-form-item><el-form-item :label="ui('最大持续时间（分钟）', 'Maximum duration (min)')"><el-input-number :model-value="selectedActivity.maxDuration" :value-on-clear="selectedActivity.maxDuration" @change="commitNumber($event, value => { if (selectedActivity) selectedActivity.maxDuration = value })" :min="0" :precision="2" controls-position="right" /></el-form-item></div>
                                     <el-form-item :label="ui('开始事件', 'Start event')"><el-input :model-value="eventName(selectedActivity.startEvent)" readonly /></el-form-item>
                                     <el-form-item :label="ui('结束事件', 'End event')"><el-input :model-value="eventName(selectedActivity.endEvent)" readonly /></el-form-item>
 
@@ -119,7 +119,7 @@
                                             <el-radio :value="false">{{ ui('至少间隔（≥）', 'At least (≥)') }}</el-radio>
                                         </el-radio-group>
                                     </el-form-item>
-                                    <el-form-item :label="ui('事件间隔 Interval（分钟）', 'Event interval (min)')"><el-input-number v-model="selectedPrecedence.interval" :min="0" :precision="2" controls-position="right" /></el-form-item>
+                                    <el-form-item :label="ui('事件间隔 Interval（分钟）', 'Event interval (min)')"><el-input-number :model-value="selectedPrecedence.interval" :value-on-clear="selectedPrecedence.interval" @change="commitNumber($event, value => { if (selectedPrecedence) selectedPrecedence.interval = value })" :min="0" :precision="2" controls-position="right" /></el-form-item>
                                     <p class="process-field-help">{{ selectedPrecedence.isExact ? ui('后序事件与前序事件的时刻差必须等于规定间隔，图中用实线表示。', 'The event time difference must equal the interval, shown as a solid line.') : ui('后序事件与前序事件的时刻差必须大于等于规定间隔，图中用虚线表示。', 'The event time difference must be at least the interval, shown as a dashed line.') }}</p>
                                 </template>
 
@@ -166,6 +166,7 @@
 </template>
 
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
 import ProcessDiagram from './ProcessDiagram.vue'

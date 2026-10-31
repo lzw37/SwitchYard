@@ -29,6 +29,7 @@ Another host supplies a Gateway and Repository, uses its own authentication and 
 
 `switchyard-vue/package.json` declares Node.js `^20.19.0 || >=22.12.0`.
 Node tests that directly import TypeScript source require Node `22.18+` or `24`; distinguish the build minimum from test requirements.
+Run `npm run test:numeric-inputs` for real Vue binding tests covering clear/retype, committed values, traction autosave and nullable fields. Required numbers use `:model-value`, the current value as `:value-on-clear`, and `commitNumber` in `@change`; do not write transient nulls, nonfinite values or numeric strings directly into business state. The standalone station package keeps the equivalent local guard without depending on host utilities.
 Run in `switchyard-vue`:
 
 ```powershell

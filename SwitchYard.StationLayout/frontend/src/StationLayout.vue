@@ -22,6 +22,11 @@ import {
     CircleClose, Delete, ArrowDown
 } from '@element-plus/icons-vue';
 
+// Numeric editors commit on change; temporary empty values must not enter layout data.
+function commitNumber(value, apply) {
+    if (typeof value === "number" && Number.isFinite(value)) apply(value);
+}
+
 const DEFAULT_GRID_SPACING = 20;
 const MAX_GRID_SPACING = 500;
 const TEMP_CELL_ID_PREFIX = "TEMP_CELL_";
@@ -3147,12 +3152,12 @@ defineExpose({ exportJson, importJson });
                     </div>
                     <div class="toolbar-field-item">
                         <span class="toolbar-group-label">{{ t('stationLayout.menu.snapDistance') }}</span>
-                        <el-input-number v-model="objectSnapDistance" size="small" :min="0" :max="200" :step="1"
+                        <el-input-number :model-value="objectSnapDistance" :value-on-clear="objectSnapDistance" @change="commitNumber($event, value => { objectSnapDistance = value })" size="small" :min="0" :max="200" :step="1"
                             controls-position="right" :disabled="!objectSnap" />
                     </div>
                     <div class="toolbar-field-item">
                         <span class="toolbar-group-label">{{ t('stationLayout.menu.gridSpacing') }}</span>
-                        <el-input-number v-model="gridSpacing" size="small" :min="1" :max="500" :step="1"
+                        <el-input-number :model-value="gridSpacing" :value-on-clear="gridSpacing" @change="commitNumber($event, value => { gridSpacing = value })" size="small" :min="1" :max="500" :step="1"
                             controls-position="right" />
                     </div>
                 </div>
@@ -3164,10 +3169,10 @@ defineExpose({ exportJson, importJson });
                     </el-radio-group>
                     <div class="toolbar-field-item" :title="t('stationLayout.menu.nodeMergeToleranceHint')">
                         <span class="toolbar-group-label">{{ t('stationLayout.menu.nodeMergeTolerance') }}</span>
-                        <el-input-number v-model="nodeMergeTolerance" size="small" :min="0" :step="1"
+                        <el-input-number :model-value="nodeMergeTolerance" :value-on-clear="nodeMergeTolerance" size="small" :min="0" :step="1"
                             :aria-label="t('stationLayout.menu.nodeMergeTolerance')"
                             controls-position="right" :disabled="layoutReadonly"
-                            @change="nodeMergeTolerance = $event ?? 10" />
+                            @change="commitNumber($event, value => { nodeMergeTolerance = value })" />
                     </div>
                     <el-button-group>
                         <el-button size="small" :icon="Aim" :disabled="layoutReadonly" @click="showCrossPoint">{{ t('stationLayout.tools.showCrossPoint') }}</el-button>
@@ -3335,7 +3340,7 @@ defineExpose({ exportJson, importJson });
                         <div class="layout-style-table-header">{{ t('stationLayout.editor.styles.color') }}</div>
                         <template v-for="row in layoutTextStyleRows" :key="row.key">
                             <div class="layout-style-label">{{ row.label }}</div>
-                            <el-input-number v-model="layoutDisplayStyles[row.key].fontSize" size="small" :min="6"
+                            <el-input-number :model-value="layoutDisplayStyles[row.key].fontSize" :value-on-clear="layoutDisplayStyles[row.key].fontSize" @change="commitNumber($event, value => { layoutDisplayStyles[row.key].fontSize = value })" size="small" :min="6"
                                 :max="48" :step="1" controls-position="right" />
                             <el-select v-model="layoutDisplayStyles[row.key].fontFamily" size="small">
                                 <el-option v-for="fontFamily in annotationFontFamilyOptions" :key="fontFamily"
@@ -3360,7 +3365,7 @@ defineExpose({ exportJson, importJson });
                             <h4>{{ t('stationLayout.editor.styles.track') }}</h4>
                             <div class="layout-style-field">
                                 <span>{{ t('stationLayout.editor.styles.weight') }}</span>
-                                <el-input-number v-model="layoutDisplayStyles.track.strokeWidth" size="small" :min="0.5"
+                                <el-input-number :model-value="layoutDisplayStyles.track.strokeWidth" :value-on-clear="layoutDisplayStyles.track.strokeWidth" @change="commitNumber($event, value => { layoutDisplayStyles.track.strokeWidth = value })" size="small" :min="0.5"
                                     :max="12" :step="0.5" controls-position="right" />
                             </div>
                             <div class="layout-style-field">
@@ -3372,7 +3377,7 @@ defineExpose({ exportJson, importJson });
                             <h4>{{ t('stationLayout.editor.styles.curve') }}</h4>
                             <div class="layout-style-field">
                                 <span>{{ t('stationLayout.editor.styles.weight') }}</span>
-                                <el-input-number v-model="layoutDisplayStyles.curve.strokeWidth" size="small" :min="0.5"
+                                <el-input-number :model-value="layoutDisplayStyles.curve.strokeWidth" :value-on-clear="layoutDisplayStyles.curve.strokeWidth" @change="commitNumber($event, value => { layoutDisplayStyles.curve.strokeWidth = value })" size="small" :min="0.5"
                                     :max="12" :step="0.5" controls-position="right" />
                             </div>
                             <div class="layout-style-field">
@@ -3384,7 +3389,7 @@ defineExpose({ exportJson, importJson });
                             <h4>{{ t('stationLayout.editor.styles.platform') }}</h4>
                             <div class="layout-style-field">
                                 <span>{{ t('stationLayout.editor.styles.weight') }}</span>
-                                <el-input-number v-model="layoutDisplayStyles.platform.strokeWidth" size="small"
+                                <el-input-number :model-value="layoutDisplayStyles.platform.strokeWidth" :value-on-clear="layoutDisplayStyles.platform.strokeWidth" @change="commitNumber($event, value => { layoutDisplayStyles.platform.strokeWidth = value })" size="small"
                                     :min="0.5" :max="12" :step="0.5" controls-position="right" />
                             </div>
                             <div class="layout-style-field">
@@ -3396,7 +3401,7 @@ defineExpose({ exportJson, importJson });
                             <h4>{{ t('stationLayout.draw.signal') }}</h4>
                             <div class="layout-style-field">
                                 <span>{{ t('stationLayout.editor.styles.size') }}</span>
-                                <el-input-number v-model="layoutDisplayStyles.signal.scale" size="small" :min="0.2"
+                                <el-input-number :model-value="layoutDisplayStyles.signal.scale" :value-on-clear="layoutDisplayStyles.signal.scale" @change="commitNumber($event, value => { layoutDisplayStyles.signal.scale = value })" size="small" :min="0.2"
                                     :max="2" :step="0.05" controls-position="right" />
                             </div>
                         </section>
@@ -3404,7 +3409,7 @@ defineExpose({ exportJson, importJson });
                             <h4>{{ t('stationLayout.draw.switch') }}</h4>
                             <div class="layout-style-field">
                                 <span>{{ t('stationLayout.editor.styles.strokeWidth') }}</span>
-                                <el-input-number v-model="layoutDisplayStyles.switch.strokeWidth" size="small" :min="1"
+                                <el-input-number :model-value="layoutDisplayStyles.switch.strokeWidth" :value-on-clear="layoutDisplayStyles.switch.strokeWidth" @change="commitNumber($event, value => { layoutDisplayStyles.switch.strokeWidth = value })" size="small" :min="1"
                                     :max="16" :step="0.5" controls-position="right" />
                             </div>
                             <div class="layout-style-field">
@@ -3416,7 +3421,7 @@ defineExpose({ exportJson, importJson });
                             <h4>{{ t('stationLayout.draw.node') }}</h4>
                             <div class="layout-style-field">
                                 <span>{{ t('stationLayout.editor.styles.size') }}</span>
-                                <el-input-number v-model="layoutDisplayStyles.node.radius" size="small" :min="1"
+                                <el-input-number :model-value="layoutDisplayStyles.node.radius" :value-on-clear="layoutDisplayStyles.node.radius" @change="commitNumber($event, value => { layoutDisplayStyles.node.radius = value })" size="small" :min="1"
                                     :max="24" :step="1" controls-position="right" />
                             </div>
                             <div class="layout-style-field">
@@ -3448,9 +3453,9 @@ defineExpose({ exportJson, importJson });
                 <el-option v-for="fontFamily in annotationFontFamilyOptions" :key="fontFamily" :label="fontFamily"
                     :value="fontFamily" />
             </el-select>
-            <el-input-number v-model="selectedAnnotation.fontSize" size="small" :min="8" :max="96" :step="1"
+            <el-input-number :model-value="selectedAnnotation.fontSize" :value-on-clear="selectedAnnotation.fontSize" size="small" :min="8" :max="96" :step="1"
                 controls-position="right" :disabled="layoutReadonly"
-                @change="updateSelectedAnnotation({ fontSize: selectedAnnotation.fontSize })" />
+                @change="commitNumber($event, value => { selectedAnnotation.fontSize = value; updateSelectedAnnotation({ fontSize: selectedAnnotation.fontSize }) })" />
             <el-select v-model="selectedAnnotation.fontWeight" size="small" class="annotation-small-select"
                 :disabled="layoutReadonly"
                 @change="updateSelectedAnnotation({ fontWeight: selectedAnnotation.fontWeight })">
@@ -3464,17 +3469,17 @@ defineExpose({ exportJson, importJson });
                     :value="item.value" />
             </el-select>
             <span class="annotation-field-label">{{ t('stationLayout.editor.annotation.angle') }}</span>
-            <el-input-number v-model="selectedAnnotation.angle" size="small" :min="-180" :max="180" :step="5"
+            <el-input-number :model-value="selectedAnnotation.angle" :value-on-clear="selectedAnnotation.angle" size="small" :min="-180" :max="180" :step="5"
                 controls-position="right" :disabled="layoutReadonly"
-                @change="updateSelectedAnnotation({ angle: selectedAnnotation.angle })" />
+                @change="commitNumber($event, value => { selectedAnnotation.angle = value; updateSelectedAnnotation({ angle: selectedAnnotation.angle }) })" />
             <span class="annotation-field-label">X</span>
-            <el-input-number v-model="selectedAnnotation.position.x" size="small" :step="10" controls-position="right"
+            <el-input-number :model-value="selectedAnnotation.position.x" :value-on-clear="selectedAnnotation.position.x" size="small" :step="10" controls-position="right"
                 :disabled="layoutReadonly"
-                @change="updateSelectedAnnotationPosition" />
+                @change="commitNumber($event, value => { selectedAnnotation.position.x = value; updateSelectedAnnotationPosition() })" />
             <span class="annotation-field-label">Y</span>
-            <el-input-number v-model="selectedAnnotation.position.y" size="small" :step="10" controls-position="right"
+            <el-input-number :model-value="selectedAnnotation.position.y" :value-on-clear="selectedAnnotation.position.y" size="small" :step="10" controls-position="right"
                 :disabled="layoutReadonly"
-                @change="updateSelectedAnnotationPosition" />
+                @change="commitNumber($event, value => { selectedAnnotation.position.y = value; updateSelectedAnnotationPosition() })" />
         </div>
         <el-alert v-if="actualCoordinatePreview" class="coordinate-preview-hint"
             :title="t('stationLayout.coordinates.previewHint')" type="info" :closable="false" show-icon />
@@ -3759,42 +3764,42 @@ defineExpose({ exportJson, importJson });
                         <div v-if="['signal', 'switch', 'insulationJoint', 'bufferStop'].includes(equipmentForm.kind)"
                             class="equipment-form-grid">
                             <el-form-item :label="t('stationLayout.equipment.fields.x')">
-                                <el-input-number v-model="equipmentForm.x" controls-position="right" :step="10"
+                                <el-input-number :model-value="equipmentForm.x" :value-on-clear="equipmentForm.x" @change="commitNumber($event, value => { equipmentForm.x = value })" controls-position="right" :step="10"
                                     :disabled="isEquipmentNodePositionLocked" :controls="!isEquipmentNodePositionLocked" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.y')">
-                                <el-input-number v-model="equipmentForm.y" controls-position="right" :step="10"
+                                <el-input-number :model-value="equipmentForm.y" :value-on-clear="equipmentForm.y" @change="commitNumber($event, value => { equipmentForm.y = value })" controls-position="right" :step="10"
                                     :disabled="isEquipmentNodePositionLocked" :controls="!isEquipmentNodePositionLocked" />
                             </el-form-item>
                         </div>
                         <div v-if="equipmentForm.kind === 'platform'" class="equipment-form-grid">
                             <el-form-item :label="t('stationLayout.equipment.fields.x')">
-                                <el-input-number v-model="equipmentForm.x" controls-position="right" :step="10" />
+                                <el-input-number :model-value="equipmentForm.x" :value-on-clear="equipmentForm.x" @change="commitNumber($event, value => { equipmentForm.x = value })" controls-position="right" :step="10" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.y')">
-                                <el-input-number v-model="equipmentForm.y" controls-position="right" :step="10" />
+                                <el-input-number :model-value="equipmentForm.y" :value-on-clear="equipmentForm.y" @change="commitNumber($event, value => { equipmentForm.y = value })" controls-position="right" :step="10" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.width')">
-                                <el-input-number v-model="equipmentForm.width" controls-position="right" :min="0"
+                                <el-input-number :model-value="equipmentForm.width" :value-on-clear="equipmentForm.width" @change="commitNumber($event, value => { equipmentForm.width = value })" controls-position="right" :min="0"
                                     :step="10" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.height')">
-                                <el-input-number v-model="equipmentForm.height" controls-position="right" :min="0"
+                                <el-input-number :model-value="equipmentForm.height" :value-on-clear="equipmentForm.height" @change="commitNumber($event, value => { equipmentForm.height = value })" controls-position="right" :min="0"
                                     :step="10" />
                             </el-form-item>
                         </div>
                         <div v-if="equipmentForm.kind === 'link'" class="equipment-form-grid">
                             <el-form-item :label="t('stationLayout.equipment.fields.x1')">
-                                <el-input-number v-model="equipmentForm.x1" controls-position="right" :step="10" />
+                                <el-input-number :model-value="equipmentForm.x1" :value-on-clear="equipmentForm.x1" @change="commitNumber($event, value => { equipmentForm.x1 = value })" controls-position="right" :step="10" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.y1')">
-                                <el-input-number v-model="equipmentForm.y1" controls-position="right" :step="10" />
+                                <el-input-number :model-value="equipmentForm.y1" :value-on-clear="equipmentForm.y1" @change="commitNumber($event, value => { equipmentForm.y1 = value })" controls-position="right" :step="10" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.x2')">
-                                <el-input-number v-model="equipmentForm.x2" controls-position="right" :step="10" />
+                                <el-input-number :model-value="equipmentForm.x2" :value-on-clear="equipmentForm.x2" @change="commitNumber($event, value => { equipmentForm.x2 = value })" controls-position="right" :step="10" />
                             </el-form-item>
                             <el-form-item :label="t('stationLayout.equipment.fields.y2')">
-                                <el-input-number v-model="equipmentForm.y2" controls-position="right" :step="10" />
+                                <el-input-number :model-value="equipmentForm.y2" :value-on-clear="equipmentForm.y2" @change="commitNumber($event, value => { equipmentForm.y2 = value })" controls-position="right" :step="10" />
                             </el-form-item>
                         </div>
                         <el-form-item v-if="equipmentForm.kind === 'link'" :label="t('stationLayout.equipment.fields.fromNodeID')">

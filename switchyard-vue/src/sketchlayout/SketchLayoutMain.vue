@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { onBeforeRouteLeave, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -931,13 +932,13 @@ function toggleLocale() {
                   <label class="plan-quantity">
                     <span>{{ tr("作业数量", "Job quantity") }}</span>
                     <el-input-number
-                      v-model="plan.quantity"
+                      :model-value="plan.quantity" :value-on-clear="plan.quantity"
                       :aria-label="tr('流程方案作业数量', 'Process plan job quantity')"
                       :min="1"
                       :max="1000000"
                       :precision="0"
                       size="small"
-                      @change="record"
+                      @change="commitNumber($event, value => { if (plan) { plan.quantity = value; record() } })"
                     />
                   </label>
                   <ActionButton
@@ -1109,7 +1110,7 @@ function toggleLocale() {
                         <label class="step-time"
                           >{{ tr("走行时间（秒）", "Travel time (seconds)")
                           }}<el-input-number
-                            v-model="step.travelSeconds"
+                            :model-value="step.travelSeconds" :value-on-clear="step.travelSeconds"
                             :aria-label="
                               tr(
                                 `第 ${i} 段走行时间（秒）`,
@@ -1120,7 +1121,7 @@ function toggleLocale() {
                             :max="31536000"
                             :step="5"
                             size="small"
-                            @change="record"
+                            @change="commitNumber($event, value => { step.travelSeconds = value; record() })"
                         /></label>
                       </li>
                       <li class="step step-facility" data-step-kind="facility">
@@ -1146,7 +1147,7 @@ function toggleLocale() {
                         <label class="step-time"
                           >{{ tr("停留时间（秒）", "Dwell time (seconds)")
                           }}<el-input-number
-                            v-model="step.dwellSeconds"
+                            :model-value="step.dwellSeconds" :value-on-clear="step.dwellSeconds"
                             :aria-label="
                               tr(
                                 `第 ${i + 1} 处设施停留时间（秒）`,
@@ -1157,7 +1158,7 @@ function toggleLocale() {
                             :max="31536000"
                             :step="5"
                             size="small"
-                            @change="record"
+                            @change="commitNumber($event, value => { step.dwellSeconds = value; record() })"
                         /></label>
                       </li>
                     </template>
@@ -1259,7 +1260,7 @@ function toggleLocale() {
         <el-table-column prop="name" :label="tr('作业流程', 'Process plan')" min-width="180" show-overflow-tooltip />
         <el-table-column :label="tr('作业数量', 'Job quantity')" width="180">
           <template #default="{ row }">
-            <el-input-number v-model="row.quantity" :min="1" :max="1000000" :step="1" :precision="0"
+            <el-input-number :model-value="row.quantity" :value-on-clear="row.quantity" @change="commitNumber($event, value => { row.quantity = value })" :min="1" :max="1000000" :step="1" :precision="0"
               controls-position="right" size="small" :disabled="busy"
               :aria-label="`${row.name} · ${tr('作业数量', 'Job quantity')}`" />
           </template>

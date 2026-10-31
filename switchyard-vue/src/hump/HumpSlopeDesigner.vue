@@ -168,13 +168,13 @@
                                 width="100"></el-table-column>
                             <el-table-column prop="x" :label="t('humpSlopeDesigner.positionX')" width="140">
                                 <template #default="{ row }">
-                                    <el-input-number v-model="row.x" :controls="false" :precision="3" size="small"
+                                    <el-input-number :model-value="row.x" :value-on-clear="row.x" @change="commitNumber($event, value => { row.x = value })" :controls="false" :precision="3" size="small"
                                         style="width: 100%" />
                                 </template>
                             </el-table-column>
                             <el-table-column prop="height" :label="t('humpSlopeDesigner.height')" width="140">
                                 <template #default="{ row }">
-                                    <el-input-number v-model="row.height" :controls="false" :precision="3" size="small"
+                                    <el-input-number :model-value="row.height" :value-on-clear="row.height" @change="commitNumber($event, value => { row.height = value })" :controls="false" :precision="3" size="small"
                                         style="width: 100%" />
                                 </template>
                             </el-table-column>
@@ -461,14 +461,14 @@
                 </el-table-column>
                 <el-table-column prop="output" :label="t('humpSlopeDesigner.retarderStatus.output')" width="160">
                     <template #default="{ row }">
-                        <el-input-number v-model="row.output" :min="0" :max="1" :step="0.1" :precision="2" size="small"
+                        <el-input-number :model-value="row.output" :value-on-clear="row.output" @change="commitNumber($event, value => { row.output = value })" :min="0" :max="1" :step="0.1" :precision="2" size="small"
                             style="width: 130px" />
                     </template>
                 </el-table-column>
                 <el-table-column prop="totalEnergyHeight"
                     :label="t('humpSlopeDesigner.retarderStatus.totalEnergyHeight')" width="160">
                     <template #default="{ row }">
-                        <el-input-number v-model="row.totalEnergyHeight" :min="0" :step="0.01" :precision="3"
+                        <el-input-number :model-value="row.totalEnergyHeight" :value-on-clear="row.totalEnergyHeight" @change="commitNumber($event, value => { row.totalEnergyHeight = value })" :min="0" :step="0.01" :precision="3"
                             size="small" style="width: 130px" />
                     </template>
                 </el-table-column>
@@ -491,6 +491,7 @@
     </div>
 </template>
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import HumpSlopeCtrl from './HumpSlopeCtrl.vue';
 import HumpSlopeSketchBlock from './HumpSlopeSketchBlock.vue';
 import { computed, nextTick, ref, watch } from 'vue';
@@ -1203,13 +1204,13 @@ const resistanceDetailPopover = ref<{
     y: number
     detail: ResistanceEnergyHeightDetailDto | null
 }>({ visible: false, x: 0, y: 0, detail: null })
-const resistanceDetailXInput = ref<number | undefined>(undefined)
+const resistanceDetailXInput = ref<number | null | undefined>(undefined)
 const resistanceDetailLoading = ref(false)
 let resistanceDetailRequestSequence = 0
 
 const isResistanceDetailXValid = computed(() => {
-    const x = Number(resistanceDetailXInput.value)
-    return Number.isFinite(x) && x >= 0
+    const x = resistanceDetailXInput.value
+    return typeof x === 'number' && Number.isFinite(x) && x >= 0
 })
 
 function formatHeight(value: unknown): string {

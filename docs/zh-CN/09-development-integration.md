@@ -29,6 +29,7 @@
 
 `switchyard-vue/package.json` 声明 Node.js `^20.19.0 || >=22.12.0`。
 源码中直接导入 TypeScript 的 Node 测试需使用 Node `22.18+` 或 `24`；构建最低版本与测试版本不要混淆。
+数字输入回归可运行 `npm run test:numeric-inputs`，覆盖真实 Vue 绑定的清空重填、有效值提交、牵引自动保存和可空字段。必填数字使用 `:model-value`、当前值作为 `:value-on-clear`，并在 `@change` 中通过 `commitNumber` 提交；避免将输入过程中的 `null`、非有限数或数字字符串直接写入业务状态。独立站场包保留相同的本地守卫，不依赖宿主工具函数。
 在 `switchyard-vue` 目录执行：
 
 ```powershell

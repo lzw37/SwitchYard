@@ -511,6 +511,7 @@
         "switchDirectionLabel": "道岔方向",
         "retarder": {
             "addParam": "添加参数",
+            "invalidParam": "请输入有效的整数参数。",
             "confirm": "确定",
             "cancel": "取消",
             "add": "+",

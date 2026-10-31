@@ -220,13 +220,13 @@
                 </div>
                 <div style="margin-bottom: 12px;">
                     <span style="display:inline-block; width: 80px;">{{ t('humpSlopeCtrl.labels.output') }}</span>
-                    <el-input-number v-model="editingRetarderStatus.output" :min="0" :max="1" :step="0.1"
+                    <el-input-number :model-value="editingRetarderStatus.output" :value-on-clear="editingRetarderStatus.output" @change="commitNumber($event, value => { if (editingRetarderStatus) editingRetarderStatus.output = value })" :min="0" :max="1" :step="0.1"
                         :precision="2" />
                 </div>
                 <div>
                     <span style="display:inline-block; width: 80px;">{{ t('humpSlopeCtrl.labels.totalEnergyHeight')
                     }}</span>
-                    <el-input-number v-model="editingRetarderStatus.totalEnergyHeight" :min="0" :step="0.01"
+                    <el-input-number :model-value="editingRetarderStatus.totalEnergyHeight" :value-on-clear="editingRetarderStatus.totalEnergyHeight" @change="commitNumber($event, value => { if (editingRetarderStatus) editingRetarderStatus.totalEnergyHeight = value })" :min="0" :step="0.01"
                         :precision="3" />
                 </div>
             </div>
@@ -239,6 +239,7 @@
     </div>
 </template>
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { CurveDirections, FlatLayout, LocationParam, SlopeLayout, VPosition, VPositionSegment } from './humplayoutctrl';
 import { ref, computed, onBeforeUnmount, onMounted, watch } from 'vue';
 import { useI18n } from 'vue-i18n';

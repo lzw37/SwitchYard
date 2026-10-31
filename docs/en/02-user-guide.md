@@ -35,6 +35,8 @@ Recommended first-use sequence:
 5. Explore an existing instance or copy it for a design comparison.
 6. Save each edited area successfully before changing instance, scheme or page.
 
+Required numeric inputs apply on Enter or when leaving the field. Clearing and leaving restores the previous value; temporary empty values are not autosaved. This applies to traction run parameters, process durations, solver settings, hump values and station coordinates. Decimals, negative coordinates and zero remain available within each field's limits. Fields supporting automatic calculation, unset values or nullable occupancy offsets remain clearable. Retarder parameters and wagon axle counts require integers.
+
 ## 2. Login, registration and sessions
 
 Enter a username and password, then click Login or press `Enter` in the password field.

@@ -91,8 +91,7 @@
                                     </el-table-column>
                                     <el-table-column :label="t('hump.xCoord')" width="150">
                                         <template #default="scope">
-                                            <el-input v-model.number="scope.row.x" size="small" type="number"
-                                                @input="onPositionXChange(scope.row)" />
+                                            <el-input-number :model-value="scope.row.x" :value-on-clear="scope.row.x" @change="commitNumber($event, value => { scope.row.x = value; onPositionXChange(scope.row) })" size="small" :controls="false" style="width: 100%" />
                                         </template>
                                     </el-table-column>
                                     <el-table-column :label="t('hump.insert')" width="120">
@@ -310,6 +309,7 @@
 </template>
 
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { ref, watch, onMounted, computed, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import HumpLayoutCtrl from './HumpLayoutCtrl.vue'
@@ -996,8 +996,11 @@ function addRetarderParam(row: any) {
         row._showNewRetarderInput = false
         return
     }
-    const n = parseFloat(raw)
-    const val = isNaN(n) ? raw : n
+    const val = Number(raw)
+    if (!Number.isInteger(val) || val < -2147483648 || val > 2147483647) {
+        ElMessage.warning(t('hump.retarder.invalidParam'))
+        return
+    }
     if (!Array.isArray(row.numberArray)) row.numberArray = []
     row.numberArray.push(val)
     row._newRetarderParam = ''

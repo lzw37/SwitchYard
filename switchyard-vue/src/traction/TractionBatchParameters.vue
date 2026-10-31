@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { defaultRunOptions, type TractionMode } from './tractionCalculation'
@@ -68,20 +69,20 @@ function addStop() {
                 </label>
                 <template v-if="show('run')">
                 <div class="batch-grid">
-                    <label class="batch-field">{{ ui('期望起点速度 (km/h)', 'Desired entry speed (km/h)') }}<el-input-number v-model="run.initialSpeedKmh" :min="0" :max="500" :disabled="disabled || run.mode === 'departure'" controls-position="right" /></label>
-                    <label class="batch-field">{{ ui('期望终点速度 (km/h)', 'Desired exit speed (km/h)') }}<el-input-number v-model="run.finalSpeedKmh" :min="0" :max="500" :disabled="disabled || run.mode === 'arrival'" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('期望起点速度 (km/h)', 'Desired entry speed (km/h)') }}<el-input-number :model-value="run.initialSpeedKmh" :value-on-clear="run.initialSpeedKmh" @change="commitNumber($event, value => { run.initialSpeedKmh = value })" :min="0" :max="500" :disabled="disabled || run.mode === 'departure'" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('期望终点速度 (km/h)', 'Desired exit speed (km/h)') }}<el-input-number :model-value="run.finalSpeedKmh" :value-on-clear="run.finalSpeedKmh" @change="commitNumber($event, value => { run.finalSpeedKmh = value })" :min="0" :max="500" :disabled="disabled || run.mode === 'arrival'" controls-position="right" /></label>
                 </div>
                 <div v-if="run.mode === 'arrival' || run.mode === 'through'" class="batch-grid">
                     <label class="batch-field">{{ ui('制动距离 (m)', 'Braking distance (m)') }}<el-input-number v-model="run.brakingDistanceM" :min="0" :max="10000000" :precision="2" :step="100" :value-on-clear="null" :placeholder="ui('留空自动计算', 'Automatic when blank')" controls-position="right" /></label>
                     <label class="batch-field">{{ ui('制动段最高速度 (km/h)', 'Braking range max speed (km/h)') }}<el-input-number v-model="run.brakingMaxSpeedKmh" :min=".1" :max="1000" :precision="1" :step="10" :value-on-clear="null" :placeholder="ui('列车最高速度', 'Train maximum')" controls-position="right" /></label>
                 </div>
                 <div v-if="run.mode === 'departure' || run.mode === 'through'" class="batch-grid">
-                    <label class="batch-field">{{ ui('一离去长度 (m)', 'First departure length (m)') }}<el-input-number v-model="run.departureSectionLengthM" :min="0" :max="100000" :precision="1" :step="100" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('一离去长度 (m)', 'First departure length (m)') }}<el-input-number :model-value="run.departureSectionLengthM" :value-on-clear="run.departureSectionLengthM" @change="commitNumber($event, value => { run.departureSectionLengthM = value })" :min="0" :max="100000" :precision="1" :step="100" controls-position="right" /></label>
                     <label class="batch-field">{{ ui('一离去最高速度 (km/h)', 'First departure max speed (km/h)') }}<el-input-number v-model="run.departureSectionMaxSpeedKmh" :min=".1" :max="1000" :precision="1" :step="10" :value-on-clear="null" :placeholder="ui('列车最高速度', 'Train maximum')" controls-position="right" /></label>
                 </div>
                 <div class="batch-grid">
-                    <label class="batch-field">{{ ui('计算步长 (m)', 'Position step (m)') }}<el-input-number v-model="run.stepM" :min=".1" :max="100" :step=".5" controls-position="right" /></label>
-                    <label class="batch-field">{{ ui('最大计算点数', 'Maximum points') }}<el-input-number v-model="run.maxPointCount" :min="2" :max="100001" :precision="0" :step="1000" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('计算步长 (m)', 'Position step (m)') }}<el-input-number :model-value="run.stepM" :value-on-clear="run.stepM" @change="commitNumber($event, value => { run.stepM = value })" :min=".1" :max="100" :step=".5" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('最大计算点数', 'Maximum points') }}<el-input-number :model-value="run.maxPointCount" :value-on-clear="run.maxPointCount" @change="commitNumber($event, value => { run.maxPointCount = value })" :min="2" :max="100001" :precision="0" :step="1000" controls-position="right" /></label>
                 </div>
                 </template>
             </el-collapse-item>
@@ -95,16 +96,16 @@ function addStop() {
             <el-collapse-item v-if="show('line')" name="line" :title="ui('线路与距离', 'Line and distance')">
                 <label class="batch-field">{{ ui('距离标尺', 'Distance scale') }}<el-radio-group v-model="settings.distanceMode"><el-radio value="auto">{{ ui('自动', 'Automatic') }}</el-radio><el-radio value="manual">{{ ui('人工', 'Manual') }}</el-radio></el-radio-group></label>
                 <div class="batch-grid">
-                    <label class="batch-field">{{ ui('米 / 画板单位', 'Metres / drawing unit') }}<el-input-number v-model="settings.metersPerUnit" :min=".0001" :max="10000" :precision="4" :step=".1" :disabled="disabled || settings.distanceMode === 'auto'" controls-position="right" /></label>
-                    <label class="batch-field">{{ ui('缺省限速 (km/h)', 'Default speed limit (km/h)') }}<el-input-number v-model="settings.defaultLimit" :min=".001" :max="1000" :precision="1" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('米 / 画板单位', 'Metres / drawing unit') }}<el-input-number :model-value="settings.metersPerUnit" :value-on-clear="settings.metersPerUnit" @change="commitNumber($event, value => { settings.metersPerUnit = value })" :min=".0001" :max="10000" :precision="4" :step=".1" :disabled="disabled || settings.distanceMode === 'auto'" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('缺省限速 (km/h)', 'Default speed limit (km/h)') }}<el-input-number :model-value="settings.defaultLimit" :value-on-clear="settings.defaultLimit" @change="commitNumber($event, value => { settings.defaultLimit = value })" :min=".001" :max="1000" :precision="1" controls-position="right" /></label>
                 </div>
                 <div v-if="!common" class="batch-line-actions"><span>{{ ui('进路长度', 'Route length') }} {{ geometry?.profile.lengthM.toFixed(1) ?? '—' }} m</span><el-button size="small" :disabled="disabled || !geometry || !!geometry.raw.errors.length" @click="lineVisible = true">{{ ui('坡度、限速与附加阻力', 'Edit line sections') }}</el-button></div>
             </el-collapse-item>
             <el-collapse-item v-if="!common" name="stops" :title="ui('停车设置', 'Stops') + ` (${run.stops.length})`">
                 <div v-for="(stop, index) in run.stops" :key="index" class="batch-stop">
                     <div class="batch-grid">
-                        <label class="batch-field">{{ ui('位置 (m)', 'Position (m)') }}<el-input-number v-model="stop.positionM" :min="0" :max="geometry?.profile.lengthM ?? 10000000" :precision="2" :controls="false" /></label>
-                        <label class="batch-field">{{ ui('停留 (s)', 'Dwell (s)') }}<el-input-number v-model="stop.dwellS" :min="0" :max="86400" :precision="1" :controls="false" /></label>
+                        <label class="batch-field">{{ ui('位置 (m)', 'Position (m)') }}<el-input-number :model-value="stop.positionM" :value-on-clear="stop.positionM" @change="commitNumber($event, value => { stop.positionM = value })" :min="0" :max="geometry?.profile.lengthM ?? 10000000" :precision="2" :controls="false" /></label>
+                        <label class="batch-field">{{ ui('停留 (s)', 'Dwell (s)') }}<el-input-number :model-value="stop.dwellS" :value-on-clear="stop.dwellS" @change="commitNumber($event, value => { stop.dwellS = value })" :min="0" :max="86400" :precision="1" :controls="false" /></label>
                     </div>
                     <el-button link type="danger" :aria-label="ui(`删除停车 ${index + 1}`, `Delete stop ${index + 1}`)" @click="run.stops.splice(index, 1)">{{ ui('删除', 'Delete') }}</el-button>
                 </div>

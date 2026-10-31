@@ -15,19 +15,19 @@
             <el-table-column prop="length" :label="t('wagon.length')" width="100">
                 <template #default="scope">
                     <span v-if="!scope.row.isEditing">{{ scope.row.length }}</span>
-                    <el-input v-else v-model.number="scope.row.length" />
+                    <el-input-number :controls="false" v-else :model-value="scope.row.length" :value-on-clear="scope.row.length" @change="commitNumber($event, value => { scope.row.length = value })" />
                 </template>
             </el-table-column>
             <el-table-column prop="netMass" :label="t('wagon.netMass')" width="100">
                 <template #default="scope">
                     <span v-if="!scope.row.isEditing">{{ scope.row.netMass }}</span>
-                    <el-input v-else v-model.number="scope.row.netMass" />
+                    <el-input-number :controls="false" v-else :model-value="scope.row.netMass" :value-on-clear="scope.row.netMass" @change="commitNumber($event, value => { scope.row.netMass = value })" />
                 </template>
             </el-table-column>
             <el-table-column prop="loadingMass" :label="t('wagon.loadingMass')" width="100">
                 <template #default="scope">
                     <span v-if="!scope.row.isEditing">{{ scope.row.loadingMass }}</span>
-                    <el-input v-else v-model.number="scope.row.loadingMass" />
+                    <el-input-number :controls="false" v-else :model-value="scope.row.loadingMass" :value-on-clear="scope.row.loadingMass" @change="commitNumber($event, value => { scope.row.loadingMass = value })" />
                 </template>
             </el-table-column>
             <el-table-column prop="grossMass" :label="t('wagon.grossMass')" width="120">
@@ -38,13 +38,13 @@
             <el-table-column prop="windwardArea" :label="t('wagon.windwardArea')" width="120">
                 <template #default="scope">
                     <span v-if="!scope.row.isEditing">{{ scope.row.windwardArea }}</span>
-                    <el-input v-else v-model.number="scope.row.windwardArea" />
+                    <el-input-number :controls="false" v-else :model-value="scope.row.windwardArea" :value-on-clear="scope.row.windwardArea" @change="commitNumber($event, value => { scope.row.windwardArea = value })" />
                 </template>
             </el-table-column>
             <el-table-column prop="axleNumber" :label="t('wagon.axleNumber')" width="80">
                 <template #default="scope">
                     <span v-if="!scope.row.isEditing">{{ scope.row.axleNumber }}</span>
-                    <el-input v-else v-model.number="scope.row.axleNumber" />
+                    <el-input-number :controls="false" :precision="0" :min="1" :max="2147483647" v-else :model-value="scope.row.axleNumber" :value-on-clear="scope.row.axleNumber" @change="commitNumber($event, value => { scope.row.axleNumber = value })" />
                 </template>
             </el-table-column>
             <el-table-column prop="label" :label="t('wagon.label')" width="100">
@@ -61,7 +61,7 @@
             <el-table-column prop="g" :label="t('wagon.gravity')" width="120">
                 <template #default="scope">
                     <span v-if="!scope.row.isEditing">{{ scope.row.g }}</span>
-                    <el-input v-else v-model.number="scope.row.g" />
+                    <el-input-number :controls="false" v-else :model-value="scope.row.g" :value-on-clear="scope.row.g" @change="commitNumber($event, value => { scope.row.g = value })" />
                 </template>
             </el-table-column>
             <el-table-column :label="t('wagon.actionsLabel')" width="200">
@@ -83,6 +83,7 @@
 </template>
 
 <script setup lang="ts">
+import { commitNumber } from '@/utils/numberInput'
 import { onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios';
@@ -369,6 +370,7 @@ onMounted(() => {
 </script>
 
 <style scoped lang="css">
+.el-input-number { width: 100%; }
 .wagon-toolbar {
     display: flex;
     justify-content: flex-start;
