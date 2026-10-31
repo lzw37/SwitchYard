@@ -18,6 +18,7 @@
     "build-only": "vite build",
     "type-check": "vue-tsc --build",
     "test:auth": "node --test src/utils/authRedirect.test.mjs",
+    "test:simulation": "node --test src/capacity/operationSimulationTiming.test.mjs src/capacity/trackOccupancy.test.mjs src/capacity/simulationRouteActivity.test.mjs src/capacity/simulationRouteGeometry.test.mjs src/capacity/simulationTrainMotion.test.mjs src/capacity/simulationTrainReversal.test.mjs src/capacity/simulationTractionMotion.test.mjs src/capacity/useSimulationTraction.test.mjs src/capacity/stationLayout3DPlayback.test.mjs",
     "test:numeric-inputs": "node --test src/utils/numberInput.test.mjs src/traction/signalParameters.test.mjs",
     "check:i18n": "node checks/i18n.mjs",
     "test:traction": "node --test src/traction/tractionCalculation.test.mjs src/traction/routeProfile.test.mjs src/traction/routeActualCoordinates.test.mjs src/traction/tractionOccupancy.test.mjs src/traction/trainPresets.test.mjs src/traction/tractionWorkspace.test.mjs src/traction/signalParameters.test.mjs src/traction/speedLimitPoints.test.mjs src/traction/tractionBatch.test.mjs src/traction/tractionParameterTransfer.test.mjs src/traction/projectTrains.test.mjs src/traction/trainCharacteristicsExcel.test.mjs src/traction/useTractionResultPreview.test.mjs"

@@ -40,6 +40,7 @@ interface MovementRow {
     trainName: string
     routeName: string
     timeText: string
+    speedSource: 'traction' | 'average' | 'stationary' | 'loading'
 }
 
 type MovementPhase = 'waiting' | 'locking' | 'moving' | 'dwelling' | 'finished'
@@ -83,12 +84,16 @@ const columns = computed<Column[]>(() => [
     },
     {
         key: 'routeName', dataKey: 'routeName', title: t('operationSimulation.route'),
-        width: Math.max(150, viewportWidth.value - scrollbarSize - 46 - 92 - 136 - 82),
+        width: Math.max(150, viewportWidth.value - scrollbarSize - 46 - 92 - 136 - 108 - 82),
         cellRenderer: ({ rowData }: { rowData: MovementRow }) => textCell(rowData.routeName),
     },
     {
         key: 'timeText', dataKey: 'timeText', title: t('operationSimulation.time'), width: 136,
         cellRenderer: ({ rowData }: { rowData: MovementRow }) => textCell(rowData.timeText),
+    },
+    {
+        key: 'speedSource', dataKey: 'speedSource', title: t('operationSimulation.speedSource'), width: 108,
+        cellRenderer: ({ rowData }: { rowData: MovementRow }) => textCell(t(`operationSimulation.speedSources.${rowData.speedSource}`)),
     },
     {
         key: 'status', title: t('operationSimulation.status'), width: 82, align: 'center',

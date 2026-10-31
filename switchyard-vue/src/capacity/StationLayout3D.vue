@@ -90,7 +90,8 @@ import { createRailway, getRailwayDimensions, prepareRailwayPaths } from './thre
 import { createStationGround, createStationPlatform, fitStationLighting, lightStationScene } from './three/stationEnvironment'
 import { sampleCurveCoordinates, transformLayoutCoordinates } from './three/layoutCoordinates'
 import { insertRouteCurves, followRenderedPaths } from './three/trainPath'
-import { buildTrainMotionProfiles, sampleTrainMotion, selectTrainMotionRuns } from './three/trainMotion'
+import { buildTrainMotionProfiles, getTrainMotionClearanceEndSeconds, sampleTrainMotion, selectTrainMotionRuns } from './three/trainMotion'
+import { createTrainCabLights } from './three/trainCabLights'
 import { createTrackOccupancyOverlay } from './three/trackOccupancyOverlay'
 import { mapTrackOccupancyPaths } from './three/trackOccupancyPaths'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -98,6 +99,7 @@ import { CSS2DObject, CSS2DRenderer } from 'three/examples/jsm/renderers/CSS2DRe
 import { getSignalStyleAsset } from '@switchyard/station-layout'
 import type { TrackOccupancyTimeline } from './trackOccupancy'
 import type { StationRouteOption, Point as RoutePoint, PolylinePath, RouteGeometry, RouteRun, PathSegment } from './simulationTypes'
+import { buildSimulationRouteGeometry } from './simulationRouteGeometry'
 
 interface Position2D {
     x: number
@@ -232,6 +234,8 @@ interface SimulationTrainCar {
     modelId: RollingStockModelId
     role: RollingStockCarRole
     carIndex: number
+    isLeading: boolean
+    reversed: boolean
     frontBogie: { x: number; y: number; angle: number }
     rearBogie: { x: number; y: number; angle: number }
     x: number
@@ -270,6 +274,7 @@ interface SceneMaterials {
 interface TrainCarObjectEntry {
     group: THREE.Group
     model: THREE.Group
+    cabLights: ReturnType<typeof createTrainCabLights>
     frontBogie: THREE.Object3D | undefined
     rearBogie: THREE.Object3D | undefined
     label: CSS2DObject
@@ -286,7 +291,7 @@ const props = defineProps<{
     isAllTrainPlayback: boolean
     trackOccupancyTimeline: TrackOccupancyTimeline
 }>()
-const emit = defineEmits<{ renderError: [] }>()
+const emit = defineEmits<{ renderError: []; playbackEndSeconds: [seconds: number] }>()
 const selectedTrainModel = defineModel<RollingStockModelSelection>('trainModel', { default: 'auto' })
 const displayRatio = defineModel<number>('displayRatio', { default: 1 })
 const showLabels = defineModel<boolean>('showLabels', { default: true })
@@ -403,7 +408,20 @@ const trainConsistByRun = computed(() => {
         sizing: shortest.get(candidate.runKey) ?? null,
     }]))
 })
-const trainMotionByRun = computed(() => buildTrainMotionProfiles(routeRuns.value))
+const trainFormationLengths = computed(() => new Map(routeRuns.value.flatMap(run => {
+    const length = trainConsistByRun.value.get(run.key)?.sizing?.totalLength
+    return length ? [[run.train.id, length] as const] : []
+})))
+const trainMotionByRun = computed(() => buildTrainMotionProfiles(routeRuns.value, trainFormationLengths.value))
+const trainClearanceEndByRun = computed(() => new Map(routeRuns.value.map(run => {
+    const motion = trainMotionByRun.value.get(run.key)
+    const sizing = trainConsistByRun.value.get(run.key)?.sizing
+    return [run.key, motion && sizing
+        ? getTrainMotionClearanceEndSeconds(motion, sizing.totalLength, routeRuns.value)
+        : run.endSeconds]
+})))
+const trainPlaybackEndSeconds = computed(() => Math.max(0, ...trainClearanceEndByRun.value.values()))
+watch([() => props.runs, trainPlaybackEndSeconds], ([, seconds]) => emit('playbackEndSeconds', seconds), { immediate: true })
 
 const simulationTrainCars = computed<SimulationTrainCar[]>(() => buildSimulationTrainCars())
 function toFiniteNumber(value: unknown, fallback = 0): number {
@@ -591,30 +609,6 @@ function normalizeLayout(payload: any): StationLayoutData {
     }
 }
 
-function parseRouteReferenceList(value: string) {
-    const text = String(value || '').trim()
-    if (!text) return []
-    try {
-        const parsed = JSON.parse(text)
-        if (Array.isArray(parsed)) return normalizeUniqueStrings(parsed)
-    } catch {
-        // Route lists may be stored as plain text.
-    }
-    return normalizeUniqueStrings(text.split(/(?:\s*->\s*)|(?:\s*[,，、\n\r]\s*)|\s+/))
-}
-
-function normalizeUniqueStrings(values: unknown[]) {
-    const result: string[] = []
-    const seen = new Set<string>()
-    values.forEach((value) => {
-        const text = String(value ?? '').trim()
-        if (!text || seen.has(text)) return
-        seen.add(text)
-        result.push(text)
-    })
-    return result
-}
-
 function buildRouteGeometry(
     route: StationRouteOption,
     layout = layoutData.value,
@@ -622,18 +616,8 @@ function buildRouteGeometry(
 ): RouteGeometry {
     const nodes = new Map(layout.nodes.map(node => [node.id, node]))
     const tracks = new Map(layout.tracks.map(track => [track.id, track]))
-    const linkIds = parseRouteReferenceList(route.linkList)
-    let points = parseRouteReferenceList(route.nodeList)
-        .map((nodeId) => pointFromNodeId(nodeId, nodes))
-        .filter((point): point is RoutePoint => point !== null)
-
-    if (points.length < 2) {
-        points = buildPointsFromLinks(route, linkIds, nodes, tracks)
-    }
-    if (points.length < 2) {
-        points = [pointFromNodeId(route.startNodeID, nodes), pointFromNodeId(route.endNodeID, nodes)]
-            .filter((point): point is RoutePoint => point !== null)
-    }
+    const geometry = buildSimulationRouteGeometry(route, nodes, tracks)
+    const points = geometry.path.points
 
     return {
         path: buildPolylinePath(followRenderedPaths(insertRouteCurves(points, layout.curves.map(curve => ({
@@ -643,79 +627,9 @@ function buildRouteGeometry(
             points: buildCurveSamplePoints(curve, 48),
         })), layout.tracks), turnoutPaths)),
         // Preserve the traversed order for routes that only specify nodes.
-        nodeIds: points.map(point => point.nodeId).filter((id): id is string => Boolean(id)),
-        linkIds,
+        nodeIds: geometry.nodeIds,
+        linkIds: geometry.linkIds,
     }
-}
-
-function pointFromNodeId(nodeId: string, nodes: Map<string, NodePoint>): RoutePoint | null {
-    const id = String(nodeId || '').trim()
-    if (!id) return null
-    const node = nodes.get(id)
-    if (!node) return null
-    return { x: node.x, y: node.y, nodeId: id }
-}
-
-function buildPointsFromLinks(
-    route: StationRouteOption, linkIds: string[], nodes: Map<string, NodePoint>, tracks: Map<string, Track>,
-): RoutePoint[] {
-    const points: RoutePoint[] = []
-    let currentNodeId = route.startNodeID.trim()
-    const startPoint = pointFromNodeId(currentNodeId, nodes)
-    if (startPoint) points.push(startPoint)
-
-    linkIds.forEach((linkId) => {
-        const track = tracks.get(linkId)
-        if (!track) return
-        const endpoints = getTrackEndpoints(track, nodes)
-        if (!endpoints) return
-        const [fromPoint, toPoint] = endpoints
-        if (points.length === 0) {
-            if (currentNodeId && currentNodeId === track.toNodeID) {
-                points.push(toPoint, fromPoint)
-                currentNodeId = track.fromNodeID
-            } else {
-                points.push(fromPoint, toPoint)
-                currentNodeId = track.toNodeID
-            }
-            return
-        }
-
-        if (currentNodeId && currentNodeId === track.fromNodeID) {
-            appendDistinctPoint(points, toPoint)
-            currentNodeId = track.toNodeID
-        } else if (currentNodeId && currentNodeId === track.toNodeID) {
-            appendDistinctPoint(points, fromPoint)
-            currentNodeId = track.fromNodeID
-        } else {
-            const last = points[points.length - 1]
-            if (!last) return
-            const fromDistance = getPointDistance(last, fromPoint)
-            const toDistance = getPointDistance(last, toPoint)
-            if (fromDistance <= toDistance) {
-                appendDistinctPoint(points, fromPoint)
-                appendDistinctPoint(points, toPoint)
-                currentNodeId = track.toNodeID
-            } else {
-                appendDistinctPoint(points, toPoint)
-                appendDistinctPoint(points, fromPoint)
-                currentNodeId = track.fromNodeID
-            }
-        }
-    })
-
-    return points
-}
-
-function getTrackEndpoints(track: Track, nodes: Map<string, NodePoint>): [RoutePoint, RoutePoint] | null {
-    const fromNode = pointFromNodeId(track.fromNodeID, nodes)
-    const toNode = pointFromNodeId(track.toNodeID, nodes)
-    const fromPoint = fromNode || { x: track.x1, y: track.y1, nodeId: track.fromNodeID || undefined }
-    const toPoint = toNode || { x: track.x2, y: track.y2, nodeId: track.toNodeID || undefined }
-    if (!Number.isFinite(fromPoint.x) || !Number.isFinite(fromPoint.y) || !Number.isFinite(toPoint.x) || !Number.isFinite(toPoint.y)) {
-        return null
-    }
-    return [fromPoint, toPoint]
 }
 
 function appendDistinctPoint(points: RoutePoint[], point: RoutePoint) {
@@ -789,10 +703,10 @@ function clearTrainCarAngleMemory() {
 }
 
 function buildSimulationTrainCars(currentSeconds = playheadSeconds.value): SimulationTrainCar[] {
-    const visibleRuns = selectTrainMotionRuns(routeRuns.value, currentSeconds)
-    // Single-train mode also shows its initial/final pose when seeking outside
-    // its active window. During playback choose runs from the exact frame time.
-    if (!isAllTrainPlayback.value && visibleRuns.length === 0) {
+    const visibleRuns = selectTrainMotionRuns(routeRuns.value, currentSeconds, trainClearanceEndByRun.value)
+    // Untimed previews retain their initial/final poses; planned trains only
+    // appear inside their actual windows. Sample from the exact frame clock.
+    if (!isAllTrainPlayback.value && routeRuns.value.every(run => !run.usesPlanTime) && visibleRuns.length === 0) {
         const run = routeRuns.value[findActiveRunIndex(currentSeconds)]
         if (run) visibleRuns.push(run)
     }
@@ -805,10 +719,12 @@ function buildSimulationTrainCarsForRun(run: RouteRun, currentSeconds: number): 
     const consist = trainConsistByRun.value.get(run.key)
     if (!consist?.sizing) return []
     const { modelId, carCount, sizing } = consist
-    const motion = trainMotionByRun.value.get(run.key) ?? buildTrainMotionProfiles([run]).get(run.key)
+    const motion = trainMotionByRun.value.get(run.key) ?? buildTrainMotionProfiles([run], trainFormationLengths.value).get(run.key)
     if (!motion) return []
     const fill = run.color
     const cars: SimulationTrainCar[] = []
+    const reversed = motion.directionSign !== motion.headOffsetSign
+    const leadingIndex = reversed ? carCount - 1 : 0
 
     for (let index = 0; index < carCount; index++) {
         const offset = ((carCount - 1) / 2 - index) * sizing.carPitch
@@ -816,13 +732,15 @@ function buildSimulationTrainCarsForRun(run: RouteRun, currentSeconds: number): 
         const key = JSON.stringify([run.train.id, modelId, index])
         const role: RollingStockCarRole = index === 0 ? 'head' : index === carCount - 1 ? 'tail' : 'middle'
         const bogieOffsets = getRollingStockBogieOffsets(role, modelId).map(value => value * sizing.longitudinalUnitsPerMeter) as [number, number]
-        const position = sampleTrainMotion(motion, currentSeconds, offset, bogieOffsets)
+        const position = sampleTrainMotion(motion, currentSeconds, offset, bogieOffsets, sizing.totalLength / 2)
         cars.push({
             key,
             runKey: run.key,
             modelId,
             role,
             carIndex: index,
+            isLeading: index === leadingIndex,
+            reversed,
             frontBogie: position.frontBogie,
             rearBogie: position.rearBogie,
             x: position.x,
@@ -831,9 +749,9 @@ function buildSimulationTrainCarsForRun(run: RouteRun, currentSeconds: number): 
             length: sizing.carLength,
             width: sizing.carWidth,
             height: sizing.carHeight,
-            fill: index === 0 ? fill : lightenTrainColor(fill, index),
+            fill: index === leadingIndex ? fill : lightenTrainColor(fill, index),
             stroke: '#f8fafc',
-            label: index === 0 ? run.train.trainNumber || run.train.id : '',
+            label: index === leadingIndex ? run.train.trainNumber || run.train.id : '',
         })
     }
 
@@ -858,7 +776,7 @@ function findActiveRunIndex(currentSeconds: number) {
     const runs = routeRuns.value
     if (runs.length === 0) return -1
     if (!isAllTrainPlayback.value) {
-        const visibleRun = selectTrainMotionRuns(runs, currentSeconds)[0]
+        const visibleRun = selectTrainMotionRuns(runs, currentSeconds, trainClearanceEndByRun.value)[0]
         if (visibleRun) return runs.indexOf(visibleRun)
     }
     const inProgress = runs.find((run) => currentSeconds >= run.startSeconds && currentSeconds < run.endSeconds)
@@ -1571,7 +1489,7 @@ function createTrainCarObject(car: SimulationTrainCar): TrainCarObjectEntry | un
     labelElement.className = 'layout3d-label layout3d-label-train'
     const label = new CSS2DObject(labelElement)
     group.add(label)
-    return { group, model, label, labelElement,
+    return { group, model, label, labelElement, cabLights: createTrainCabLights(model),
         frontBogie: model.getObjectByName('bogie-front'), rearBogie: model.getObjectByName('bogie-rear') }
 }
 
@@ -1600,6 +1518,7 @@ function updateTrainCarObject(entry: TrainCarObjectEntry, car: SimulationTrainCa
     entry.group.position.set(position.x, getRailwayDimensions(gauge).railTop, position.z)
     entry.group.rotation.y = -normalizePathAngle(car.angle) * Math.PI / 180
     entry.model.scale.set(length, height, width)
+    entry.cabLights.update(car.isLeading, car.reversed)
     steerBogie(entry.frontBogie, car.frontBogie.angle, car.angle, entry.model.scale)
     steerBogie(entry.rearBogie, car.rearBogie.angle, car.angle, entry.model.scale)
     entry.label.position.set(0, height + gauge * 0.45, 0)
@@ -1615,6 +1534,7 @@ function removeTrainCarObject(key: string) {
     // Instances own transforms and labels; geometries/materials belong to the
     // templates and must survive departures, seeking and later arrivals.
     entry.labelElement.remove()
+    entry.cabLights.dispose()
     entry.group.clear()
     trainCarObjectMap.delete(key)
 }
@@ -1648,13 +1568,13 @@ function updateTrainObjects(currentSeconds?: number) {
     })
 }
 
-function updateTrackOccupancy() {
+function updateTrackOccupancy(currentSeconds = playheadSeconds.value) {
     if (isDisposed || !trackOccupancyOverlay) return
     trackOccupancyOverlay.group.visible = showTrackOccupancy.value
     if (!showTrackOccupancy.value) return
-    const state = trackOccupancyTimeline.value.sample(playheadSeconds.value)
+    const state = trackOccupancyTimeline.value.sample(currentSeconds)
     if (state !== lastTrackOccupancyState) {
-        trackOccupancyOverlay.update(state)
+        trackOccupancyOverlay.update(state, trackOccupancyTimeline.value.sampleHighlights(currentSeconds))
         lastTrackOccupancyState = state
     }
 }
@@ -1786,7 +1706,11 @@ function renderOnce() {
 function rafTick() {
     rafId = null
     if (isDisposed || !renderer) return
-    if (isPlaying.value) updateTrainObjects(props.getPlaybackSeconds())
+    if (isPlaying.value) {
+        const currentSeconds = props.getPlaybackSeconds()
+        updateTrainObjects(currentSeconds)
+        updateTrackOccupancy(currentSeconds)
+    }
     renderOnce()
     ensureRafLoop()
 }
@@ -1834,7 +1758,10 @@ watch(playheadSeconds, () => {
     updateTrackOccupancy()
     if (!isPlaying.value) renderOnce()
 }, { flush: 'post' })
-watch([showTrackOccupancy, trackOccupancyTimeline], updateTrackOccupancy, { flush: 'post' })
+watch([showTrackOccupancy, trackOccupancyTimeline], () => {
+    updateTrackOccupancy()
+    if (!isPlaying.value) renderOnce()
+}, { flush: 'post' })
 
 onMounted(() => {
     nextTick(() => {

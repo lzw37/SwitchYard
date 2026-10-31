@@ -3034,6 +3034,14 @@
         "loadingLayout": "正在加载布置图…",
         "emptyLayout": "暂无布置图数据",
         "loadLayoutFailed": "加载布置图失败",
+        "loadTractionFailed": "部分牵引计算数据加载失败，未取得数据的进路暂按匀速运行，可刷新重试。",
+        "speedSource": "速度依据",
+        "speedSources": {
+            "traction": "牵引计算",
+            "average": "平均速度",
+            "stationary": "停留",
+            "loading": "读取中…"
+        },
         "loadSchemesFailed": "加载车站方案失败",
         "train": "列车",
         "route": "进路",

@@ -1,4 +1,5 @@
 import type { MovementCellOccupation } from './movementCellOccupation'
+import type { SimulationTractionMotion } from './simulationTractionMotion'
 
 export interface StationRouteOption {
     id: string
@@ -67,10 +68,12 @@ export interface RouteRun {
     path: PolylinePath
     nodeIds: string[]
     linkIds: string[]
+    /** Train-head entry/exit on the playback clock; cell occupation has separate intervals. */
     startSeconds: number
     endSeconds: number
     lockSeconds: number
     usesPlanTime: boolean
+    tractionMotion?: SimulationTractionMotion
     absoluteStartSeconds: number
     absoluteEndSeconds: number
     color: string

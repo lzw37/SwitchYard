@@ -13,7 +13,7 @@ export function getRouteRunPhase(run: TimedRouteRun | null, currentSeconds: numb
     if (!run || currentSeconds < run.startSeconds) return 'waiting'
     if (currentSeconds >= run.endSeconds) return 'finished'
     if (isDwellingRoute(run.route.type)) return 'dwelling'
-    if (currentSeconds <= run.startSeconds + run.lockSeconds) return 'locking'
+    if (run.lockSeconds > 0 && currentSeconds <= run.startSeconds + run.lockSeconds) return 'locking'
     return 'moving'
 }
 

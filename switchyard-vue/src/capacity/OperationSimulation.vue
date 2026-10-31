@@ -125,6 +125,7 @@
                     :is-playing="isPlaying"
                     :is-all-train-playback="isAllTrainPlayback"
                     :track-occupancy-timeline="trackOccupancyTimeline"
+                    @playback-end-seconds="handleTrainClearance3D"
                     @render-error="pausePlayback"
                 />
                 <div
@@ -148,11 +149,6 @@
                             :grid-spacing="layoutGridSpacing"
                             :cells="layoutCells"
                             :show-cell-names="showSimulationCellNames"
-                            :highlighted-route-node-ids="highlightedRouteNodeIds"
-                            :highlighted-route-link-ids="highlightedRouteLinkIds"
-                            :highlighted-route-arrow-node-ids="highlightedRouteArrowNodeIds"
-                            :highlighted-route-color="highlightedRouteColor"
-                            :highlighted-route-arrow-visible="highlightedRouteArrowVisible"
                             :highlighted-routes="highlightedRoutes"
                         />
                         <SimulationTrainOverlay
@@ -395,7 +391,7 @@ import TrackOccupancyGantt from './components/TrackOccupancyGantt.vue'
 import { trackOccupancyGanttMetrics, type TrackOccupancyGanttRow } from './components/trackOccupancyGantt'
 import { namedTrackCellNames } from './components/chartRowKinds'
 import { normalizeMovementCellOccupations } from './movementCellOccupation'
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Close, Edit, Plus, Refresh, RefreshLeft, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
@@ -405,10 +401,12 @@ import { useStationSchemeSelection } from './useStationSchemeSelection'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
 import type {
     StationRouteOption, TrainOperationPlanTrain, TrainOperationPlanMovement,
-    Point, PathSegment, PolylinePath, RouteGeometry, RouteRun,
+    RouteGeometry, RouteRun,
 } from './simulationTypes'
 import type { RollingStockModelSelection } from './three/emuModelSelection'
 import { createTrackOccupancyTimeline } from './trackOccupancy'
+import { buildSimulationRouteGeometry } from './simulationRouteGeometry'
+import { useSimulationTraction } from './useSimulationTraction'
 
 import StationLayoutEditor from './components/StationLayoutEditor.vue'
 import { buildPlanarTrainScene, samplePlanarTrainScene } from './simulationTrainMotion'
@@ -468,20 +466,12 @@ interface LayoutCell {
     linkIDList: string
 }
 
-interface RouteHighlight {
-    key: string
-    nodeIds: string[]
-    linkIds: string[]
-    arrowNodeIds: string[]
-    color: string
-    arrowVisible: boolean
-}
-
 interface SimulationTrainCar {
     key: string
     x: number
     y: number
     angle: number
+    headingAngle?: number
     length: number
     width: number
     fill: string
@@ -514,6 +504,7 @@ interface SimulationRow {
     trainName: string
     routeName: string
     timeText: string
+    speedSource: 'traction' | 'average' | 'stationary' | 'loading'
 }
 
 interface GanttTick {
@@ -606,6 +597,14 @@ const stationRouteTimesByKey = ref<Record<string, StationRouteTimeOption[]>>({})
 const trainOperationPlanTrains = ref<TrainOperationPlanTrain[]>([])
 const trainOperationPlanMovements = ref<TrainOperationPlanMovement[]>([])
 const layoutData = ref<Record<string, unknown> | null>(null)
+const simulationTraction = useSimulationTraction(() => ({
+    instanceID: props.selectedInstanceId,
+    stationSchemeID: currentStationSchemeId.value,
+    document: layoutData.value,
+    routes: stationRouteOptions.value,
+    routeIDs: trainOperationPlanMovements.value.map(getMovementRouteID),
+}))
+const { profiles: tractionProfiles, loading: loadingTractionProfiles } = simulationTraction
 const layoutDisplayStyles = ref<Record<string, unknown>>({})
 const layoutCells = ref<LayoutCell[]>([])
 const layoutGridSpacing = ref(20)
@@ -613,10 +612,11 @@ const layoutScaleX = ref(1)
 const layoutScaleY = ref(1)
 const viewToolbarDensity = ref('compact')
 const show3D = ref(false)
+const trainClearance3D = shallowRef<{ runs: RouteRun[]; endSeconds: number } | null>(null)
 const selectedTrainModel = ref<RollingStockModelSelection>('auto')
 const displayRatio3D = ref(1)
 const showLabels3D = ref(true)
-const showTrackOccupancy3D = ref(false)
+const showTrackOccupancy3D = ref(true)
 const showSimulationGrid = ref(false)
 const showSimulationNodes = ref(true)
 const showSimulationCurveArc = ref(true)
@@ -702,6 +702,7 @@ const loadingAnyData = computed(() => (
     loadingStationRoutes.value ||
     loadingStationRouteTimes.value ||
     loadingTrainOperationPlan.value ||
+    loadingTractionProfiles.value ||
     loadingGanttSubTableSettings.value ||
     savingGanttSubTableSettings.value ||
     loadingLayout.value
@@ -737,16 +738,22 @@ const selectedTrainMovements = computed(() => {
         .sort(compareMovements)
 })
 const routeRuns = computed<RouteRun[]>(() => buildRouteRuns())
-const canPlayback = computed(() => routeRuns.value.length > 0 && simulationDurationSeconds.value > 0)
+const canPlayback = computed(() => !loadingTractionProfiles.value && routeRuns.value.length > 0 && simulationDurationSeconds.value > 0)
 const simulationDurationSeconds = computed(() => {
-    return routeRuns.value.reduce((maxSeconds, run) => Math.max(maxSeconds, run.endSeconds), 0)
+    const planAndOccupancyEnd = routeRuns.value.reduce((maxSeconds, run) => {
+        const origin = run.absoluteStartSeconds - run.startSeconds
+        return Math.max(maxSeconds, run.endSeconds, ...getValidCellOccupations(run.movement).map(cell => cell.endSeconds - origin))
+    }, 0)
+    const reported3D = trainClearance3D.value
+    const clearance3D = show3D.value && reported3D?.runs === routeRuns.value ? reported3D.endSeconds : 0
+    return Math.max(planAndOccupancyEnd, planarTrainScene.value.endSeconds, clearance3D)
 })
 const playbackSliderMax = computed(() => Math.max(1, Number(simulationDurationSeconds.value.toFixed(1))))
 const usesPlanTime = computed(() => routeRuns.value.some((run) => run.usesPlanTime))
 const timelineOriginSeconds = computed(() => {
     const timedRuns = routeRuns.value.filter((run) => run.usesPlanTime)
     if (timedRuns.length === 0) return 0
-    return Math.min(...timedRuns.map((run) => run.absoluteStartSeconds))
+    return Math.min(...timedRuns.map((run) => run.absoluteStartSeconds - run.startSeconds))
 })
 const ganttTimelineWidth = computed(() => {
     const duration = Math.max(1, simulationDurationSeconds.value)
@@ -772,11 +779,16 @@ const activeGanttSubTableCells = computed<LayoutCell[]>(() => {
     const selectedCellIds = new Set(activeGanttSubTableCellIds.value)
     return ganttAvailableCells.value.filter((cell) => selectedCellIds.has(cell.id))
 })
-// Occupancy in 3D uses all cells, independent of the selected Gantt sub-table.
+// Both renderers use the original cell times, independent of Gantt clipping/minimum widths.
 const trackOccupancyTimeline = computed(() => createTrackOccupancyTimeline(
-    routeRuns.value.flatMap(run => buildGanttBlocksForRun(run).map(({ cellID, block }) => ({
-        cellID, startSeconds: block.startSeconds, endSeconds: block.endSeconds, color: block.color,
-    }))),
+    routeRuns.value.flatMap(run => {
+        const origin = run.absoluteStartSeconds - run.startSeconds
+        return getValidCellOccupations(run.movement).map(cell => ({
+            cellID: cell.cellID, startSeconds: cell.startSeconds - origin,
+            endSeconds: cell.endSeconds - origin, color: run.color,
+            linkIds: run.linkIds.length ? run.linkIds : undefined,
+        }))
+    }),
     layoutCells.value,
 ))
 const ganttLanes = computed<GanttLane[]>(() => buildGanttLanes())
@@ -818,40 +830,9 @@ const activeRun = computed(() => {
     if (runs.length === 0) return null
     return runs[activeRunIndex.value] || runs[0] || null
 })
-const highlightedRouteRuns = computed(() => activeRunIndices.value
-    .map((index) => routeRuns.value[index] || null)
-    .filter((run): run is RouteRun => run !== null))
-const highlightedRoutes = computed<RouteHighlight[]>((previous) => {
-    const previousByKey = new Map(previous?.map((route) => [route.key, route]))
-    const routesByKey = new Map<string, RouteHighlight>()
-    for (const run of highlightedRouteRuns.value) {
-        // Keep paths ordered and separate so simultaneous routes retain their
-        // own curves, directions and colors. Reuse props when only trains change.
-        const key = JSON.stringify([run.route.id, run.color, run.nodeIds, run.linkIds])
-        if (routesByKey.has(key)) continue
-        routesByKey.set(key, previousByKey.get(key) || {
-            key,
-            nodeIds: [...run.nodeIds],
-            linkIds: [...run.linkIds],
-            arrowNodeIds: [...run.nodeIds],
-            color: run.color,
-            arrowVisible: run.nodeIds.length >= 2,
-        })
-    }
-    const routes = [...routesByKey.values()].sort((left, right) => left.key < right.key ? -1 : left.key > right.key ? 1 : 0)
-    return previous && previous.length === routes.length && routes.every((route, index) => route === previous[index])
-        ? previous
-        : routes
-})
+const highlightedRoutes = computed(() => trackOccupancyTimeline.value.sampleHighlights(playheadSeconds.value))
 const activePhase = computed(() => activeRunPhase.value)
 const activeRouteProgress = computed(() => getActiveRouteProgress(activeRun.value, playheadSeconds.value))
-// Several trains can share a route. Keep unchanged IDs stable so a new train
-// does not redraw the station's tracks, signals and other static SVG elements.
-const highlightedRouteNodeIds = computed<string[]>((previous) => normalizeUniqueStrings(highlightedRouteRuns.value.flatMap((run) => run.nodeIds), previous))
-const highlightedRouteLinkIds = computed<string[]>((previous) => normalizeUniqueStrings(highlightedRouteRuns.value.flatMap((run) => run.linkIds), previous))
-const highlightedRouteArrowNodeIds = highlightedRouteNodeIds
-const highlightedRouteColor = computed(() => activeRun.value?.color || getStationRouteHighlightColor(''))
-const highlightedRouteArrowVisible = computed(() => highlightedRouteArrowNodeIds.value.length >= 2)
 const planarTrainScene = computed(() => buildPlanarTrainScene(routeRuns.value, layoutViewportState.value))
 const simulationScreenTrainCars = computed<SimulationTrainCar[]>(() => show3D.value || !props.active ? [] : buildSimulationTrainCars())
 const simulationLayoutStageStyle = computed(() => {
@@ -933,6 +914,8 @@ const simulationRows = computed<SimulationRow[]>(() => routeRuns.value.map((run,
     trainName: formatTrainLabel(run.train),
     routeName: getRouteDisplayName(run.route),
     timeText: getRunTimeText(run),
+    speedSource: isDwellingRoute(run.route.type) ? 'stationary'
+        : loadingTractionProfiles.value ? 'loading' : run.tractionMotion ? 'traction' : 'average',
 })))
 const currentSimulationRunIndex = computed(getSimulationTableCurrentRunIndex)
 const activeSimulationRunIndices = computed(() => new Set(activeRunIndices.value))
@@ -1597,18 +1580,18 @@ function compareMovements(left: TrainOperationPlanMovement, right: TrainOperatio
     if (Number.isFinite(leftOrder) && Number.isFinite(rightOrder) && leftOrder !== rightOrder) {
         return leftOrder - rightOrder
     }
-    const leftStart = parseOperationPlanTime(left.earliestStartTime)
-    const rightStart = parseOperationPlanTime(right.earliestStartTime)
+    const leftStart = parseOperationPlanSeconds(left.earliestStartTime)
+    const rightStart = parseOperationPlanSeconds(right.earliestStartTime)
     if (leftStart !== null && rightStart !== null && leftStart !== rightStart) return leftStart - rightStart
     return left.movementID.localeCompare(right.movementID, undefined, { numeric: true, sensitivity: 'base' })
 }
 
-function parseOperationPlanTime(value: string) {
+function parseOperationPlanSeconds(value: string) {
     const text = String(value || '').trim()
     if (!text) return null
     let dayOffset = 0
     let timeText = text
-    const dayMatch = text.match(/^D\+(\d+)\s+(.+)$/i)
+    const dayMatch = text.match(/^D([+-]\d+)\s+(.+)$/i)
     if (dayMatch) {
         dayOffset = Number(dayMatch[1])
         timeText = (dayMatch[2] || '').trim()
@@ -1630,18 +1613,18 @@ function parseOperationPlanTime(value: string) {
     ) {
         return null
     }
-    return dayOffset * 24 * 60 + hours * 60 + minutes + seconds / 60
+    return dayOffset * 86400 + hours * 3600 + minutes * 60 + seconds
 }
 
 function formatClockSeconds(totalSeconds: number) {
-    const normalizedSeconds = Math.max(0, Math.round(totalSeconds))
+    const normalizedSeconds = Math.round(totalSeconds)
     const days = Math.floor(normalizedSeconds / 86400)
-    const secondsInDay = normalizedSeconds % 86400
+    const secondsInDay = ((normalizedSeconds % 86400) + 86400) % 86400
     const hours = Math.floor(secondsInDay / 3600)
     const minutes = Math.floor((secondsInDay % 3600) / 60)
     const seconds = secondsInDay % 60
     const timeText = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
-    return days > 0 ? `D+${days} ${timeText}` : timeText
+    return days !== 0 ? `D${days > 0 ? '+' : ''}${days} ${timeText}` : timeText
 }
 
 function formatDurationSeconds(totalSeconds: number) {
@@ -1678,8 +1661,8 @@ function getPlaybackRunSources(): RouteRunSource[] {
 }
 
 function compareRouteRunSources(left: RouteRunSource, right: RouteRunSource) {
-    const leftStart = parseOperationPlanTime(left.movement.earliestStartTime)
-    const rightStart = parseOperationPlanTime(right.movement.earliestStartTime)
+    const leftStart = parseOperationPlanSeconds(left.movement.earliestStartTime)
+    const rightStart = parseOperationPlanSeconds(right.movement.earliestStartTime)
     if (leftStart !== null && rightStart !== null && leftStart !== rightStart) return leftStart - rightStart
     if (leftStart !== null && rightStart === null) return -1
     if (leftStart === null && rightStart !== null) return 1
@@ -1702,31 +1685,32 @@ function buildRouteRuns(): RouteRun[] {
             if (!route) return null
             const geometry = buildRouteGeometry(route)
             if (geometry.path.totalLength <= 0 || geometry.path.segments.length === 0) return null
-            const startMinutes = parseOperationPlanTime(movement.earliestStartTime)
-            const endMinutes = parseOperationPlanTime(movement.latestEndTime)
-            return { movement, train, route, geometry, startMinutes, endMinutes, sourceIndex }
+            const planStartSeconds = parseOperationPlanSeconds(movement.earliestStartTime)
+            const planEndSeconds = parseOperationPlanSeconds(movement.latestEndTime)
+            return { movement, train, route, geometry, planStartSeconds, planEndSeconds, sourceIndex }
         })
         .filter((item): item is {
             movement: TrainOperationPlanMovement
             train: TrainOperationPlanTrain
             route: StationRouteOption
             geometry: RouteGeometry
-            startMinutes: number | null
-            endMinutes: number | null
+            planStartSeconds: number | null
+            planEndSeconds: number | null
             sourceIndex: number
         } => item !== null)
 
     const hasValidPlanTime = (item: (typeof rawRuns)[number]) => (
-        item.startMinutes !== null &&
-        item.endMinutes !== null
+        item.planStartSeconds !== null &&
+        item.planEndSeconds !== null &&
+        item.planEndSeconds >= item.planStartSeconds
     )
-    const playableRuns = isAllTrainPlayback.value
+    const timedRuns = rawRuns.filter(hasValidPlanTime)
+    // Missing times cannot shift other movements away from their actual plan.
+    // Keep synthetic single-train previews only when the whole plan is untimed.
+    const playableRuns = isAllTrainPlayback.value || timedRuns.length > 0
         ? rawRuns.filter(hasValidPlanTime)
         : rawRuns
-    const timedRuns = playableRuns.filter(hasValidPlanTime)
-    const usesTimedPlan = isAllTrainPlayback.value
-        ? playableRuns.length > 0
-        : playableRuns.length > 0 && timedRuns.length === playableRuns.length
+    const usesTimedPlan = timedRuns.length > 0
     const originSeconds = usesTimedPlan
         ? Math.min(...timedRuns.map((item) => getRouteOccupationWindowSeconds(item).startSeconds))
         : 0
@@ -1741,9 +1725,9 @@ function buildRouteRuns(): RouteRun[] {
         let runUsesPlanTime = false
 
         if (usesTimedPlan && hasValidPlanTime(item)) {
-            const occupationWindow = getRouteOccupationWindowSeconds(item)
-            absoluteStartSeconds = occupationWindow.startSeconds
-            absoluteEndSeconds = Math.max(occupationWindow.endSeconds, absoluteStartSeconds + fallbackDuration)
+            // Plan boundaries describe the train head, not the cell occupancy envelope.
+            absoluteStartSeconds = item.planStartSeconds!
+            absoluteEndSeconds = item.planEndSeconds!
             startSeconds = absoluteStartSeconds - originSeconds
             endSeconds = absoluteEndSeconds - originSeconds
             runUsesPlanTime = true
@@ -1763,8 +1747,9 @@ function buildRouteRuns(): RouteRun[] {
             linkIds: item.geometry.linkIds,
             startSeconds,
             endSeconds,
-            lockSeconds: isDwellingRoute(item.route.type) ? 0 : Math.min(lockSeconds, duration * 0.65),
+            lockSeconds: runUsesPlanTime || isDwellingRoute(item.route.type) ? 0 : Math.min(lockSeconds, duration * 0.65),
             usesPlanTime: runUsesPlanTime,
+            tractionMotion: tractionProfiles.value.get(item.route.id),
             absoluteStartSeconds,
             absoluteEndSeconds,
             color: getStationRouteHighlightColor(item.route.type),
@@ -1780,15 +1765,20 @@ function getRouteOccupationWindowSeconds(item: {
     movement: TrainOperationPlanMovement
     train: TrainOperationPlanTrain
     route: StationRouteOption
-    startMinutes: number | null
-    endMinutes: number | null
+    planStartSeconds: number | null
+    planEndSeconds: number | null
 }) {
-    const baseStartSeconds = Number(item.startMinutes || 0) * 60
-    const baseEndSeconds = Number(item.endMinutes || item.startMinutes || 0) * 60
-    const cells = item.movement.cellOccupations || []
+    const baseStartSeconds = item.planStartSeconds ?? 0
+    const baseEndSeconds = item.planEndSeconds ?? item.planStartSeconds ?? 0
+    const cells = getValidCellOccupations(item.movement)
     const startSeconds = Math.min(baseStartSeconds, ...cells.map(cell => cell.startSeconds))
     const endSeconds = Math.max(baseEndSeconds, ...cells.map(cell => cell.endSeconds))
     return { startSeconds, endSeconds }
+}
+
+function getValidCellOccupations(movement: TrainOperationPlanMovement) {
+    return (movement.cellOccupations || []).filter(cell => Number.isFinite(cell.startSeconds)
+        && Number.isFinite(cell.endSeconds) && cell.endSeconds > cell.startSeconds)
 }
 
 function getMovementRouteID(movement: TrainOperationPlanMovement) {
@@ -1816,136 +1806,7 @@ function getFallbackRouteDurationSeconds(movement: TrainOperationPlanMovement, p
 }
 
 function buildRouteGeometry(route: StationRouteOption): RouteGeometry {
-    const linkIds = parseRouteReferenceList(route.linkList)
-    const nodeIds = normalizeUniqueStrings([
-        ...parseRouteReferenceList(route.nodeList),
-        route.startNodeID,
-        route.endNodeID,
-    ])
-    let points = parseRouteReferenceList(route.nodeList)
-        .map((nodeId) => pointFromNodeId(nodeId))
-        .filter((point): point is Point => point !== null)
-
-    if (points.length < 2) {
-        points = buildPointsFromLinks(route, linkIds)
-    }
-    if (points.length < 2) {
-        points = [pointFromNodeId(route.startNodeID), pointFromNodeId(route.endNodeID)]
-            .filter((point): point is Point => point !== null)
-    }
-
-    return {
-        path: buildPolylinePath(points),
-        nodeIds,
-        linkIds,
-    }
-}
-
-function pointFromNodeId(nodeId: string): Point | null {
-    const id = String(nodeId || '').trim()
-    if (!id) return null
-    const node = layoutNodeMap.value.get(id)
-    if (!node) return null
-    return { x: node.x, y: node.y, nodeId: id }
-}
-
-function buildPointsFromLinks(route: StationRouteOption, linkIds: string[]): Point[] {
-    const points: Point[] = []
-    let currentNodeId = route.startNodeID.trim()
-    const startPoint = pointFromNodeId(currentNodeId)
-    if (startPoint) points.push(startPoint)
-
-    linkIds.forEach((linkId) => {
-        const track = layoutTrackMap.value.get(linkId)
-        if (!track) return
-        const endpoints = getTrackEndpoints(track)
-        if (!endpoints) return
-        const [fromPoint, toPoint] = endpoints
-        if (points.length === 0) {
-            if (currentNodeId && currentNodeId === track.toNodeID) {
-                points.push(toPoint, fromPoint)
-                currentNodeId = track.fromNodeID
-            } else {
-                points.push(fromPoint, toPoint)
-                currentNodeId = track.toNodeID
-            }
-            return
-        }
-
-        if (currentNodeId && currentNodeId === track.fromNodeID) {
-            appendDistinctPoint(points, toPoint)
-            currentNodeId = track.toNodeID
-        } else if (currentNodeId && currentNodeId === track.toNodeID) {
-            appendDistinctPoint(points, fromPoint)
-            currentNodeId = track.fromNodeID
-        } else {
-            const last = points[points.length - 1]
-            if (!last) return
-            const fromDistance = getPointDistance(last, fromPoint)
-            const toDistance = getPointDistance(last, toPoint)
-            if (fromDistance <= toDistance) {
-                appendDistinctPoint(points, fromPoint)
-                appendDistinctPoint(points, toPoint)
-                currentNodeId = track.toNodeID
-            } else {
-                appendDistinctPoint(points, toPoint)
-                appendDistinctPoint(points, fromPoint)
-                currentNodeId = track.fromNodeID
-            }
-        }
-    })
-
-    return points
-}
-
-function getTrackEndpoints(track: LayoutTrack): [Point, Point] | null {
-    const fromNode = pointFromNodeId(track.fromNodeID)
-    const toNode = pointFromNodeId(track.toNodeID)
-    const fromPoint = fromNode || { x: track.x1, y: track.y1, nodeId: track.fromNodeID || undefined }
-    const toPoint = toNode || { x: track.x2, y: track.y2, nodeId: track.toNodeID || undefined }
-    if (!Number.isFinite(fromPoint.x) || !Number.isFinite(fromPoint.y) || !Number.isFinite(toPoint.x) || !Number.isFinite(toPoint.y)) {
-        return null
-    }
-    return [fromPoint, toPoint]
-}
-
-function appendDistinctPoint(points: Point[], point: Point) {
-    const previous = points[points.length - 1]
-    if (previous && getPointDistance(previous, point) < 0.001) return
-    points.push(point)
-}
-
-function buildPolylinePath(points: Point[]): PolylinePath {
-    const normalizedPoints: Point[] = []
-    points.forEach((point) => appendDistinctPoint(normalizedPoints, point))
-
-    const segments: PathSegment[] = []
-    let cursor = 0
-    for (let index = 0; index < normalizedPoints.length - 1; index++) {
-        const from = normalizedPoints[index]
-        const to = normalizedPoints[index + 1]
-        if (!from || !to) continue
-        const length = getPointDistance(from, to)
-        if (length <= 0.001) continue
-        segments.push({
-            from,
-            to,
-            length,
-            startDistance: cursor,
-            angle: normalizePathAngle(Math.atan2(to.y - from.y, to.x - from.x) * 180 / Math.PI),
-        })
-        cursor += length
-    }
-
-    return {
-        points: normalizedPoints,
-        segments,
-        totalLength: cursor,
-    }
-}
-
-function getPointDistance(left: Point, right: Point) {
-    return Math.hypot(right.x - left.x, right.y - left.y)
+    return buildSimulationRouteGeometry(route, layoutNodeMap.value, layoutTrackMap.value)
 }
 
 function normalizePathAngle(angle: number) {
@@ -1999,7 +1860,7 @@ function findActiveRunIndex(currentSeconds: number) {
 function syncActiveRunIndex(currentSeconds = playheadSeconds.value) {
     const nextIndex = findActiveRunIndex(currentSeconds)
     if (activeRunIndex.value !== nextIndex) activeRunIndex.value = nextIndex
-    const nextActiveIndices = getHighlightedRouteRunIndices(routeRuns.value, currentSeconds, isAllTrainPlayback.value ? -1 : nextIndex)
+    const nextActiveIndices = getHighlightedRouteRunIndices(routeRuns.value, currentSeconds)
     if (!areNumberArraysEqual(activeRunIndices.value, nextActiveIndices)) activeRunIndices.value = nextActiveIndices
     const nextPhaseByKey = buildRunPhaseMap(currentSeconds)
     if (!areRunPhaseMapsEqual(runPhaseByKey.value, nextPhaseByKey)) runPhaseByKey.value = nextPhaseByKey
@@ -2057,9 +1918,9 @@ function buildSimulationTrainCars(): SimulationTrainCar[] {
             return {
                 ...car,
                 angle: getContinuousTrainCarAngle(car.key, car.angle),
-                fill: car.carIndex === 0 ? fill : lightenTrainColor(fill, car.carIndex),
+                fill: car.isLeading ? fill : lightenTrainColor(fill, car.carIndex),
                 stroke: '#f8fafc',
-                label: car.carIndex === 0 ? train?.trainNumber || car.trainID : '',
+                label: car.isLeading ? train?.trainNumber || car.trainID : '',
             }
         })
     pruneTrainCarAngleMemory(cars)
@@ -2285,6 +2146,7 @@ function clearOperationPlans() {
 }
 
 function clearTrainPlan() {
+    simulationTraction.clear()
     trainPlanLoadVersion++
     loadingTrainOperationPlan.value = false
     trainOperationPlanTrains.value = []
@@ -2295,6 +2157,7 @@ function clearTrainPlan() {
 }
 
 function clearStationRoutes() {
+    simulationTraction.clear()
     stationRouteLoadVersion++
     loadingStationRoutes.value = false
     stationRouteOptions.value = []
@@ -2822,7 +2685,14 @@ async function refreshSimulationData() {
         instanceID !== props.selectedInstanceId || stationSchemeID !== currentStationSchemeId.value ||
         operationPlanID !== currentOperationPlanId.value
     ) return
-    await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings()])
+    await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings(), loadSimulationTraction()])
+}
+
+async function loadSimulationTraction() {
+    await simulationTraction.reload()
+    if (isDisposed || !simulationTraction.error.value) return
+    console.error('Failed to load simulation traction results:', simulationTraction.error.value)
+    ElMessage.warning(t('operationSimulation.loadTractionFailed'))
 }
 
 async function handleStationSchemeChange() {
@@ -2846,11 +2716,16 @@ async function handleOperationPlanChange() {
     clearTrainPlan()
     clearGanttSubTableState()
     await loadTrainOperationPlan()
-    await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings()])
+    await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings(), loadSimulationTraction()])
 }
 
 function handleTrainChange() {
     resetPlayback()
+}
+
+function handleTrainClearance3D(endSeconds: number) {
+    if (!Number.isFinite(endSeconds)) return
+    trainClearance3D.value = { runs: routeRuns.value, endSeconds }
 }
 
 function handlePlaybackModeChange() {
@@ -2919,7 +2794,11 @@ watch(playheadSeconds, () => {
 
 watch(() => props.active, (active) => {
     if (!active) pausePlayback()
-    else void nextTick(fitVisibleLayout)
+    else {
+        void nextTick(fitVisibleLayout)
+        // Traction results may have been recalculated while its tab was open.
+        if (hasScope.value) void loadSimulationTraction()
+    }
 })
 
 watch(show3D, () => {

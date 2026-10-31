@@ -21,6 +21,7 @@ interface TrainCar {
     x: number
     y: number
     angle: number
+    headingAngle?: number
     length: number
     width: number
     fill: string
@@ -197,7 +198,7 @@ function drawHeadlight(ctx: CanvasRenderingContext2D, car: TrainCar, width: numb
     if (x + radius < 0 || y + radius < 0 || x - radius > width || y - radius > height) return
     ctx.save()
     ctx.translate(x, y)
-    ctx.rotate(car.angle * Math.PI / 180)
+    ctx.rotate((car.headingAngle ?? car.angle) * Math.PI / 180)
     ctx.drawImage(headlightTexture, origin, -halfSpread, reach, halfSpread * 2)
     ctx.restore()
 }
@@ -222,9 +223,11 @@ function drawCar(ctx: CanvasRenderingContext2D, car: TrainCar, width: number, he
     ctx.stroke()
     ctx.shadowColor = 'transparent'
     if (car.label) {
+        const headingSign = Math.cos(((car.headingAngle ?? car.angle) - car.angle) * Math.PI / 180) >= 0 ? 1 : -1
+        const cabX = headingSign * (car.length / 2 - 4)
         ctx.beginPath()
-        ctx.moveTo(car.length / 2 - 4, -car.width / 2 + 2)
-        ctx.lineTo(car.length / 2 - 4, car.width / 2 - 2)
+        ctx.moveTo(cabX, -car.width / 2 + 2)
+        ctx.lineTo(cabX, car.width / 2 - 2)
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)'
         ctx.lineWidth = 2
         ctx.lineCap = 'round'

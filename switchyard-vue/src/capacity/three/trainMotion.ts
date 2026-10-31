@@ -1,6 +1,8 @@
 import { isDwellingRoute } from '../simulationDwelling.ts'
 import { sampleTrainPath, sampleTrainPose } from './trainPath.ts'
 import type { TrainPath, TrainPathPoint } from './trainPath.ts'
+import { sampleSimulationTractionProgress, simulationTractionClearanceProgress } from '../simulationTractionMotion.ts'
+import type { SimulationTractionMotion } from '../simulationTractionMotion.ts'
 
 export interface TrainMotionRun {
     key: string
@@ -10,9 +12,11 @@ export interface TrainMotionRun {
     startSeconds: number
     endSeconds: number
     lockSeconds: number
+    usesPlanTime?: boolean
+    tractionMotion?: SimulationTractionMotion
 }
 
-/** Distances refer to the centre of the complete formation, not its leading car. */
+/** Planned movement distances refer to the train head; other poses use the formation centre. */
 export interface TrainMotionProfile {
     run: TrainMotionRun
     path: TrainPath
@@ -20,8 +24,12 @@ export interface TrainMotionProfile {
     endDistance: number
     moveStartSeconds: number
     moveEndSeconds: number
+    /** Physical car-zero axis relative to the current path; it does not change on reversal. */
     directionSign: 1 | -1
     dwelling: boolean
+    headAnchored: boolean
+    /** Active leading end relative to the path, also retained while dwelling. */
+    headOffsetSign: 1 | -1
 }
 
 const EPSILON = 0.000001
@@ -127,7 +135,9 @@ function midpoint(path: TrainPath) {
  * Build once when the plan or layout changes. Every pose is subsequently a pure
  * function of the clock, so seeking, pausing and replaying cannot accumulate lag.
  */
-export function buildTrainMotionProfiles(runs: readonly TrainMotionRun[]): Map<string, TrainMotionProfile> {
+export function buildTrainMotionProfiles(
+    runs: readonly TrainMotionRun[], formationLengthsByTrain?: ReadonlyMap<string, number>,
+): Map<string, TrainMotionProfile> {
     const profiles = new Map<string, TrainMotionProfile>()
     for (const trainRuns of groupedRuns(runs).values()) {
         // An outgoing route can lock before dwelling ends. Its completion still
@@ -160,14 +170,20 @@ export function buildTrainMotionProfiles(runs: readonly TrainMotionRun[]): Map<s
                 const projected = projectPoint(path, midpoint(next.path))
                 if (projected.error <= matchingTolerance(path, next.path)) endDistance = projected.distance
             }
-            // A route's node list may be reversed relative to the preceding
-            // operation. Keep physical carriage identity and cab orientation.
+            // Preserve each physical carriage's axis. Reversing changes which
+            // end leads, not the identity or ordering of the physical carriages.
             let directionSign: 1 | -1 = 1
+            let headOffsetSign: 1 | -1 = 1
             if (previous && connectedToPrevious) {
                 const previousAngle = sampleTrainPath(previous.path, previous.endDistance).angle
                     + (previous.directionSign < 0 ? 180 : 0)
                 const nextAngle = sampleTrainPath(path, startDistance).angle
                 directionSign = Math.cos((nextAngle - previousAngle) * Math.PI / 180) >= 0 ? 1 : -1
+                if (dwelling) {
+                    const previousHeadAngle = sampleTrainPath(previous.path, previous.endDistance).angle
+                        + (previous.headOffsetSign < 0 ? 180 : 0)
+                    headOffsetSign = Math.cos((nextAngle - previousHeadAngle) * Math.PI / 180) >= 0 ? 1 : -1
+                }
             }
             let moveStartSeconds = run.startSeconds + Math.max(0, run.lockSeconds)
             let moveEndSeconds = run.endSeconds
@@ -183,8 +199,86 @@ export function buildTrainMotionProfiles(runs: readonly TrainMotionRun[]): Map<s
             } else {
                 moveStartSeconds = Math.min(moveStartSeconds, moveEndSeconds)
             }
+            let headAnchored = run.usesPlanTime === true && !dwelling
+            if (headAnchored) {
+                // The work plan specifies when the head crosses this route's
+                // own boundaries. Locking and neighbouring dwell operations
+                // must neither delay that motion nor move those boundaries.
+                startDistance = projectPoint(path, sampleTrainPath(run.path, 0)).distance
+                endDistance = projectPoint(path, sampleTrainPath(run.path, run.path.totalLength)).distance
+                moveStartSeconds = run.startSeconds
+                moveEndSeconds = run.endSeconds
+            }
+            const formationLength = formationLengthsByTrain?.get(run.train.id) ?? 0
+            const followsStationStop = previous && (previous.dwelling
+                || ['arr', 'arrival', '接车', '接车进路'].includes(previous.run.route.type.trim().toLowerCase()))
+            if (headAnchored && previous && followsStationStop && Number.isFinite(formationLength) && formationLength > 0) {
+                const previousCenterDistance = previous.endDistance
+                    - (previous.headAnchored ? previous.headOffsetSign * formationLength / 2 : 0)
+                const previousCenter = sampleTrainPath(previous.path, previousCenterDistance)
+                const projectedCenter = projectPoint(path, previousCenter)
+                const pathAngle = sampleTrainPath(path, projectedCenter.distance).angle
+                const previousHeadAngle = previousCenter.angle + (previous.headOffsetSign < 0 ? 180 : 0)
+                const reversing = Math.cos((pathAngle - previousHeadAngle) * Math.PI / 180) < 0
+                const newHeadDistance = projectedCenter.distance + formationLength / 2
+                if (reversing && projectedCenter.error <= matchingTolerance(path, previous.path)
+                    && newHeadDistance <= endDistance + EPSILON) {
+                    // The parked train is already on the departure track. On a
+                    // reversal its opposite end becomes the head in place, even
+                    // if the stored route begins at the old cab's signal.
+                    startDistance = newHeadDistance
+                    const previousCarAngle = previousCenter.angle + (previous.directionSign < 0 ? 180 : 0)
+                    directionSign = Math.cos((pathAngle - previousCarAngle) * Math.PI / 180) >= 0 ? 1 : -1
+                }
+            }
+            if (run.usesPlanTime === true && dwelling) {
+                const priorHead = previous?.headAnchored
+                    ? sampleTrainPath(previous.path, previous.endDistance) : undefined
+                const nextHead = next?.usesPlanTime === true && !isDwellingRoute(next.route.type)
+                    ? sampleTrainPath(next.path, 0) : undefined
+                // Preserve the arrival's parking point. Only use a departure's
+                // entry point when no connected arrival supplies one. Conflicting
+                // plan endpoints never stretch or relocate either movement.
+                const anchor = priorHead && projectPoint(run.path, priorHead).error <= matchingTolerance(run.path, previous!.path)
+                    ? { point: priorHead,
+                        headAngle: priorHead.angle + (previous!.headOffsetSign < 0 ? 180 : 0),
+                        carAngle: priorHead.angle + (previous!.directionSign < 0 ? 180 : 0) }
+                    : nextHead && projectPoint(run.path, nextHead).error <= matchingTolerance(run.path, next!.path)
+                        ? { point: nextHead, headAngle: nextHead.angle, carAngle: nextHead.angle }
+                        : undefined
+                if (anchor) {
+                    // Carriages behind the head can still span the preceding
+                    // route. Reuse its real geometry, including any bends.
+                    if (previous) {
+                        const previousPath = previous.path
+                        if (path.points.every(point => projectPoint(previousPath, point).error
+                            <= matchingTolerance(path, previousPath))) {
+                            // If the stop lies within the arrival path, reuse it
+                            // in the stop's orientation. Appending it at both
+                            // ends would create a folded path after a reversal.
+                            const start = sampleTrainPath(path, 0)
+                            const previousAngle = sampleTrainPath(previous.path,
+                                projectPoint(previous.path, start).distance).angle
+                            path = Math.cos((start.angle - previousAngle) * Math.PI / 180) >= 0
+                                ? previous.path : makePath([...previous.path.points].reverse())
+                        }
+                        path = extendConnectedPath(path, previous.path, 'start')
+                        path = extendConnectedPath(path, previous.path, 'end')
+                    }
+                    if (next) {
+                        path = extendConnectedPath(path, next.path, 'start')
+                        path = extendConnectedPath(path, next.path, 'end')
+                    }
+                    startDistance = projectPoint(path, anchor.point).distance
+                    endDistance = startDistance
+                    const pathAngle = sampleTrainPath(path, startDistance).angle
+                    directionSign = Math.cos((pathAngle - anchor.carAngle) * Math.PI / 180) >= 0 ? 1 : -1
+                    headOffsetSign = Math.cos((pathAngle - anchor.headAngle) * Math.PI / 180) >= 0 ? 1 : -1
+                    headAnchored = true
+                }
+            }
             const profile: TrainMotionProfile = { run, path, startDistance, endDistance,
-                moveStartSeconds, moveEndSeconds, directionSign, dwelling }
+                moveStartSeconds, moveEndSeconds, directionSign, dwelling, headAnchored, headOffsetSign }
             profiles.set(run.key, profile)
             previous = profile
         }
@@ -192,19 +286,51 @@ export function buildTrainMotionProfiles(runs: readonly TrainMotionRun[]): Map<s
     return profiles
 }
 
-/** Keep one continuous visible formation through overlaps and gaps in its work. */
-export function selectTrainMotionRuns<T extends TrainMotionRun>(runs: readonly T[], currentSeconds: number): T[] {
+/** The plan's end is head exit; the formation remains visible until its tail clears. */
+export function getTrainMotionClearanceEndSeconds(
+    profile: TrainMotionProfile,
+    formationLength: number,
+    runs: readonly TrainMotionRun[] = [],
+): number {
+    const { run } = profile
+    const duration = profile.moveEndSeconds - profile.moveStartSeconds
+    const distance = profile.endDistance - profile.startDistance
+    if (run.usesPlanTime !== true || profile.dwelling || duration <= EPSILON || distance <= EPSILON
+        || !Number.isFinite(formationLength) || formationLength <= 0) return run.endSeconds
+    const clearanceProgress = run.tractionMotion
+        ? simulationTractionClearanceProgress(run.tractionMotion, formationLength / distance)
+        : 1 + formationLength / distance
+    const clearanceEnd = profile.moveStartSeconds + duration * clearanceProgress
+    // A following operation takes over the one visible formation. Do not extend
+    // playback for an exit animation that will have already been replaced.
+    const nextStart = Math.min(Infinity, ...runs.filter(next => next.key !== run.key
+        && next.train.id === run.train.id && next.endSeconds > run.endSeconds)
+        .map(next => next.startSeconds))
+    return Math.min(clearanceEnd, Math.max(run.endSeconds, nextStart))
+}
+
+/** Select one formation per active train, including its still-clearing trailing cars. */
+export function selectTrainMotionRuns<T extends TrainMotionRun>(
+    runs: readonly T[], currentSeconds: number, clearanceEnds?: ReadonlyMap<string, number>,
+): T[] {
     const visible: T[] = []
     for (const trainRuns of groupedRuns(runs).values()) {
         const firstStart = Math.min(...trainRuns.map(run => run.startSeconds))
-        const lastEnd = Math.max(...trainRuns.map(run => run.endSeconds))
+        const lastEnd = Math.max(...trainRuns.map(run => clearanceEnds?.get(run.key) ?? run.endSeconds))
         if (currentSeconds < firstStart || currentSeconds >= lastEnd) continue
         const active = trainRuns.filter(run => currentSeconds >= run.startSeconds && currentSeconds < run.endSeconds)
         const dwelling = active.filter(run => isDwellingRoute(run.route.type))
-        const candidates = dwelling.length ? dwelling : active
-        const selected = [...candidates].sort((left, right) => left.endSeconds - right.endSeconds
+        // A scheduled movement has already started even if an adjacent dwell
+        // window overlaps. Do not leave its train parked until that dwell ends.
+        const plannedMoving = active.filter(run => run.usesPlanTime === true && !isDwellingRoute(run.route.type))
+        const candidates = plannedMoving.length ? plannedMoving : dwelling.length ? dwelling : active
+        const selected = [...candidates].sort((left, right) =>
+            (plannedMoving.length ? right.startSeconds - left.startSeconds : 0)
+            || left.endSeconds - right.endSeconds
             || left.startSeconds - right.startSeconds)[0]
-            || [...trainRuns].filter(run => run.endSeconds <= currentSeconds)
+            || [...trainRuns].filter(run => run.endSeconds <= currentSeconds
+                && (currentSeconds < (clearanceEnds?.get(run.key) ?? run.endSeconds)
+                    || trainRuns.every(candidate => candidate.usesPlanTime !== true)))
                 .sort((left, right) => right.endSeconds - left.endSeconds)[0]
         if (selected) visible.push(selected)
     }
@@ -216,16 +342,21 @@ export function sampleTrainMotion(
     currentSeconds: number,
     carOffset: number,
     bogieOffsets: readonly [number, number],
+    formationHeadOffset = 0,
 ) {
     const duration = profile.moveEndSeconds - profile.moveStartSeconds
     const linear = duration > EPSILON
-        ? Math.max(0, Math.min(1, (currentSeconds - profile.moveStartSeconds) / duration))
+        ? Math.max(0, (currentSeconds - profile.moveStartSeconds) / duration)
         : currentSeconds <= profile.moveStartSeconds ? 0 : 1
-    // Zero velocity at both boundaries prevents the train snapping into motion
-    // after a dwell, and brings it smoothly to rest at the common parking point.
-    const progress = linear * linear * (3 - 2 * linear)
-    const centreDistance = profile.dwelling ? profile.startDistance
+    // Both views share the saved time-distance curve. The plan still fixes head
+    // entry/exit; uncalculated routes move uniformly, including untimed previews.
+    const elapsed = profile.run.usesPlanTime === true && !profile.dwelling ? linear : Math.min(1, linear)
+    const progress = !profile.dwelling && profile.run.tractionMotion
+        ? sampleSimulationTractionProgress(profile.run.tractionMotion, elapsed) : elapsed
+    const referenceDistance = profile.dwelling ? profile.startDistance
         : profile.startDistance + (profile.endDistance - profile.startDistance) * progress
+    // A dwelling path may list nodes backwards; preserve its parked head side.
+    const centreDistance = referenceDistance - (profile.headAnchored ? profile.headOffsetSign * formationHeadOffset : 0)
     const sign = profile.directionSign
     const pose = sampleTrainPose(profile.path, centreDistance + sign * carOffset,
         [sign * bogieOffsets[0], sign * bogieOffsets[1]])

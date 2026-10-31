@@ -1,15 +1,19 @@
 import * as THREE from 'three'
 import { getRailwayDimensions } from './railway.ts'
+import { hasTrackOccupancyTransition, type TrackOccupancyHighlight } from '../trackOccupancy.ts'
 
 export interface TrackOccupancyPath {
     id: string
     points: THREE.Vector3[]
     linkId: string
+    transitionLinkIds?: readonly [string, string]
 }
 
 const BAND_COUNT = 4
 
 interface LinkMeshes {
+    linkId: string
+    transitionLinkIds?: readonly [string, string]
     meshes: THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial>[]
     colorKey: string
 }
@@ -98,17 +102,23 @@ export function createTrackOccupancyOverlay(paths: readonly TrackOccupancyPath[]
         mesh.visible = false
         mesh.renderOrder = 2
         group.add(mesh)
-        let entry = links.get(path.linkId)
+        const bindingKey = JSON.stringify([path.linkId, path.transitionLinkIds || null])
+        let entry = links.get(bindingKey)
         if (!entry) {
-            entry = { meshes: [], colorKey: '' }
-            links.set(path.linkId, entry)
+            entry = { linkId: path.linkId, transitionLinkIds: path.transitionLinkIds, meshes: [], colorKey: '' }
+            links.set(bindingKey, entry)
         }
         entry.meshes.push(mesh)
     }
 
-    function update(colorsByLink: ReadonlyMap<string, readonly string[]>) {
-        for (const [linkId, entry] of links) {
-            const colors = Array.from(new Set((colorsByLink.get(linkId) || [])
+    function update(colorsByLink: ReadonlyMap<string, readonly string[]>, highlights?: readonly TrackOccupancyHighlight[]) {
+        for (const entry of links.values()) {
+            const { linkId, transitionLinkIds } = entry
+            const permittedColors = transitionLinkIds && highlights
+                ? highlights.filter(highlight => highlight.linkIds.includes(linkId)
+                    && hasTrackOccupancyTransition(highlight.routeLinkIds, transitionLinkIds)).map(highlight => highlight.color)
+                : colorsByLink.get(linkId) || []
+            const colors = Array.from(new Set(permittedColors
                 .map(color => color.trim()).filter(Boolean))).slice(0, BAND_COUNT)
             const visible = colors.length > 0
             for (const mesh of entry.meshes) mesh.visible = visible

@@ -3034,6 +3034,14 @@
         "loadingLayout": "Loading layout…",
         "emptyLayout": "No layout data",
         "loadLayoutFailed": "Failed to load the layout",
+        "loadTractionFailed": "Some traction results could not be loaded. Routes without data will use constant speed. Refresh to retry.",
+        "speedSource": "Speed basis",
+        "speedSources": {
+            "traction": "Traction",
+            "average": "Average speed",
+            "stationary": "Stationary",
+            "loading": "Loading…"
+        },
         "loadSchemesFailed": "Failed to load station schemes",
         "train": "Train",
         "route": "Route",

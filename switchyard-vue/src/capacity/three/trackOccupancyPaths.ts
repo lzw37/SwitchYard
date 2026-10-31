@@ -90,7 +90,7 @@ export function mapTrackOccupancyPaths(
         const appendSegment = (start: THREE.Vector3, end: THREE.Vector3, linkId: string) => {
             if (start.distanceToSquared(end) === 0) return
             if (!active || active.linkId !== linkId) {
-                active = { id: path.id, linkId, points: [start.clone()] }
+                active = { id: path.id, linkId, transitionLinkIds: binding.linkIds, points: [start.clone()] }
                 result.push(active)
             }
             active.points.push(end.clone())

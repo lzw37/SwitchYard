@@ -168,13 +168,16 @@ const highlightedRouteGroups = computed(() => {
         const arrowNodeIds = Array.isArray(route.arrowNodeIds) && route.arrowNodeIds.length > 0
             ? route.arrowNodeIds : nodeIds;
         const transitionKeySet = new Set();
-        for (let index = 0; index < linkIds.length - 1; index++) {
-            transitionKeySet.add(buildRouteTransitionKey(linkIds[index], linkIds[index + 1]));
+        const transitionLinkIds = route.occupancy && Array.isArray(route.routeLinkIds) ? route.routeLinkIds : linkIds;
+        for (let index = 0; index < transitionLinkIds.length - 1; index++) {
+            transitionKeySet.add(buildRouteTransitionKey(transitionLinkIds[index], transitionLinkIds[index + 1]));
         }
         return {
             key: String(route.key ?? index),
             color: String(route.color || "#ffd600").trim() || "#ffd600",
             nodeIds, linkIds, arrowNodeIds,
+            occupancy: route.occupancy === true,
+            restrictOccupancyTransitions: route.occupancy === true && Array.isArray(route.routeLinkIds),
             arrowVisible: route.arrowVisible !== false,
             nodeIdSet: new Set(nodeIds),
             linkIdSet: new Set(linkIds),
@@ -191,7 +194,18 @@ const routeHighlightNodeRadius = computed(() => Math.max(editorDisplayStyles.val
 const highlightedRouteViews = computed(() => highlightedRouteGroups.value.map((route) => ({
     key: route.key,
     segments: renderedTrackSegments.value.filter((segment) => route.linkIdSet.has(String(segment.line?.id ?? ""))),
-    curves: displayedCurves.value.filter((curve) => isRouteCurveHighlighted(curve, route)),
+    curves: displayedCurves.value.flatMap((curve) => {
+        if (!route.occupancy) return isRouteCurveHighlighted(curve, route) ? [curve] : [];
+        if (route.restrictOccupancyTransitions && !route.transitionKeySet.has(
+            buildRouteTransitionKey(curve.tangentLinkID1, curve.tangentLinkID2)
+        )) return [];
+        // Each tangent belongs to its own Link/circuit. Keep the unoccupied
+        // half dark even when the other half has already been reserved.
+        const first = route.linkIdSet.has(String(curve.tangentLinkID1 ?? ""));
+        const second = route.linkIdSet.has(String(curve.tangentLinkID2 ?? ""));
+        if (!first && !second) return [];
+        return [{ ...curve, occupancyHalf: first && second ? null : first ? "start" : "end" }];
+    }),
     nodes: mapRouteNodesByIds(route.nodeIds),
     arrowView: buildRouteHighlightArrow(mapRouteNodesByIds(route.arrowNodeIds), route.arrowVisible),
     strokeStyle: { stroke: route.color, strokeWidth: routeHighlightStrokeWidth.value },
@@ -6145,7 +6159,10 @@ defineExpose({
                     class="route-highlight-line" :x1="screenX(segment.x1)" :y1="screenY(segment.y1)"
                     :x2="screenX(segment.x2)" :y2="screenY(segment.y2)" :style="route.strokeStyle" />
                 <path v-for="curve in route.curves" :key="`route-curve-${curve.id}`"
-                    class="route-highlight-curve" :d="curvePath(curve)" :style="route.strokeStyle" />
+                    class="route-highlight-curve" :d="curvePath(curve)" :style="route.strokeStyle"
+                    :pathLength="curve.occupancyHalf ? 2 : undefined"
+                    :stroke-dasharray="curve.occupancyHalf ? '1 1' : undefined"
+                    :stroke-dashoffset="curve.occupancyHalf === 'end' ? -1 : undefined" />
                 <circle v-for="node in route.nodes" :key="`route-node-${node.id}`"
                     class="route-highlight-node" :cx="screenX(node.x)" :cy="screenY(node.y)"
                     :r="routeHighlightNodeRadius" :style="route.nodeStyle" />
