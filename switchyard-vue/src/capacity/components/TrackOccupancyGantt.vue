@@ -19,7 +19,9 @@
                 <span class="is-cell"><i aria-hidden="true" />{{ t('capacityGantt.rowKinds.cell') }}</span>
             </div>
         </div>
-        <div ref="viewport" class="track-occupancy-gantt-viewport" @scroll="emit('viewport-scroll', $event)">
+        <div ref="viewport" class="track-occupancy-gantt-viewport" @scroll="emit('viewport-scroll', $event)"
+            @pointerdown.capture="recordSelectionPointer"
+            @click="clearSelectionOnClick" @keydown.esc="clearSelectionOnEscape">
             <div v-if="rows.length === 0" class="track-occupancy-gantt-empty">{{ emptyText }}</div>
             <div v-else class="track-occupancy-gantt-content" :style="contentStyle">
                 <div class="track-occupancy-gantt-axis-row">
@@ -65,13 +67,19 @@
                             :key="block.key"
                             class="track-occupancy-gantt-block"
                             :data-block-key="block.key"
-                            :class="[block.className, { 'is-editable': editable && block.editable !== false, 'is-conflicting': !!block.conflict }]"
+                            :class="[block.className, { 'is-editable': editable && block.editable !== false, 'is-conflicting': !!block.conflict, 'is-selected': trainSelection && !!block.trainID && selectedTrainIDs.includes(block.trainID) }]"
+                            :data-train-id="block.trainID"
                             :style="getBlockStyle(block)"
                             :title="block.conflict ? undefined : block.title"
-                            :tabindex="block.conflict ? 0 : undefined" :aria-label="block.title"
+                            :tabindex="block.conflict || (trainSelection && block.trainID) ? 0 : undefined" :aria-label="block.title"
+                            :role="trainSelection && block.trainID ? 'button' : undefined"
+                            :aria-pressed="trainSelection && block.trainID ? selectedTrainIDs.includes(block.trainID) : undefined"
                             @mouseenter="showConflictInfo($event, row.key, block.key)" @mouseleave="activeConflict = null"
                             @focus="showConflictInfo($event, row.key, block.key)" @blur="activeConflict = null"
                             @pointerdown="startDrag($event, row.key, block, 'move')"
+                            @click.stop="selectBlockTrain($event, block)"
+                            @keydown.enter.stop.prevent="toggleBlockTrain(block)"
+                            @keydown.space.stop.prevent="toggleBlockTrain(block)"
                         >
                             <span
                                 v-if="editable && block.editable !== false && block.startHandle !== false"
@@ -145,6 +153,7 @@ const props = withDefaults(defineProps<{
     startHandleLabel?: string
     endHandleLabel?: string
     highlightedRowKey?: string | null
+    trainSelection?: boolean
 }>(), {
     playheadLeft: null,
     editable: false,
@@ -158,6 +167,7 @@ const props = withDefaults(defineProps<{
     startHandleLabel: '',
     endHandleLabel: '',
     highlightedRowKey: null,
+    trainSelection: false,
 })
 
 const emit = defineEmits<{
@@ -178,6 +188,44 @@ function showConflictInfo(event: Event, rowKey: string, blockKey: string) {
 const scaleX = defineModel<number>('scaleX', { default: 1 })
 const scaleY = defineModel<number>('scaleY', { default: 1 })
 const autoFit = defineModel<boolean>('autoFit', { default: false })
+const selectedTrainIDs = defineModel<string[]>('selectedTrainIds', { default: () => [] })
+let selectionPointer: { x: number; y: number } | null = null
+function recordSelectionPointer(event: PointerEvent) {
+    selectionPointer = { x: event.clientX, y: event.clientY }
+}
+function toggleBlockTrain(block: TrackOccupancyGanttBlock) {
+    if (!props.trainSelection || !block.trainID) return
+    selectedTrainIDs.value = selectedTrainIDs.value.includes(block.trainID)
+        ? selectedTrainIDs.value.filter(id => id !== block.trainID) : [...selectedTrainIDs.value, block.trainID]
+}
+function selectBlockTrain(event: MouseEvent, block: TrackOccupancyGanttBlock) {
+    const pointer = selectionPointer
+    selectionPointer = null
+    if ((event.target as Element).closest('.track-occupancy-gantt-handle')) return
+    if (event.detail && (!pointer || Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 4)) return
+    toggleBlockTrain(block)
+}
+function clearTrainSelection() {
+    if (props.trainSelection) selectedTrainIDs.value = []
+}
+function clearSelectionOnClick(event: MouseEvent) {
+    const pointer = selectionPointer
+    selectionPointer = null
+    if (event.detail && pointer && Math.hypot(event.clientX - pointer.x, event.clientY - pointer.y) > 4) return
+    clearTrainSelection()
+}
+function clearSelectionOnEscape(event: KeyboardEvent) {
+    // During a drag, let the owner's existing Escape handler cancel editing.
+    if (!props.trainSelection || props.controlsDisabled) return
+    event.stopPropagation()
+    clearTrainSelection()
+}
+watch(() => props.rows, rows => {
+    if (!props.trainSelection) return
+    const available = new Set(rows.flatMap(row => row.blocks.map(block => block.trainID)))
+    const next = selectedTrainIDs.value.filter(id => available.has(id))
+    if (next.length !== selectedTrainIDs.value.length) selectedTrainIDs.value = next
+})
 const sliderMinX = ref(0.01), sliderMaxX = ref(10)
 const sliderMinY = ref(0.01), sliderMaxY = ref(4)
 // Extend the manual ranges for fitted charts without moving the slider bounds during a drag.
@@ -329,12 +377,14 @@ function startAnchorDrag(event: PointerEvent, rowKey: string, anchor: TrackOccup
 }
 
 function startDrag(event: PointerEvent, rowKey: string, block: TrackOccupancyGanttBlock, mode: TrackOccupancyGanttDragMode) {
+    selectionPointer = mode === 'move' && event.button === 0 ? { x: event.clientX, y: event.clientY } : null
     if (!props.editable || props.disabled || block.editable === false) return
     emit('drag-start', { event, rowKey, blockKey: block.key, mode })
 }
 </script>
 
 <style scoped>
+.track-occupancy-gantt-block.is-selected { outline: 2px solid #0f172a; outline-offset: 2px; z-index: 2; }
 .track-occupancy-gantt {
     --occupancy-gantt-border: var(--sy-border, #d8e3ef);
     display: flex;

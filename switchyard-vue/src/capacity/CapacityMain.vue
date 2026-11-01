@@ -65,7 +65,7 @@
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.operationPlan')" name="operationPlan">
                     <div v-if="hasSelectedInstance" class="operation-plan-pane">
-                        <OperationPlan :selected-instance-id="selectedInstance || ''" :view-plan-request="viewPlanRequest" :creating-solve-task="!!newSolveTaskRequest" @model-solve="openModelSolving" @view-plan-request-handled="finishViewPlanRequest" />
+                        <OperationPlan :selected-instance-id="selectedInstance || ''" :active="activeTab === 'operationPlan'" :view-plan-request="viewPlanRequest" :creating-solve-task="!!newSolveTaskRequest" @model-solve="openModelSolving" @view-plan-request-handled="finishViewPlanRequest" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>

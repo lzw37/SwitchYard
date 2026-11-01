@@ -230,7 +230,7 @@ const props = withDefaults(defineProps<{
     undoCount?: number
     redoCount?: number
 }>(), { conflictMarkers: () => new Map(), movementConflicts: () => new Map(), tracks: () => [], movements: () => [], routes: () => [], dwellingMovementIDs: () => ({}), pickMode: false, draftPoints: () => [], startMinutes: null, endMinutes: null, loading: false, refreshDisabled: false, emptyText: '', selectionScope: '', editable: true, readOnlyTrainIDs: () => [], undoCount: 0, redoCount: 0 })
-const emit = defineEmits<{ (event: 'refresh'): void; (event: 'edit' | 'align', edit: StationPlanSegmentEdit): void; (event: 'track-edit', edit: StationPlanTrackEdit): void; (event: 'dwelling-edit', target: StationPlanDwellingTarget): void; (event: 'point-pick', point: StationPlanDraftPoint): void; (event: 'pick-cancel'): void; (event: 'undo'): void; (event: 'redo'): void }>()
+const emit = defineEmits<{ (event: 'refresh'): void; (event: 'edit' | 'align', edit: StationPlanSegmentEdit): void; (event: 'track-edit', edit: StationPlanTrackEdit): void; (event: 'dwelling-edit', target: StationPlanDwellingTarget): void; (event: 'point-pick', point: StationPlanDraftPoint): void; (event: 'pick-cancel'): void; (event: 'undo'): void; (event: 'redo'): void; (event: 'selection-change', trainIDs: string[]): void }>()
 const { t } = useI18n()
 const scaleX = defineModel<number>('scaleX', { default: 1 })
 const scaleY = defineModel<number>('scaleY', { default: 1 })
@@ -258,6 +258,7 @@ function terminalColor(train: StationPlanTrain, kind: 'entry' | 'exit') {
     return movementColor(train, train.visits[kind === 'entry' ? 0 : train.visits.length - 1]?.movementID)
 }
 const selectedTrainIDs = ref(new Set<string>())
+watch(() => [...selectedTrainIDs.value], ids => emit('selection-change', ids), { immediate: true })
 const expandedTrackKeys = ref(new Set<string>())
 const displayRows = computed(() => props.rows.flatMap(row =>
     row.kind === 'track' && row.children?.length && (props.pickMode || expandedTrackKeys.value.has(row.key)) ? row.children.map(child => ({ ...child, isTrackNode: true })) : [row]))

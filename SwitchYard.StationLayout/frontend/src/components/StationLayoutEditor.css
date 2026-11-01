@@ -88,6 +88,12 @@
     cursor: crosshair !important;
 }
 
+:global(.station-layout-panning),
+:global(.station-layout-panning *) {
+    cursor: grabbing !important;
+    user-select: none !important;
+}
+
 .selection-box.free-zoom-box {
     stroke-width: 2px;
 }

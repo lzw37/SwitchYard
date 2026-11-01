@@ -3,6 +3,7 @@ import { commitNumber } from '@/utils/numberInput'
 import { computed, nextTick, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage } from 'element-plus'
+import { View } from '@element-plus/icons-vue'
 import type { StationLayoutDocument, StationScheme } from '@switchyard/station-layout'
 import axios from '@/utils/axios'
 import { useCapacityStore } from '@/stores/capacity'
@@ -13,6 +14,7 @@ import { buildTractionOccupancyUpdates, mergeTractionOccupancyTimes } from './tr
 import { switchyardStationLayoutGateway as gateway } from '@/capacity/switchyardStationLayoutGateway'
 import TractionCharts from './TractionCharts.vue'
 import TractionRunSummary from './TractionRunSummary.vue'
+import StationRoutePreview from '@/capacity/components/StationRoutePreview.vue'
 import { calculatedTractionProfile, withDepartureSection, extensionSpeedLimits, tractionModeForRoute, rotatingMassCoefficientFromFactor, summarizeTractionResult, cellTerminalStopTime, cellOccupancyEndTime } from './tractionCalculation'
 import TrainParametersDialog from './TrainParametersDialog.vue'
 import TractionSetsDialog from './TractionSetsDialog.vue'
@@ -22,7 +24,7 @@ import { loadProjectTrains, saveProjectTrains, useProjectTrains, type ProjectTra
 import { prepareTractionParameterTransfers, writeTractionParameterTransfers, type TractionParameterTransferReport } from './tractionParameterTransfer'
 import { createDefaultTrainPresetCatalog, cloneTrainParameters, cloneTrainPresetCatalog, parseTrainPresetCatalog, validateTrainPresetCatalog, type TrainPreset, type TrainPresetCatalog } from './trainPresets'
 import LineParametersDialog from './LineParametersDialog.vue'
-import { buildRouteProfile, type TractionStationRoute } from './routeProfile'
+import { buildRouteProfile, parseRouteIds, type TractionStationRoute } from './routeProfile'
 import { generateBrakingCurve, generateResistanceCurve, defaultTrainParameters, defaultSignalParameters, defaultRunOptions, type TractionRouteProfile, type TractionRunOptions } from './tractionCalculation'
 import { buildTractionApiRequest } from './tractionApi'
 import { applySpeedLimitPoints, pointsFromSegments, setIntervalLimit, validateSpeedLimitPoints, type SpeedLimitPoint } from './speedLimitPoints'
@@ -90,6 +92,7 @@ const lineParametersVisible = ref(false)
 const timingDetailsVisible = ref(false)
 const chartSplitRatio = ref(0.5)
 const showOutsideStation = ref(true)
+const stationLayoutVisible = ref(false)
 const saved = ref(false)
 const workspaceReady = ref(false)
 const workspaceLoading = ref(false)
@@ -109,6 +112,10 @@ let pendingSelection: { routeId: string; continuationId: string; run: TractionRu
 const selectedRoute = computed(() => routes.value.find(item => item.id === selectedRouteId.value))
 const continuations = computed(() => routes.value.filter(item => item.id !== selectedRouteId.value && item.startNodeID === selectedRoute.value?.endNodeID))
 const routeLabel = (item: TractionStationRoute & { description?: string }) => item.description ? `${item.id} · ${item.description}` : item.id
+const previewRouteIDs = computed(() => [selectedRoute.value?.id, continuations.value.find(route => route.id === continuationId.value)?.id]
+    .filter((id): id is string => !!id))
+const previewRoutes = computed(() => routes.value.map(route => ({ id: route.id, name: routeLabel(route),
+    linkIDs: parseRouteIds(route.linkList), nodeIDs: parseRouteIds(route.nodeList), startNodeID: route.startNodeID, endNodeID: route.endNodeID })))
 const routeProfile = computed(() => {
     if (!document.value || !selectedRoute.value || loadingData.value) return null
     const next = continuations.value.find(item => item.id === continuationId.value)
@@ -965,6 +972,8 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
                     <el-option v-for="route in continuations" :key="route.id" :value="route.id" :label="routeLabel(route)" />
                 </el-select></label>
             </div>
+            <el-button size="small" class="station-layout-preview-button" :icon="View" :type="stationLayoutVisible ? 'primary' : 'default'" :plain="stationLayoutVisible"
+                :disabled="!selectedInstanceId || !schemeId || loadingSchemes || loadingData" @click="stationLayoutVisible = !stationLayoutVisible">{{ ui('查看站场图', 'View station layout') }}</el-button>
             <div class="outside-station-toggle">
                 <span>{{ ui('显示站外内容', 'Show outside station') }}</span>
                 <el-switch v-model="showOutsideStation" size="small" :aria-label="ui('显示站外内容', 'Show outside station')" />
@@ -1103,6 +1112,11 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
         <TractionSetsDialog v-model="setsVisible" :sets="calculationSets" :selected-id="selectedSetId" :busy="setBusy" :error="setError" @action="applySetAction" @refresh="openSetManager" />
         <TrainParametersDialog v-model="trainParametersVisible" :catalog="trainCatalog" :saving="savingTrain" :error="trainSaveError" @save="saveTrainCatalog" />
         <LineParametersDialog v-model="lineParametersVisible" :segments="lineParameterRows" v-model:default-limit="defaultLimit" :route-label="selectedRouteLabel" @change="setSegment" @limit-change="setLineSpeedLimit" />
+        <StationRoutePreview v-if="stationLayoutVisible && active !== false && selectedInstanceId && schemeId"
+            :key="JSON.stringify([selectedInstanceId, schemeId])" :instance-id="selectedInstanceId" :station-scheme-id="schemeId"
+            selection-mode="routes" :selected-route-ids="previewRouteIDs" :routes="previewRoutes" :layout-document="document"
+            :layout-pending="loadingSchemes || loadingData" :layout-failed="loadError"
+            @reload-layout="reloadWorkspace" @close="stationLayoutVisible = false" />
     </section>
 </template>
 

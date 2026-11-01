@@ -133,6 +133,12 @@ const translate = createStationLayoutTranslator('zh')
 `readonly=true` 仍允许查看、选择、缩放、加载和导出，但禁止绘图、编辑、导入、保存、方案管理及 DWG 提取。
 只读属性是界面约束，服务端授权仍须独立实现。
 
+底层 `StationLayoutEditor` 默认启用滚轮缩放。宿主使用 `v-model:display-scale-x/y` 同步缩放值，并用 `:zoom-viewport` 指定实际滚动容器；未指定时从 SVG 的祖先中查找可滚动容器。监听绑定在容器捕获阶段，因此仿真列车覆盖层不会截断缩放。通过 `:wheel-zoom-enabled="false"` 可在加载或其他临时状态下禁用；宿主如有自动适应，应在 `wheel-zoom` 事件中退出。表单输入和纯水平滚动保留原行为。组件卸载或容器切换会清理监听。
+
+右键平移同样默认启用，使用同一个 `zoomViewport`。`panEnabled` 控制是否允许开始手势；宿主应在 `pan-start` 事件中退出自动适应。捕获阶段拦截右键按下，防止绘图或选取被误触发；移动与缩放共用视图队列，快速移动只处理最新位置，比例和编辑历史不变。全局鼠标监听处理图外松开，Esc、失焦、加载新图、显示全图和组件卸载会结束手势并清理监听。
+
+宿主也可通过组件 ref 调用 `zoomAtClientPoint(viewport, clientX, clientY, factor, applyScale)`，返回 `Promise<boolean>`。指针采用浏览器客户区坐标，`factor` 为正倍率，`applyScale(x, y)` 同步更新绑定的 `displayScaleX/Y`。方法沿用当前 X/Y 比例、固定指针下的数据点，并在缩小时扩展画布以避免滚动边界偏移；不会修改站场数据或编辑历史。连续调用按序执行；重新加载数据、显示全图、框选缩放或销毁组件会使旧的在途请求失效。独立包回归入口为 `npm run test:pointer-zoom`。
+
 ## 5. Gateway 的完整契约
 
 当前为 **9 个必选方法和 1 个可选方法**，旧说明中的“8 个方法”已经过时。

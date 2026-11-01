@@ -133,6 +133,12 @@ If project and scope both define isolation, use `${projectId}:${scopeId}` as the
 `readonly=true` permits viewing, selection, zoom, loading and export, while disabling drawing, editing, import, save, scheme management and DWG extraction.
 Readonly is a UI constraint; enforce backend authorization independently.
 
+The lower-level `StationLayoutEditor` enables wheel zoom by default. Bind `v-model:display-scale-x/y` to synchronize scales and pass the actual scroll container through `:zoom-viewport`; without it, the editor finds a scrollable SVG ancestor. Capturing on that container includes simulation train overlays. Use `:wheel-zoom-enabled="false"` during loading or other temporary states, and leave automatic fit mode on `wheel-zoom` when applicable. Form inputs and horizontal-only wheel events retain their normal behavior. Unmounting or changing containers removes old listeners.
+
+Right-button panning is also enabled by default and uses the same `zoomViewport`. `panEnabled` controls whether a gesture can begin; leave automatic fit mode on `pan-start`. Capturing the right press prevents accidental drawing or selection. Pan and zoom share a view queue, coalescing rapid moves to the latest position without changing scale or edit history. Global mouse listeners handle release outside the diagram. Escape, blur, loading a new layout, Fit All and unmounting end the gesture and remove its listeners.
+
+Hosts can also call `zoomAtClientPoint(viewport, clientX, clientY, factor, applyScale)` through the component ref, returning `Promise<boolean>`. Supply browser client coordinates and a positive factor; `applyScale(x, y)` synchronously updates the bound `displayScaleX/Y`. The method preserves the current axis ratio and pointer anchor, extending the canvas when shrinking to avoid scroll-boundary drift without editing layout data or history. Calls run in sequence; layout reload, Fit All, rectangle zoom, or destruction invalidate older pending work. Run `npm run test:pointer-zoom` in the standalone package for regression coverage.
+
 ## 5. Complete Gateway contract
 
 The current contract has **9 required methods and 1 optional method**; earlier references to “8 methods” are outdated.

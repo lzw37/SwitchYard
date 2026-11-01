@@ -41,6 +41,7 @@ export interface TrackOccupancyGanttTick {
 
 export interface TrackOccupancyGanttBlock {
     key: string
+    trainID?: string
     left: number
     width: number
     minWidth?: number

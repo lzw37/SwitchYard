@@ -140,8 +140,11 @@
                             class="simulation-station-layer"
                             :class="{ 'is-playing': isPlaying }"
                             readonly
-                            :display-scale-x="layoutScaleX"
-                            :display-scale-y="layoutScaleY"
+                            v-model:display-scale-x="layoutScaleX"
+                            v-model:display-scale-y="layoutScaleY"
+                            :zoom-viewport="layoutViewportRef"
+                            :wheel-zoom-enabled="!loadingLayout && !show3D && active"
+                            :pan-enabled="!loadingLayout && !show3D && active"
                             :display-styles="layoutDisplayStyles"
                             :show-grid="showSimulationGrid"
                             :show-nodes="showSimulationNodes"

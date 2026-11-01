@@ -81,8 +81,9 @@
                     <StationLayoutEditor
                         ref="stationLayoutEditorRef"
                         readonly
-                        :display-scale-x="layoutScaleX"
-                        :display-scale-y="layoutScaleY"
+                        v-model:display-scale-x="layoutScaleX"
+                        v-model:display-scale-y="layoutScaleY"
+                        :zoom-viewport="layoutViewportRef"
                         :display-styles="layoutDisplayStyles"
                         :show-grid="showLayoutGrid"
                         :show-nodes="showLayoutNodes"

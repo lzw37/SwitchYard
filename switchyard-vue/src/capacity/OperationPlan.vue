@@ -753,6 +753,8 @@
                         ref="operationPlanChartGanttRef"
                         v-model:scale-x="operationPlanChartScaleX"
                         v-model:auto-fit="operationPlanChartAutoFit"
+                        v-model:selected-train-ids="occupancySelectedTrainIDs"
+                        train-selection
                         :rows="operationPlanChartDisplayRows"
                         :highlighted-row-key="operationPlanChartTrackTargetCellID || null"
                         :ticks="operationPlanChartDisplayTicks"
@@ -771,7 +773,11 @@
                         @viewport-scroll="scrollOperationPlanChartDrag"
                         @refresh="loadTrainOperationPlan"
                     >
-                        <template #actions><ResourceConflictToggle v-model="showResourceConflicts" /></template>
+                        <template #actions>
+                            <ResourceConflictToggle v-model="showResourceConflicts" />
+                            <ActionButton variant="icon-text" :icon="View" :label="t('stationRoutePreview.open')" :active="stationRoutePreviewVisible"
+                                :disabled="!hasScope" @click="stationRoutePreviewVisible = !stationRoutePreviewVisible" />
+                        </template>
                     </TrackOccupancyGantt>
                 </section>
             </el-tab-pane>
@@ -846,9 +852,12 @@
                         @redo="replayStationPlanAction('redo')"
                         @point-pick="pickStationPlanPoint"
                         @pick-cancel="cancelStationPlanPicking"
+                        @selection-change="stationPlanSelectedTrainIDs = $event"
                     >
                         <template #actions>
                             <ResourceConflictToggle v-model="showResourceConflicts" />
+                            <ActionButton variant="icon-text" :icon="View" :label="t('stationRoutePreview.open')" :active="stationRoutePreviewVisible"
+                                :disabled="!hasScope" @click="stationRoutePreviewVisible = !stationRoutePreviewVisible" />
                             <template v-if="stationPlanPickMode">
                                 <span class="station-plan-pick-status" role="status">{{ stationPlanPickPrompt }}</span>
                                 <ActionButton v-if="!stationPlanRepick" :label="t('stationPlanView.creation.undoPoint')" :disabled="!stationPlanPickedPoints.length" @click="undoStationPlanPickedPoint" />
@@ -1490,8 +1499,11 @@
                                 v-if="routePickerLayoutData"
                                 ref="routePickerLayoutEditorRef"
                                 readonly
-                                :display-scale-x="routePickerLayoutScaleX"
-                                :display-scale-y="routePickerLayoutScaleY"
+                                v-model:display-scale-x="routePickerLayoutScaleX"
+                                v-model:display-scale-y="routePickerLayoutScaleY"
+                                :zoom-viewport="routePickerLayoutViewportRef"
+                                :wheel-zoom-enabled="!loadingRoutePickerLayout"
+                                :pan-enabled="!loadingRoutePickerLayout"
                                 :display-styles="routePickerLayoutDisplayStyles"
                                 :show-grid="routePickerShowGrid"
                                 :show-nodes="routePickerShowNodes"
@@ -1652,6 +1664,11 @@
                 <el-button type="primary" :disabled="!canConfigureStationPlanCharts" :loading="savingStationPlanSettings" @click="saveStationPlanSettings">{{ t(stationPlanSettingsSaveError ? 'operationPlan.stationPlanCharts.retry' : 'stationPlanView.saveSettings') }}</el-button>
             </template>
         </el-dialog>
+        <StationRoutePreview v-if="active && stationRoutePreviewVisible && hasScope && (activeOperationPlanTab === 'stationPlanView' || activeOperationPlanTab === 'trainOperationChart')"
+            :key="operationPlanScopeKey" :instance-id="selectedInstanceId" :station-scheme-id="currentStationSchemeId"
+            :selected-train-ids="activeOperationPlanTab === 'stationPlanView' ? stationPlanSelectedTrainIDs : occupancySelectedTrainIDs"
+            :trains="stationPlanTrains" :movements="stationRoutePreviewMovements" :routes="stationPlanEditRoutes" :cells="stationLayoutCells"
+            @close="stationRoutePreviewVisible = false" />
         <component :is="capacityReportRenderer" v-if="capacityReportRenderJob && capacityReportRenderer"
             ref="capacityReportRendererRef" :job="capacityReportRenderJob" />
     </section>
@@ -1664,6 +1681,7 @@ import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
 import TrackOccupancyGantt from './components/TrackOccupancyGantt.vue'
 import StationPlanView from './components/StationPlanView.vue'
+import StationRoutePreview from './components/StationRoutePreview.vue'
 import ResourceConflictToggle from './components/ResourceConflictToggle.vue'
 import { conflictMovementKey, conflictOccupationKey, findOccupationConflicts, type OccupationConflict, type ResourceConflictMarker } from './operationPlanConflicts'
 import StationPlanCreationDialog from './components/StationPlanCreationDialog.vue'
@@ -1687,7 +1705,7 @@ import { normalizeMovementCellOccupations, type MovementCellOccupation } from '.
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, ref, shallowReactive, shallowRef, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
-import { ArrowDown, ArrowRight, ArrowUp, Check, Close, CopyDocument, Delete, Download, Edit, Filter, List, MagicStick, Plus, Refresh, Search, Setting, UploadFilled } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, ArrowUp, Check, Close, CopyDocument, Delete, Download, Edit, Filter, List, MagicStick, Plus, Refresh, Search, Setting, UploadFilled, View } from '@element-plus/icons-vue'
 import axios from '@/utils/axios'
 import { createClientId } from '@/utils/clientId'
 import { useCapacityStore } from '@/stores/capacity'
@@ -2022,11 +2040,12 @@ const routePickerDefaultTableHeight = 360
 const routePickerMinTableHeight = 160
 const routePickerMinLayoutHeight = 220
 const routePickerSplitterHeight = 10
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     selectedInstanceId: string
+    active?: boolean
     viewPlanRequest?: PlanNavigationRequest | null
     creatingSolveTask?: boolean
-}>()
+}>(), { active: true })
 const emit = defineEmits<{ 'model-solve': [scope: PlanNavigationScope]; 'view-plan-request-handled': [requestId: number] }>()
 
 const { t } = useI18n()
@@ -2237,6 +2256,9 @@ const operationPlanChartGanttRef = ref<InstanceType<typeof TrackOccupancyGantt> 
 const operationPlanChartScaleX = ref(1)
 const operationPlanChartAutoFit = ref(false)
 const showResourceConflicts = ref(true)
+const stationRoutePreviewVisible = ref(false)
+const stationPlanSelectedTrainIDs = ref<string[]>([])
+const occupancySelectedTrainIDs = ref<string[]>([])
 const resourceOccupancyChartCellIDs = ref<string[] | null>(null)
 const operationPlanChartGeometry = ref<{ domain: { start: number; end: number }; pixelsPerMinute: number } | null>(null)
 const operationPlanChartDrag = shallowRef<OperationPlanChartDragState | null>(null)
@@ -2366,6 +2388,7 @@ const operationPlanObjectInlineActive = computed(() => (
 const canRefreshPlanData = computed(() => hasSchemeScope.value && !deletingTrainOperationPlanTrains.value && !savingTrainOperationPlanMovement.value && operationPlanChartDrag.value === null)
 const stationSchemeScopeKey = computed(() => JSON.stringify(getStationSchemeScope()))
 const operationPlanScopeKey = computed(() => JSON.stringify(getOperationPlanScope()))
+watch(operationPlanScopeKey, () => { stationPlanSelectedTrainIDs.value = []; occupancySelectedTrainIDs.value = [] })
 const resourceOccupancyChartScope = computed(() => hasScope.value ? getOperationPlanScope() : null)
 const stationPlanChartSelectionScope = computed(() => JSON.stringify([
     operationPlanScopeKey.value, activeStationPlanChartID.value, stationPlanChartSelectionRevision.value,
@@ -2759,6 +2782,11 @@ const operationPlanConflicts = computed(() => findOccupationConflicts(trainOpera
         cellID: occupation.cellID, startSeconds: occupation.startSeconds, endSeconds: occupation.endSeconds,
     })),
 )))
+const stationRoutePreviewMovements = computed(() => trainOperationPlanMovements.value.map(movement => ({
+    trainID: movement.trainID, movementID: movement.movementID, isDraft: movement.isDraft,
+    routeID: movement.cellOccupations?.[0]?.routeID || resolveStationPlanMovementRouteID(movement.route, movement.routeIDList),
+    cellOccupations: movement.cellOccupations,
+})))
 const stationPlanMovementConflicts = computed(() => {
     const routes = new Map(trainOperationPlanMovements.value.map(movement => {
         const routeID = resolveStationPlanMovementRouteID(movement.route, movement.routeIDList)
@@ -3374,6 +3402,7 @@ function buildOperationPlanChartDisplayRows(sourceRows: OperationPlanChartRow[])
         height: trackOccupancyGanttMetrics.rowHeight + (row.laneCount - 1) * trackOccupancyGanttMetrics.lanePitch,
         blocks: row.bars.map((bar) => ({
             key: bar.key,
+            trainID: bar.trainID,
             left: operationPlanChartTimeToX(getOperationPlanChartDisplayWindow(bar).startMinutes),
             width: operationPlanChartTimeToX(getOperationPlanChartDisplayWindow(bar).endMinutes) - operationPlanChartTimeToX(getOperationPlanChartDisplayWindow(bar).startMinutes),
             top: trackOccupancyGanttMetrics.barInset + bar.lane * trackOccupancyGanttMetrics.lanePitch,

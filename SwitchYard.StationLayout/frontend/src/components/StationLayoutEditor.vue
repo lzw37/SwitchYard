@@ -2,7 +2,7 @@
 import { createStationLayoutTranslator } from "../messages";
 import { remapStationLayoutIds } from "../layoutJson";
 import { getCircularArcBounds } from "../arcBounds";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
 import {
     DEFAULT_BUFFER_STOP_DIRECTION,
     DEFAULT_BUFFER_STOP_TYPE,
@@ -21,6 +21,9 @@ const props = defineProps({
     height: { type: Number, default: 1080 },
     displayScaleX: { type: Number, default: 1 },
     displayScaleY: { type: Number, default: 1 },
+    zoomViewport: { type: Object, default: null },
+    wheelZoomEnabled: { type: Boolean, default: true },
+    panEnabled: { type: Boolean, default: true },
     showCurveArc: { type: Boolean, default: true },
     showNodes: { type: Boolean, default: true },
     showGrid: { type: Boolean, default: true },
@@ -45,6 +48,10 @@ const props = defineProps({
     readonly: { type: Boolean, default: false },
 });
 const emit = defineEmits([
+    "update:displayScaleX",
+    "update:displayScaleY",
+    "wheel-zoom",
+    "pan-start",
     "selected-annotation-change",
     "selected-equipment-change",
     "node-coordinate-focus",
@@ -64,6 +71,15 @@ const freeZoomActive = ref(false);
 const freeZoomBox = ref(null);
 let freeZoomSession = null;
 let freeZoomClickCleanup = null;
+let viewportZoomRevision = 0;
+let pointerZoomQueue = Promise.resolve();
+let pointerZoomAnchor = null;
+let pendingWheelZoom = null;
+let wheelZoomFramePending = false;
+const viewportFrames = new Set();
+let wheelZoomViewport = null;
+let viewportPanSession = null;
+let panContextMenuCleanup = null;
 const freeZoomBoxView = computed(() => {
     if (!freeZoomBox.value) return null;
     const rect = normalizeSelectionBox(freeZoomBox.value);
@@ -547,6 +563,8 @@ function dataY(value) {
 }
 
 function resetCanvasBounds() {
+    finishViewportPan(true);
+    viewportZoomRevision++;
     cancelFreeZoom();
     const bounds = createDefaultCanvasBounds();
     const stepX = canvasStepX();
@@ -678,9 +696,12 @@ function scrollDataRectIntoView(rect, options = {}) {
     return true;
 }
 
+const visibleContentRect = computed(() => buildCanvasContentRect(0, props.actualCoordinatePreview, true));
+
 function getFullViewRect(options = {}) {
     const screenMargin = Math.max(0, toFiniteNumber(options.screenMargin ?? 0));
-    const rect = buildCanvasContentRect(screenMargin, props.actualCoordinatePreview, true);
+    const rect = screenMargin === 0 ? visibleContentRect.value
+        : buildCanvasContentRect(screenMargin, props.actualCoordinatePreview, true);
     return isCanvasContentRectEmpty(rect) ? null : { ...rect };
 }
 
@@ -769,6 +790,8 @@ function measureViewport(viewport, includeScrollbars = true) {
 
 /** Fit the same geometry and viewport in every host, independent of the current zoom or canvas history. */
 function fitFullView(viewport, applyScale) {
+    finishViewportPan(true);
+    viewportZoomRevision++;
     cancelFreeZoom();
     const size = measureViewport(viewport);
     if (!size || typeof applyScale !== "function") return false;
@@ -876,6 +899,8 @@ function cancelFreeZoom(suppressClick = false) {
 }
 
 function toggleFreeZoom(viewport, applyScale) {
+    finishViewportPan(true);
+    viewportZoomRevision++;
     if (freeZoomActive.value) {
         cancelFreeZoom();
         return false;
@@ -955,6 +980,7 @@ function onFreeZoomMouseUp(event) {
 }
 
 async function zoomToDataRect(rect, viewport, applyScale) {
+    viewportZoomRevision++;
     const previousBounds = { ...canvasBounds.value };
     const content = getFullViewRect();
     let size = measureViewport(viewport, false);
@@ -985,6 +1011,308 @@ async function zoomToDataRect(rect, viewport, applyScale) {
     }
     viewport.scrollLeft = screenX(rect.minX);
     viewport.scrollTop = screenY(rect.minY);
+}
+
+/** Multiply both current scales while keeping the data point below the pointer fixed. */
+function zoomAtClientPoint(viewport, clientX, clientY, factor, applyScale) {
+    return zoomAtClientPoints(viewport, [{ clientX, clientY, factor }], applyScale);
+}
+
+function zoomAtClientPoints(viewport, steps, applyScale, panSession = null, panMoveVersion = 0) {
+    const revision = viewportZoomRevision;
+    // Serialize frame batches with pan/API calls, but compose the input within
+    // each frame in data space so it needs only one render and DOM measurement.
+    const operation = pointerZoomQueue.then(async () => {
+        if (revision !== viewportZoomRevision || !svgRef.value || typeof applyScale !== "function" || !steps.length ||
+            steps.some(step => ![step.clientX, step.clientY, step.factor].every(Number.isFinite) || step.factor <= 0)) return false;
+        const size = measureViewport(viewport, false);
+        if (!size) return false;
+        const frame = viewport.getBoundingClientRect();
+        const insideViewport = step => {
+            const x = step.clientX - frame.left - viewport.clientLeft;
+            const y = step.clientY - frame.top - viewport.clientTop;
+            return x >= 0 && y >= 0 && x < viewport.clientWidth && y < viewport.clientHeight;
+        };
+        steps = steps.filter(insideViewport);
+        if (!steps.length) return false;
+        let { clientX, clientY } = steps[0];
+        const currentX = safeDisplayScaleX.value, currentY = safeDisplayScaleY.value;
+        const cached = pointerZoomAnchor;
+        // DOM scroll offsets round to pixels. Keep the same data anchor through
+        // a wheel burst rather than accumulating that rounding at every notch.
+        // Scrolling, moving/resizing the host or changing views invalidates it.
+        const reuseAnchor = cached && cached.viewport === viewport && cached.revision === revision &&
+            cached.clientX === clientX && cached.clientY === clientY && cached.bounds === canvasBounds.value &&
+            cached.scaleX === currentX && cached.scaleY === currentY &&
+            cached.scrollLeft === viewport.scrollLeft && cached.scrollTop === viewport.scrollTop &&
+            cached.left === frame.left && cached.top === frame.top &&
+            cached.width === viewport.clientWidth && cached.height === viewport.clientHeight;
+        let point = reuseAnchor ? cached.point : clientPointToDataPoint(clientX, clientY);
+        if (!point) return false;
+        let scaleX = currentX, scaleY = currentY, changed = false;
+        for (const step of steps) {
+            // The pointer can move within a frame. Advance its data anchor in
+            // the virtual view produced by the preceding step, without rendering.
+            point = { x: point.x + (step.clientX - clientX) / scaleX,
+                y: point.y + (step.clientY - clientY) / scaleY };
+            clientX = step.clientX;
+            clientY = step.clientY;
+            const minimumFactor = Math.min(1, 0.000001 / Math.min(scaleX, scaleY));
+            const maximumFactor = Math.max(1, 1000 / Math.max(scaleX, scaleY));
+            const ratio = Math.max(minimumFactor, Math.min(maximumFactor, step.factor));
+            changed ||= ratio !== 1;
+            scaleX *= ratio;
+            scaleY *= ratio;
+        }
+        if (!changed) return false;
+        cancelFreeZoom();
+        if (!await positionViewportAnchor(viewport, point, clientX, clientY, scaleX, scaleY, revision, applyScale)) return false;
+        // A later drag move may already have been coalesced by the pan frame.
+        // Reapply that last grab after zooming around the earlier wheel pointer.
+        if (panSession && !panSession.cancelled && panSession.revision === revision && panSession.moveVersion !== panMoveVersion) {
+            clientX = panSession.clientX;
+            clientY = panSession.clientY;
+            point = panSession.point;
+            if (!await positionViewportAnchor(viewport, point, clientX, clientY, scaleX, scaleY, revision)) return false;
+            panSession.appliedX = clientX;
+            panSession.appliedY = clientY;
+        }
+        const currentFrame = viewport.getBoundingClientRect();
+        pointerZoomAnchor = { viewport, revision, clientX, clientY, point, bounds: canvasBounds.value,
+            scaleX: safeDisplayScaleX.value, scaleY: safeDisplayScaleY.value,
+            scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop,
+            left: currentFrame.left, top: currentFrame.top, width: viewport.clientWidth, height: viewport.clientHeight };
+        return true;
+    });
+    pointerZoomQueue = operation.catch(() => false);
+    return operation;
+}
+
+async function positionViewportAnchor(viewport, point, clientX, clientY, scaleX, scaleY, revision, applyScale) {
+    const frame = viewport.getBoundingClientRect();
+    const left = point.x - (clientX - frame.left - viewport.clientLeft) / scaleX;
+    const top = point.y - (clientY - frame.top - viewport.clientTop) / scaleY;
+    const marginX = canvasElementScreenMargin / scaleX, marginY = canvasElementScreenMargin / scaleY;
+    const previous = canvasBounds.value;
+    const width = viewport.clientWidth / scaleX, height = viewport.clientHeight / scaleY;
+    // Existing bounds already contain the layout. During pan only scrolling is
+    // needed until an edge is reached; reserve a screen then, not on every move.
+    const content = applyScale ? getFullViewRect() : null;
+    const next = {
+        minX: Math.min(left < previous.minX ? left - Math.max(width, marginX) : previous.minX,
+            content ? content.minX - marginX : previous.minX),
+        minY: Math.min(top < previous.minY ? top - Math.max(height, marginY) : previous.minY,
+            content ? content.minY - marginY : previous.minY),
+        maxX: Math.max(left + width > previous.maxX ? left + width + Math.max(width, marginX) : previous.maxX,
+            content ? content.maxX + marginX : previous.maxX),
+        maxY: Math.max(top + height > previous.maxY ? top + height + Math.max(height, marginY) : previous.maxY,
+            content ? content.maxY + marginY : previous.maxY),
+    };
+    const boundsChanged = Object.keys(next).some(key => next[key] !== previous[key]);
+    if (boundsChanged) canvasBounds.value = next;
+    const appliedBounds = canvasBounds.value;
+    applyScale?.(scaleX, scaleY);
+    if (boundsChanged || applyScale) await nextTick();
+    if (revision !== viewportZoomRevision || !svgRef.value || canvasBounds.value !== appliedBounds) return false;
+    const svgFrame = svgRef.value.getBoundingClientRect();
+    viewport.scrollLeft += svgFrame.left + screenX(point.x) - clientX;
+    viewport.scrollTop += svgFrame.top + screenY(point.y) - clientY;
+    return true;
+}
+
+function startViewportPan(event) {
+    const viewport = wheelZoomViewport;
+    if (event.button !== 2 || (event.buttons & 1) || !props.panEnabled || !viewport || !svgRef.value ||
+        event.target?.closest?.('input, textarea, select, [contenteditable="true"]') || !measureViewport(viewport, false)) return;
+    const frame = viewport.getBoundingClientRect();
+    if (event.clientX < frame.left + viewport.clientLeft || event.clientY < frame.top + viewport.clientTop ||
+        event.clientX >= frame.left + viewport.clientLeft + viewport.clientWidth ||
+        event.clientY >= frame.top + viewport.clientTop + viewport.clientHeight) return;
+    const point = clientPointToDataPoint(event.clientX, event.clientY);
+    if (!point) return;
+    event.preventDefault();
+    event.stopPropagation();
+    finishViewportPan(true);
+    cancelFreeZoom();
+    clearHoveredElement();
+    viewportZoomRevision++;
+    pointerZoomAnchor = null;
+    viewportPanSession = { viewport, point, revision: viewportZoomRevision, clientX: event.clientX, clientY: event.clientY,
+        appliedX: event.clientX, appliedY: event.clientY, moveVersion: 0, pending: false, cancelled: false };
+    viewport.classList.add("station-layout-panning");
+    window.addEventListener("mousemove", moveViewportPan, true);
+    window.addEventListener("mouseup", endViewportPan, true);
+    window.addEventListener("keydown", handleViewportPanKeydown, true);
+    window.addEventListener("blur", handleViewportPanBlur);
+    window.addEventListener("contextmenu", blockPanContextMenu, true);
+    emit("pan-start");
+}
+
+function requestViewportFrame(callback) {
+    const id = window.requestAnimationFrame(() => {
+        viewportFrames.delete(id);
+        callback();
+    });
+    viewportFrames.add(id);
+}
+
+function scheduleViewportPan(session) {
+    if (session.pending || session.cancelled) return;
+    session.pending = true;
+    requestViewportFrame(() => {
+        const operation = pointerZoomQueue.then(async () => {
+            if (session.cancelled || session.revision !== viewportZoomRevision || !svgRef.value) return false;
+            const x = session.clientX, y = session.clientY;
+            const moved = await positionViewportAnchor(session.viewport, session.point, x, y,
+                safeDisplayScaleX.value, safeDisplayScaleY.value, session.revision);
+            session.appliedX = x;
+            session.appliedY = y;
+            return moved;
+        }).finally(() => {
+            session.pending = false;
+            if (!session.cancelled && session.revision === viewportZoomRevision &&
+                (session.appliedX !== session.clientX || session.appliedY !== session.clientY)) scheduleViewportPan(session);
+        });
+        pointerZoomQueue = operation.catch(() => false);
+    });
+}
+
+function moveViewportPan(event) {
+    const session = viewportPanSession;
+    if (!session) return;
+    if (event.buttons !== undefined && !(event.buttons & 2)) { finishViewportPan(true); return; }
+    event.preventDefault();
+    event.stopPropagation();
+    session.clientX = event.clientX;
+    session.clientY = event.clientY;
+    session.moveVersion++;
+    scheduleViewportPan(session);
+}
+
+function endViewportPan(event) {
+    const session = viewportPanSession;
+    if (!session || event.button !== 2) return;
+    event.preventDefault();
+    event.stopPropagation();
+    session.clientX = event.clientX;
+    session.clientY = event.clientY;
+    session.moveVersion++;
+    if (session.clientX !== session.appliedX || session.clientY !== session.appliedY) scheduleViewportPan(session);
+    finishViewportPan(false, true);
+}
+
+function finishViewportPan(cancelPending = false, suppressTrailingMenu = false) {
+    panContextMenuCleanup?.();
+    const session = viewportPanSession;
+    viewportPanSession = null;
+    if (session) {
+        session.viewport.classList.remove("station-layout-panning");
+        if (cancelPending) { session.cancelled = true; viewportZoomRevision++; }
+    }
+    window.removeEventListener("mousemove", moveViewportPan, true);
+    window.removeEventListener("mouseup", endViewportPan, true);
+    window.removeEventListener("keydown", handleViewportPanKeydown, true);
+    window.removeEventListener("blur", handleViewportPanBlur);
+    const removeContextGuard = () => {
+        window.removeEventListener("contextmenu", blockPanContextMenu, true);
+        panContextMenuCleanup = null;
+    };
+    if (session && suppressTrailingMenu) {
+        // Windows dispatches contextmenu after mouseup, possibly outside the
+        // original viewport. Keep the guard through that same input sequence.
+        const timer = setTimeout(removeContextGuard, 0);
+        panContextMenuCleanup = () => { clearTimeout(timer); removeContextGuard(); };
+    } else removeContextGuard();
+}
+
+function handleViewportPanKeydown(event) {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    finishViewportPan(true);
+}
+
+function handleViewportPanBlur() { finishViewportPan(true); }
+
+function blockPanContextMenu(event) {
+    event.preventDefault();
+    event.stopPropagation();
+}
+
+function preventPanContextMenu(event) {
+    if (!props.panEnabled || event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    event.preventDefault();
+    event.stopPropagation();
+}
+
+function findWheelZoomViewport() {
+    if (props.zoomViewport) return props.zoomViewport;
+    let element = svgRef.value?.parentElement;
+    while (element) {
+        const style = element.ownerDocument?.defaultView?.getComputedStyle(element);
+        if (/(auto|scroll)/.test(`${style?.overflowX} ${style?.overflowY}`)) return element;
+        element = element.parentElement;
+    }
+    return svgRef.value?.parentElement || null;
+}
+
+function bindWheelZoomViewport() {
+    const target = findWheelZoomViewport();
+    if (target === wheelZoomViewport) return;
+    if (wheelZoomViewport) {
+        finishViewportPan(true);
+        wheelZoomViewport.removeEventListener("wheel", handleWheelZoom, true);
+        wheelZoomViewport.removeEventListener("mousedown", startViewportPan, true);
+        wheelZoomViewport.removeEventListener("contextmenu", preventPanContextMenu, true);
+        viewportZoomRevision++;
+        pointerZoomAnchor = null;
+        cancelFreeZoom();
+    }
+    wheelZoomViewport = target;
+    wheelZoomViewport?.addEventListener("wheel", handleWheelZoom, { capture: true, passive: false });
+    wheelZoomViewport?.addEventListener("mousedown", startViewportPan, true);
+    wheelZoomViewport?.addEventListener("contextmenu", preventPanContextMenu, true);
+}
+
+function handleWheelZoom(event) {
+    const viewport = wheelZoomViewport;
+    if (!props.wheelZoomEnabled || !viewport || !svgRef.value || event.defaultPrevented ||
+        !Number.isFinite(event.deltaY) || event.deltaY === 0 ||
+        event.target?.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+    if (viewport.clientWidth <= 1 || viewport.clientHeight <= 1) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+    const factor = Math.exp(-Math.max(-480, Math.min(480, pixels)) * 0.0015);
+    // Hosts leave automatic fit before the next render or ResizeObserver callback.
+    emit("wheel-zoom");
+    if (!pendingWheelZoom || pendingWheelZoom.viewport !== viewport || pendingWheelZoom.revision !== viewportZoomRevision) {
+        pendingWheelZoom = { viewport, revision: viewportZoomRevision, steps: [] };
+    }
+    pendingWheelZoom.steps.push({ clientX: event.clientX, clientY: event.clientY, factor });
+    pendingWheelZoom.panSession = viewportPanSession;
+    pendingWheelZoom.panMoveVersion = viewportPanSession?.moveVersion;
+    scheduleWheelZoom();
+}
+
+function scheduleWheelZoom() {
+    if (wheelZoomFramePending) return;
+    wheelZoomFramePending = true;
+    requestViewportFrame(async () => {
+        const batch = pendingWheelZoom;
+        pendingWheelZoom = null;
+        try {
+            if (batch?.revision === viewportZoomRevision) {
+                await zoomAtClientPoints(batch.viewport, batch.steps, (x, y) => {
+                    emit("update:displayScaleX", x);
+                    emit("update:displayScaleY", y);
+                }, batch.panSession, batch.panMoveVersion);
+            }
+        } finally {
+            wheelZoomFramePending = false;
+            if (pendingWheelZoom) scheduleWheelZoom();
+        }
+    });
 }
 
 function onFreeZoomKeydown(event) {
@@ -1214,7 +1542,7 @@ function canHoverElement(kind, id) {
 }
 
 function setHoveredElement(kind, id) {
-    if (freeZoomActive.value) return;
+    if (freeZoomActive.value || viewportPanSession) return;
     if (!canHoverElement(kind, id)) return;
     hoveredElement.value = { kind, id };
 }
@@ -1393,23 +1721,17 @@ const anchorRects = computed(() => {
     return list;
 });
 
-const gridDots = computed(() => {
-    const dots = [];
-    if (!props.showGrid || !grid.visible) return dots;
+const gridPatternId = `station-layout-grid-${useId()}`;
+const gridPattern = computed(() => {
+    if (!props.showGrid || !grid.visible) return null;
     // Keep the grid bounded when fitting very large stations below the manual zoom range.
     const stepX = canvasStepX() * Math.max(1, Math.ceil(8 / (canvasStepX() * safeDisplayScaleX.value)));
     const stepY = canvasStepY() * Math.max(1, Math.ceil(8 / (canvasStepY() * safeDisplayScaleY.value)));
-    const bounds = canvasBounds.value;
-    const startX = alignCanvasMin(bounds.minX, stepX, canvasOriginX());
-    const startY = alignCanvasMin(bounds.minY, stepY, canvasOriginY());
-    const endX = alignCanvasMax(bounds.maxX, stepX, canvasOriginX());
-    const endY = alignCanvasMax(bounds.maxY, stepY, canvasOriginY());
-    for (let x = startX; x <= endX; x += stepX) {
-        for (let y = startY; y <= endY; y += stepY) {
-            dots.push({ x, y });
-        }
-    }
-    return dots;
+    const width = screenDeltaX(stepX), height = screenDeltaY(stepY);
+    // A single tile replaces every grid circle in the scrollable canvas. Put
+    // the dot in its center to avoid clipping it at a pattern tile boundary.
+    return { width, height, x: screenX(canvasOriginX()) % width - width / 2,
+        y: screenY(canvasOriginY()) % height - height / 2 };
 });
 
 function createEmptyCanvasContentRect() {
@@ -1433,8 +1755,9 @@ function includeDataRectInCanvasContentRect(rect, minX, minY, maxX, maxY, screen
     const rectMaxY = Number(maxY);
     if (![rectMinX, rectMinY, rectMaxX, rectMaxY].every(Number.isFinite)) return;
 
-    const marginX = Math.max(0, screenMargin) / safeDisplayScaleX.value;
-    const marginY = Math.max(0, screenMargin) / safeDisplayScaleY.value;
+    // Geometry-only bounds must remain cached when the view scale changes.
+    const marginX = screenMargin > 0 ? screenMargin / safeDisplayScaleX.value : 0;
+    const marginY = screenMargin > 0 ? screenMargin / safeDisplayScaleY.value : 0;
     rect.minX = Math.min(rect.minX, Math.min(rectMinX, rectMaxX) - marginX);
     rect.minY = Math.min(rect.minY, Math.min(rectMinY, rectMaxY) - marginY);
     rect.maxX = Math.max(rect.maxX, Math.max(rectMinX, rectMaxX) + marginX);
@@ -5993,7 +6316,10 @@ function switchBranch(sw, lineVec) {
 
 onMounted(() => {
     svgRef.value?.focus({ preventScroll: true });
+    bindWheelZoomViewport();
 });
+
+watch(() => props.zoomViewport, bindWheelZoomViewport, { flush: "post" });
 
 watch([() => props.readonly, () => props.actualCoordinatePreview], () => {
     if (canvasReadonly.value) {
@@ -6013,6 +6339,16 @@ watch(() => [props.routePickTarget, props.editorState, props.displayScaleX, prop
 });
 
 onBeforeUnmount(() => {
+    finishViewportPan(true);
+    viewportZoomRevision++;
+    pointerZoomAnchor = null;
+    pendingWheelZoom = null;
+    for (const id of viewportFrames) window.cancelAnimationFrame(id);
+    viewportFrames.clear();
+    wheelZoomViewport?.removeEventListener("wheel", handleWheelZoom, true);
+    wheelZoomViewport?.removeEventListener("mousedown", startViewportPan, true);
+    wheelZoomViewport?.removeEventListener("contextmenu", preventPanContextMenu, true);
+    wheelZoomViewport = null;
     cancelFreeZoom();
     cancelInlineRename();
     removeSelectionBoxWindowListeners();
@@ -6071,6 +6407,7 @@ defineExpose({
     clearElements,
     fitFullView,
     toggleFreeZoom,
+    zoomAtClientPoint,
     freeZoomActive,
     getFullViewRect,
     scrollDataRectIntoView,
@@ -6083,9 +6420,14 @@ defineExpose({
         @mousedown.capture="handleInlineRenameOutside($event); focusCanvasForPointer($event)"
         :style="svgStyle" @mousemove="onMouseMove" @mousedown="onMouseDown" @mouseup="onMouseUp"
         @mouseleave="clearHoveredElement()" @keydown="onKeydown" @selectstart.prevent @dragstart.prevent>
-        <g id="grid">
-            <circle v-for="(dot, idx) in gridDots" :key="`g-${idx}`" class="griddot" :cx="screenX(dot.x)"
-                :cy="screenY(dot.y)" r="0.7" />
+        <g v-if="gridPattern" id="grid" pointer-events="none">
+            <defs>
+                <pattern :id="gridPatternId" patternUnits="userSpaceOnUse"
+                    :x="gridPattern.x" :y="gridPattern.y" :width="gridPattern.width" :height="gridPattern.height">
+                    <circle class="griddot" :cx="gridPattern.width / 2" :cy="gridPattern.height / 2" r="0.7" />
+                </pattern>
+            </defs>
+            <rect :width="svgScreenWidth" :height="svgScreenHeight" :fill="`url(#${gridPatternId})`" />
         </g>
 
         <g id="linegroup">

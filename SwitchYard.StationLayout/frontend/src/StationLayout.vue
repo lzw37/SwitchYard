@@ -3485,8 +3485,11 @@ defineExpose({ exportJson, importJson });
             :title="t('stationLayout.coordinates.previewHint')" type="info" :closable="false" show-icon />
         <div class="station-layout-workspace">
             <div v-if="currentStationSchemeId" ref="stationLayoutEditorFrameRef" class="station-layout-editor-frame">
-                <StationLayoutEditor :translate="t" ref="stationLayoutEditorRef" :display-scale-x="layoutScaleX"
-                    :display-scale-y="layoutScaleY" :show-curve-arc="showCurveArc" :show-nodes="showNodes"
+                <StationLayoutEditor :translate="t" ref="stationLayoutEditorRef" v-model:display-scale-x="layoutScaleX"
+                    v-model:display-scale-y="layoutScaleY" :zoom-viewport="stationLayoutEditorFrameRef"
+                    :wheel-zoom-enabled="!loadingData && !importingData && !savingData" @wheel-zoom="cancelLoadedLayoutFit"
+                    :pan-enabled="!loadingData && !importingData && !savingData" @pan-start="cancelLoadedLayoutFit"
+                    :show-curve-arc="showCurveArc" :show-nodes="showNodes"
                     :show-grid="showGrid" :object-snap-distance="objectSnapDistance"
                     :node-merge-tolerance="nodeMergeTolerance"
                     :readonly="props.readonly"
