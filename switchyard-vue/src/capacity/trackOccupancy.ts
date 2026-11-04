@@ -17,10 +17,10 @@ export interface TrackOccupancyTimeline {
     sampleHighlights(seconds: number): TrackOccupancyHighlight[]
 }
 
-function parseLinkIds(value: string): string[] {
+export function parseLinkIds(value: string): string[] {
     const text = String(value || '').trim()
     if (!text) return []
-    let values: unknown[] = text.split(/(?:\s*->\s*)|(?:\s*[,，、\n\r]\s*)|\s+/)
+    let values: unknown[] = text.split(/(?:\s*->\s*)|(?:\s*[,，、;；\n\r]\s*)|\s+/)
     try {
         const parsed: unknown = JSON.parse(text)
         if (Array.isArray(parsed)) values = parsed

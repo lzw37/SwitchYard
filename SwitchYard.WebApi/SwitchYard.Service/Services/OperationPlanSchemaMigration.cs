@@ -14,6 +14,11 @@ public static class OperationPlanSchemaMigration
             ? "CREATE TABLE IF NOT EXISTS capacityschemamigration (Version VARCHAR(100) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, AppliedAtUtc DATETIME NOT NULL)"
             : "CREATE TABLE IF NOT EXISTS capacityschemamigration (Version TEXT PRIMARY KEY, AppliedAtUtc TEXT NOT NULL)");
         TrainTemplateRemovalMigration.Apply(db);
+        if (!Completed(db, "plan-solve-result-key-v1"))
+        {
+            OperationPlanController.EnsureOperationPlanObjectSchema(db);
+            MarkCompleted(db, "plan-solve-result-key-v1");
+        }
         if (Completed(db, "plan-chart-schema-v1")) return;
         OperationPlanController.EnsureSchemaForMigration(db);
         StationLayoutController.EnsureChartSchemaForMigration(db);

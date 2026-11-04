@@ -74,10 +74,13 @@
                         <ModelSolving :selected-instance-id="selectedInstance || ''" :new-task-request="newSolveTaskRequest" @new-task-request-handled="finishNewTaskRequest" @view-plan="openResultPlan" />
                     </div>
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.resultAnalysis')" name="resultAnalysis">
-                    <div class="tab-placeholder">
-                        <el-empty :description="t('capacityMain.placeholders.resultAnalysis')" />
+                <el-tab-pane :label="t('capacityMain.tabs.resultAnalysis')" name="resultAnalysis" lazy>
+                    <div v-if="hasSelectedInstance" class="result-analysis-pane">
+                        <el-config-provider size="small">
+                            <ResultAnalysis :key="selectedInstance || ''" :selected-instance-id="selectedInstance || ''" :active="activeTab === 'resultAnalysis'" />
+                        </el-config-provider>
                     </div>
+                    <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.simulation')" name="simulation">
                     <div v-if="hasSelectedInstance" class="operation-simulation-pane">
@@ -120,6 +123,7 @@ import CalculationParameters from './CalculationParameters.vue'
 import OperationPlan from './OperationPlan.vue'
 import OperationSimulation from './OperationSimulation.vue'
 import ModelSolving from './ModelSolving.vue'
+import ResultAnalysis from './ResultAnalysis.vue'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import CapacityInstanceManager from './CapacityInstanceManager.vue'
 import UserManagement from '@/views/UserManagement.vue'
@@ -263,7 +267,6 @@ onMounted(() => {
 .capacity-tabs :deep(> .el-tabs__content), .capacity-tabs :deep(> .el-tabs__content > .el-tab-pane) { width:100%; min-width:0; min-height:0; overflow:hidden; }
 .capacity-tabs :deep(> .el-tabs__content) { grid-column:1 / -1; grid-row:2; }
 .capacity-tabs :deep(> .el-tabs__content > .el-tab-pane) { height:100%; }
-.station-layout-pane, .traction-pane, .route-design-pane, .calculation-parameters-pane, .operation-plan-pane, .operation-simulation-pane, .model-solving-pane { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; }
-.tab-placeholder { display:flex; height:100%; align-items:center; justify-content:center; }
+.station-layout-pane, .traction-pane, .route-design-pane, .calculation-parameters-pane, .operation-plan-pane, .operation-simulation-pane, .model-solving-pane, .result-analysis-pane { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; }
 @media (max-width:768px) { .capacity-main { padding:8px; } .capacity-tabs-wrapper { column-gap:8px; } }
 </style>

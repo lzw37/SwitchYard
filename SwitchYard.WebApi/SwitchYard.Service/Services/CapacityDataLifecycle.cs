@@ -39,6 +39,10 @@ public static class CapacityDataLifecycle
     public static void DeletePlanChildren(DBConnector db, string instanceID, string stationSchemeID, string operationPlanID) =>
         DeleteRows(db, PlanTables, instanceID, stationSchemeID, operationPlanID);
 
+    // Replacing the trains invalidates calculated analysis but preserves the plan's chart and table settings.
+    public static void DeleteSolveResultData(DBConnector db, string instanceID, string stationSchemeID, string operationPlanID) =>
+        DeleteRows(db, AnalysisTables.Concat(["trainprocesssnapshot", "movement", "train"]), instanceID, stationSchemeID, operationPlanID);
+
     public static void VerifyInstanceDeleted(DBConnector db, string instanceID) =>
         DeleteRows(db, SchemeTables.Concat(TractionProjectTrainSchema.Tables).Concat(new[] { "stationscheme" }), instanceID, verifyOnly: true);
 

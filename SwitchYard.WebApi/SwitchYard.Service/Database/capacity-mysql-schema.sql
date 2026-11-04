@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS `operationplan` (
     `InstanceID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `StationSchemeID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
     `OperationPlanID` VARCHAR(50) COLLATE utf8mb4_bin NULL,
+    `SolveResultKey` VARCHAR(50) NULL,
     `Name` VARCHAR(100) NULL,
     `Description` VARCHAR(500) NULL,
     `SortOrder` INT NULL,

@@ -38,6 +38,7 @@ const props = defineProps({
     routePickTarget: { type: String, default: "" },
     highlightedRoutes: { type: Array, default: () => [] },
     highlightRouteEquipment: { type: Boolean, default: true },
+    switchMarkers: { type: Map, default: null },
     highlightedRouteLinkIds: { type: Array, default: () => [] },
     highlightedRouteNodeIds: { type: Array, default: () => [] },
     highlightedRouteArrowNodeIds: { type: Array, default: () => [] },
@@ -6626,6 +6627,12 @@ defineExpose({
                     class="switchbranch" :x1="switchBranch(sw, lineVec).x1" :y1="switchBranch(sw, lineVec).y1"
                     :x2="switchBranch(sw, lineVec).x2" :y2="switchBranch(sw, lineVec).y2"
                     :style="switchBranchDisplayStyle(sw.id)" />
+                <circle v-if="props.switchMarkers?.has(String(sw.id))" class="switch-marker"
+                    :r="props.switchMarkers.get(String(sw.id)).selected ? 7 : 5.5"
+                    :fill="props.switchMarkers.get(String(sw.id)).color"
+                    :stroke="props.switchMarkers.get(String(sw.id)).selected ? '#fff' : '#182232'" stroke-width="2">
+                    <title>{{ props.switchMarkers.get(String(sw.id)).label }}</title>
+                </circle>
                 <text class="switchname" :class="{ 'name-selected': isSwitchHighlighted(sw.id) }"
                     :data-fit-x="sw.position?.x" :data-fit-y="sw.position?.y"
                     :style="textDisplayStyle('switchName', isSwitchHighlighted(sw.id), elementHighlightColor('switch', sw.id))" x="4" y="-4">

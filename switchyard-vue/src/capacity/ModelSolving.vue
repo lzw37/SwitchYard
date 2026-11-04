@@ -52,14 +52,14 @@
                 <SolverParametersForm v-if="selectedModelId && currentJob" :key="currentJob.jobId" v-model="solverSettings" :solver-name="selectedModelName" :disabled="formLocked" />
                 <div class="configuration-footer"><span class="configuration-hint">{{ !currentJob ? t('modelSolving.workspace.createFirst') : formLocked ? t('modelSolving.workspace.historyHint') : t('modelSolving.workspace.draftHint') }}</span>
                     <ActionButton v-if="!formLocked" :icon="MagicStick" :label="t('modelSolving.actions.generateInput')" :loading="generatingInput" :disabled="!canGenerateInput" @click="generateInput" />
-                    <ActionButton v-if="!formLocked" type="primary" variant="icon-text" :icon="VideoPlay" :label="t('modelSolving.actions.solve')" :loading="submitting" :disabled="!canSubmit" @click="submitJob" />
+                    <ActionButton v-if="currentJob && !isSolveJobActive(currentJob.status)" type="primary" variant="icon-text" :icon="VideoPlay" :label="t(currentJob.status === 'draft' ? 'modelSolving.actions.solve' : 'modelSolving.manager.retry')" :loading="submitting" :disabled="!canSubmit" @click="submitJob" />
                 </div>
             </el-card>
             <el-card class="job-information-card" shadow="never">
                 <template #header><div class="section-heading"><div class="information-heading"><h3>{{ t('modelSolving.workspace.information') }}</h3><el-tag v-if="currentJob" :type="jobTagType(currentJob.status)" size="small">{{ jobStatusText(currentJob) }}</el-tag></div>
                     <div v-if="currentJob" class="job-actions"><ActionButton v-if="currentJob.resultOperationPlanId" type="primary" variant="icon-text" :icon="View" :label="t('modelSolving.manager.viewPlan')" :disabled="creatingTask || managementBusy || !currentJob.stationSchemeId" @click="viewResultPlan" /><ActionButton :icon="Refresh" :label="t('modelSolving.actions.refreshJob')" :loading="pollingJob" :disabled="managementBusy" @click="refreshCurrentJob()" />
                         <el-button v-if="isSolveJobActive(currentJob.status)" type="warning" plain size="small" :disabled="managementBusy || currentJob.status === 'cancelling'" @click="manageJob('cancel')">{{ t('modelSolving.manager.cancel') }}</el-button>
-                        <template v-else-if="currentJob.status !== 'draft'"><el-button size="small" :disabled="managementBusy" @click="manageJob('retry')">{{ t('modelSolving.manager.retry') }}</el-button><el-button type="danger" plain size="small" :disabled="managementBusy" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button></template><el-button v-if="currentJob.status === 'draft'" type="danger" plain size="small" :disabled="managementBusy || submitting" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button>
+                        <el-button v-else type="danger" plain size="small" :disabled="managementBusy || submitting" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button>
                     </div></div></template>
                 <template v-if="currentJob"><div class="job-progress-row"><el-tooltip :content="t('modelSolving.progress.estimateHint')"><span class="job-progress-label">{{ t('modelSolving.progress.estimate') }}</span></el-tooltip><el-progress class="job-progress-track" :percentage="currentTiming?.percentage || 0" :stroke-width="4" :show-text="false" :status="currentJob.status === 'failed' ? 'exception' : currentJob.status === 'completed' ? 'success' : undefined" /><strong class="job-progress-percent">{{ currentTiming?.percentage || 0 }}%</strong><span v-if="currentTiming?.timeLimitSeconds" class="job-duration">{{ t('modelSolving.progress.budget', { elapsed: currentTiming.elapsedSeconds, limit: currentTiming.timeLimitSeconds }) }}</span></div><p v-if="currentJob.progressMessage" class="job-progress-message">{{ currentJob.progressMessage }}</p>
                     <el-alert v-if="isSolveJobWaitingForAgent(currentJob)" class="recovery-alert" :title="t('modelSolving.recovery.title')" :description="t(currentJob.status === 'cancelling' ? 'modelSolving.recovery.cancelHint' : 'modelSolving.recovery.hint')" type="warning" :closable="false" show-icon />
@@ -72,7 +72,7 @@
             <el-card class="data-card" shadow="never"><el-tabs v-model="activeDataTab" class="data-tabs">
                 <el-tab-pane :label="t('modelSolving.sections.input')" name="request"><div class="data-heading"><span>{{ formLocked ? t('modelSolving.workspace.originalRequest') : t('modelSolving.hints.editableJson') }}</span><el-button v-if="!formLocked" size="small" :icon="Edit" :disabled="!selectedInstanceId || generatingInput || submitting" @click="openInputEditor">{{ t('modelSolving.workspace.editInput') }}</el-button><el-button v-else-if="requestLoadError" size="small" :icon="Refresh" @click="loadJobInput(selectedJobId)">{{ t('modelSolving.workspace.reloadInput') }}</el-button></div><el-alert v-if="requestLoadError" :title="requestLoadError" type="error" :closable="false" show-icon /><JsonViewer :source="formLocked ? jobInputJson : inputJson" :loading="loadingJobInput || generatingInput" :empty-text="t('modelSolving.placeholders.input')" /></el-tab-pane>
                 <el-tab-pane :label="t('modelSolving.sections.result')" name="result"><div class="data-heading"><span>{{ resultSummary || t('modelSolving.placeholders.result') }}</span><ActionButton :icon="Download" :label="t('modelSolving.actions.downloadResult')" :disabled="!currentJob?.result" @click="downloadResult" /></div><JsonViewer :source="resultJson" :empty-text="t('modelSolving.placeholders.result')" /></el-tab-pane>
-                <el-tab-pane :label="t('modelSolving.logs.title')" name="logs" lazy><SolveJobLogs :job-id="currentJob?.jobId || ''" :instance-id="selectedInstanceId" :name="currentJob?.name" :status="currentJob?.status" :enabled="activeDataTab === 'logs'" /></el-tab-pane>
+                <el-tab-pane :label="t('modelSolving.logs.title')" name="logs" lazy><SolveJobLogs :key="currentJob?.submittedAt" :job-id="currentJob?.jobId || ''" :instance-id="selectedInstanceId" :name="currentJob?.name" :status="currentJob?.status" :enabled="activeDataTab === 'logs'" /></el-tab-pane>
             </el-tabs></el-card>
         </main>
         <el-dialog v-model="agentManagerVisible" :title="t('modelSolving.sections.connections')" width="min(1120px, 94vw)"><div class="agent-dialog-heading"><el-tag :type="connectedAgents.length ? 'success' : 'info'">{{ t('modelSolving.connection.onlineCount', { count: connectedAgents.length }) }}</el-tag><ActionButton :icon="Refresh" :loading="loadingAgents" :label="t('modelSolving.actions.refreshConnections')" @click="loadAgents(false)" /></div>
@@ -198,6 +198,7 @@ import { SolveDraftSaveQueue } from './solveDraftSaveQueue'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useAuthStore } from '@/stores/auth'
 import { useCapacityStore } from '@/stores/capacity'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -259,6 +260,7 @@ const { t } = useI18n()
 const stationSchemes = ref<StationScheme[]>([])
 const operationPlans = ref<OperationPlan[]>([])
 const agents = ref<CapacityAgent[]>([])
+const authStore = useAuthStore()
 const capacityStore = useCapacityStore()
 const stationSchemeId = ref(capacityStore.stationSchemeId(props.selectedInstanceId))
 const operationPlanId = ref('')
@@ -320,14 +322,15 @@ const canGenerateInput = computed(() =>
     Boolean(!formLocked.value && !submitting.value && props.selectedInstanceId && stationSchemeId.value && operationPlanId.value),
 )
 const canSubmit = computed(() => {
+    const job = currentJob.value
     return Boolean(
-        !formLocked.value && props.selectedInstanceId &&
+        job && job.instanceId === props.selectedInstanceId && !isSolveJobActive(job.status) &&
+        (job.status !== 'draft' || (!formLocked.value && inputJson.value.trim())) &&
         selectedAgent.value?.isConnected &&
-        selectedAgent.value?.canUse &&
+        (selectedAgent.value?.canUse || (job.status !== 'draft' && authStore.isAdmin && job.requestedBy !== authStore.username)) &&
         selectedAgent.value?.isAvailable &&
         selectedModelId.value &&
-        inputJson.value.trim() &&
-        !submitting.value,
+        !submitting.value && !creatingTask.value && !managementBusy.value,
     )
 })
 const resultJson = computed(() =>
@@ -548,24 +551,33 @@ async function generateInput() {
 }
 
 async function submitJob() {
-    if (!canSubmit.value || !currentJob.value || currentJob.value.status !== 'draft') return
+    if (!canSubmit.value || !currentJob.value) return
+    const job = currentJob.value
+    const isDraft = job.status === 'draft'
     const id = selectedJobId.value
     const version = instanceVersion
     submitting.value = true
     try {
-        await flushDraft(id)
+        if (isDraft) await flushDraft(id)
         if (!isCurrentInstance(version) || selectedJobId.value !== id) return
         const { data } = await axios.post<SolveJob>('/api/capacity-agents/jobs/' + encodeURIComponent(id) + '/start', {
-            revision: draftQueue.revision(id, currentJob.value.revision),
+            revision: isDraft ? draftQueue.revision(id, job.revision) : job.revision,
         })
         if (!isCurrentInstance(version) || selectedJobId.value !== id) return
         jobRequestVersion++
+        pollingJob.value = false
         draftReady.value = false; draftQueue.forget(id)
-        currentJob.value = data; jobInputJson.value = inputJson.value
+        currentJob.value = data
+        if (isDraft) jobInputJson.value = inputJson.value
         syncJobFields(data); draftMode.value = false
         void jobManager.value?.revealJob(); void loadAgents(true)
-        ElMessage.success(t('modelSolving.messages.jobSubmitted'))
-    } catch (error) { if (isCurrentInstance(version)) ElMessage.error(apiErrorMessage(error, t('modelSolving.messages.submitFailed'))) }
+        ElMessage.success(t(isDraft ? 'modelSolving.messages.jobSubmitted' : 'modelSolving.manager.retrySuccess'))
+    } catch (error) {
+        if (isCurrentInstance(version) && selectedJobId.value === id) {
+            ElMessage.error(apiErrorMessage(error, t('modelSolving.messages.submitFailed')))
+            if (!isDraft) await refreshCurrentJob()
+        }
+    }
     finally { submitting.value = false }
 }
 
@@ -580,12 +592,7 @@ async function refreshCurrentJob(silent = false) {
         if (response.data.instanceId !== props.selectedInstanceId) return
         if (response.data.revision < (currentJob.value?.revision ?? 0)) return
         const previousStatus = currentJob.value?.status
-        const previousPlanId = currentJob.value?.resultOperationPlanId
         currentJob.value = response.data
-        if (response.data.resultOperationPlanId && response.data.resultOperationPlanId !== previousPlanId && response.data.stationSchemeId) {
-            capacityStore.notifyOperationPlanSaved({ instanceID: props.selectedInstanceId, stationSchemeID: response.data.stationSchemeId, operationPlanID: response.data.resultOperationPlanId })
-            void loadOperationPlans()
-        }
         if (!previousStatus) syncJobFields(response.data)
         if (previousStatus && previousStatus !== response.data.status && response.data.status === 'completed') {
             ElMessage.success(t('modelSolving.messages.jobCompleted'))
@@ -636,16 +643,14 @@ async function loadJobInput(jobId: string) {
     } finally { if (version === inputLoadVersion) loadingJobInput.value = false }
 }
 
-async function manageJob(action: 'cancel' | 'retry' | 'delete', job = currentJob.value) {
-    if (!job || managementBusy.value || job.instanceId !== props.selectedInstanceId) return
+async function manageJob(action: 'cancel' | 'delete', job = currentJob.value) {
+    if (!job || managementBusy.value || submitting.value || job.instanceId !== props.selectedInstanceId) return
     const instanceRequestVersion = instanceVersion
     managementBusy.value = true
     try {
-        if (action !== 'retry') {
-            try {
-                await ElMessageBox.confirm(t(`modelSolving.manager.${action}Confirm`, { id: job.jobId }), t(`modelSolving.manager.${action}`), { type: 'warning' })
-            } catch { return }
-        }
+        try {
+            await ElMessageBox.confirm(t(`modelSolving.manager.${action}Confirm`, { id: job.jobId }), t(`modelSolving.manager.${action}`), { type: 'warning' })
+        } catch { return }
         if (!isCurrentInstance(instanceRequestVersion)) return
         jobRequestVersion++
         pollingJob.value = false
@@ -663,10 +668,8 @@ async function manageJob(action: 'cancel' | 'retry' | 'delete', job = currentJob
             if (!isCurrentInstance(instanceRequestVersion)) return
             if (selectedJobId.value === job.jobId) {
                 jobRequestVersion++
-                selectedJobId.value = response.data.jobId
                 currentJob.value = response.data
                 syncJobFields(response.data)
-                if (action === 'retry') void loadJobInput(response.data.jobId)
             }
         }
         ElMessage.success(t(`modelSolving.manager.${action}Success`))
@@ -844,6 +847,14 @@ function apiErrorMessage(error: any, fallback: string) {
     return fallback
 }
 
+watch(currentJob, (job, previous) => {
+    if (!job?.resultOperationPlanId || !job.stationSchemeId || job.instanceId !== props.selectedInstanceId) return
+    if (job.resultOperationPlanId !== previous?.resultOperationPlanId ||
+        (job.status === 'completed' && job.completedAt !== previous?.completedAt)) {
+        capacityStore.notifyOperationPlanSaved({ instanceID: props.selectedInstanceId, stationSchemeID: job.stationSchemeId, operationPlanID: job.resultOperationPlanId })
+        void loadOperationPlans()
+    }
+})
 watch(() => props.selectedInstanceId, () => {
     instanceVersion++
     jobRequestVersion++

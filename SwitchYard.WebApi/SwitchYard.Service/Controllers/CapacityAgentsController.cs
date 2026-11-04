@@ -321,7 +321,7 @@ public sealed class CapacityAgentsController : ControllerBase
     {
         var access = CheckJobAccess(jobId);
         if (access != null) return access;
-        var (job, error) = await _jobs.RetryAsync(jobId, cancellationToken);
+        var (job, error) = await _jobs.RetryAsync(jobId, cancellationToken, IsAdmin());
         if (job == null) return Conflict(new { message = error });
         if (error != null) return StatusCode(503, job);
         return AcceptedAtAction(nameof(GetJob), new { jobId = job.JobId }, job);

@@ -11,6 +11,7 @@ export interface RouteOccupancyUpdate {
 export const useCapacityStore = defineStore('capacity', {
     state: () => ({
         stationSchemeIdsByInstance: {} as Record<string, string>,
+        utilizationColorScale: { left: { position: 0, percent: 0 }, right: { position: 100, percent: 100 } },
         calculationParameterSetIdsByScope: {} as Record<string, Record<string, string>>,
         routeOccupancyUpdate: null as RouteOccupancyUpdate | null,
         operationPlanUpdate: null as { instanceID: string; stationSchemeID: string; operationPlanID: string; revision: number } | null,

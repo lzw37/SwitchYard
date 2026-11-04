@@ -106,7 +106,7 @@ A local workspace may also contain `CellOccupancy/`, `PyStationCapacity/`, cache
 
 | Area | Current behavior | Practical guidance |
 | --- | --- | --- |
-| Separate capacity results tab | Placeholder | Use the implemented analysis within the operation plan workspace |
+| Separate capacity results tab | Live analysis of saved plans | Inspect train counts, route use, resource utilization and bottlenecks, or compare plans within one instance |
 | Traction calculation | Integrated calculation and relational storage | Supports arrival, departure, through and shunting; through combines entry braking distance and the first departure section. See [capacity analysis](04-capacity.md#traction-calculation) for usage and model limits |
 | Initial process plan | Validates each train's events and resource continuity, without cross-train conflict optimization | Inspect occupancy and run solving after generation |
 | Model compatibility | Current station model is `2.5.0`; ordinary-train input requires at least `2.4.0`, and process references require `2.5.0` | Deploy the current API together with the current Agent and its Solver library |

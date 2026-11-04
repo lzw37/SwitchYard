@@ -238,3 +238,27 @@ test('2D editor draws only occupied links and turnout halves without nodes or wh
     assert.equal(nodesWithClass(normal, 'route-highlight-node').length, 3)
     assert.equal(nodesWithClass(normal, 'route-highlight-arrow').length, 1)
 })
+
+test('switch markers use exact equipment IDs and only appear when the caller enables the layer', t => {
+    const defaults = Object.fromEntries(Object.entries(component.props).map(([key, spec]) => [
+        key, typeof spec.default === 'function' && spec.type !== Function ? spec.default() : spec.default,
+    ]))
+    const props = vue.reactive({ ...defaults, readonly: true })
+    const scope = vue.effectScope()
+    t.after(() => scope.stop())
+    const state = scope.run(() => component.setup(props, { expose() {}, emit() {} }))
+    state.loadDataFromJson({ switches: [
+        { id: 'S1', position: { x: 10, y: 12 }, branchVectorList: [] },
+        { id: 'S2', position: { x: 80, y: 35 }, branchVectorList: [] },
+    ] })
+    const draw = () => nodesWithClass(render({}, [], props, vue.proxyRefs(state), {}, {}), 'switch-marker')
+    assert.equal(draw().length, 0)
+    props.switchMarkers = new Map([['S2', { color: '#f25b4f', label: 'S2 · 100%', selected: true }]])
+    const [marker] = draw()
+    assert.equal(draw().length, 1)
+    assert.equal(marker.props.fill, '#f25b4f')
+    assert.equal(marker.children[0].children, 'S2 · 100%')
+    assert.equal(marker.props.r, 7)
+    props.switchMarkers = null
+    assert.equal(draw().length, 0)
+})

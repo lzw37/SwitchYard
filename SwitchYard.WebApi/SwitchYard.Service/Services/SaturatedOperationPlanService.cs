@@ -34,7 +34,9 @@ public sealed partial class SaturatedOperationPlanService
         JsonElement resultElement,
         string jobId,
         string? taskName = null,
-        JsonElement? inputElement = null)
+        JsonElement? inputElement = null,
+        StoredCapacitySolveJob? previousRun = null,
+        Action<DBConnector, OperationPlanRow>? onSaved = null)
     {
         var result = resultElement.Deserialize<StationCapacitySolveResult>(JsonOptions)
             ?? throw new InvalidOperationException("CapacityAgent 返回的求解结果为空。");
@@ -51,19 +53,51 @@ public sealed partial class SaturatedOperationPlanService
 
         var db = DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName);
 
-        ValidateOwner(db, context);
+        db.BeginTransaction();
+        try
+        {
+            ValidateOwner(db, context);
+            var targetPlan = WriteResultPlan(db, context, result, jobId, taskName, inputElement, previousRun);
+            onSaved?.Invoke(db, targetPlan);
+            db.Commit();
+            return targetPlan;
+        }
+        catch
+        {
+            db.Rollback();
+            throw;
+        }
+    }
 
-        // A result can be replayed when the API restarts after committing a plan but
-        // before acknowledging the job. Use a stable ID so that replay is idempotent.
-        var targetPlanId = $"sat-{jobId}"[..Math.Min(31, 4 + jobId.Length)];
+    private static OperationPlanRow WriteResultPlan(DBConnector db, SaturatedPlanJobContext context,
+        StationCapacitySolveResult result, string jobId, string? taskName, JsonElement? inputElement, StoredCapacitySolveJob? previousRun)
+    {
+        // A copied project remaps plan IDs. Prefer the last saved plan reference on the job.
+        var generatedPlanId = $"sat-{jobId}"[..Math.Min(31, 4 + jobId.Length)];
+        var targetPlanId = previousRun?.Job.ResultOperationPlanId ?? generatedPlanId;
+        if (string.Equals(targetPlanId, context.SourceOperationPlanId, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("结果计划与源作业计划不能相同。");
+        var lockSuffix = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? " FOR UPDATE" : "";
+        var targetScope = new { context.InstanceId, context.StationSchemeId, targetPlanId };
         var existingPlan = (db.Query<OperationPlanRow>(@"SELECT * FROM operationplan
-            WHERE InstanceID = @InstanceId AND StationSchemeID = @StationSchemeId AND OperationPlanID = @targetPlanId",
-            new { context.InstanceId, context.StationSchemeId, targetPlanId }) ?? new()).FirstOrDefault();
+            WHERE InstanceID = @InstanceId AND StationSchemeID = @StationSchemeId AND OperationPlanID = @targetPlanId" + lockSuffix,
+            targetScope) ?? new()).SingleOrDefault();
         if (existingPlan != null)
         {
-            if (existingPlan.Description?.EndsWith($"任务 {jobId}。", StringComparison.Ordinal) != true)
-                throw new InvalidOperationException("求解结果计划 ID 已被其他计划占用。");
-            return existingPlan;
+            var matches = previousRun?.ResultPlanKey is { } key
+                ? existingPlan.SolveResultKey == key
+                : (existingPlan.SolveResultKey == null || previousRun == null) &&
+                    HasLegacyJobMarker(existingPlan.Description, jobId, targetPlanId != generatedPlanId);
+            if (!matches) throw new InvalidOperationException("求解结果计划 ID 已被其他计划占用。");
+            if (existingPlan.SolveResultKey == null)
+            {
+                existingPlan.SolveResultKey = Guid.NewGuid().ToString("N");
+                if (db.ExecuteNonQuery(@"UPDATE operationplan SET SolveResultKey=@SolveResultKey
+                    WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID AND OperationPlanID=@OperationPlanID", existingPlan) != 1)
+                    throw new InvalidOperationException("保存结果计划标识失败。");
+            }
+            // Older Service versions committed the plan before saving the job's completion.
+            if (previousRun?.Job.ResultOperationPlanId == null && (previousRun?.RunNumber ?? 1) == 1) return existingPlan;
         }
 
         var source = context.SourceSnapshot ?? ReadSourceSnapshot(db, context);
@@ -97,40 +131,52 @@ public sealed partial class SaturatedOperationPlanService
             InstanceID = context.InstanceId,
             StationSchemeID = context.StationSchemeId,
             OperationPlanID = targetPlanId,
+            SolveResultKey = existingPlan?.SolveResultKey ?? Guid.NewGuid().ToString("N"),
             Name = Trim(string.IsNullOrWhiteSpace(taskName) ? $"{sourceName} - 饱和计划 {now:yyyyMMdd HHmm}" : taskName, 100),
             Description = Trim($"由作业计划“{sourceName}”的求解结果生成；任务 {jobId}。", 500),
-            SortOrder = GetNextSortOrder(db, context.InstanceId, context.StationSchemeId),
-            CreatedDate = now,
+            SortOrder = existingPlan == null ? GetNextSortOrder(db, context.InstanceId, context.StationSchemeId) : existingPlan.SortOrder,
+            CreatedDate = existingPlan == null ? now : existingPlan.CreatedDate,
             UpdatedDate = now
         };
 
-        db.BeginTransaction();
-        try
+        if (existingPlan == null)
         {
             InsertOperationPlan(db, targetPlan);
-            InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap);
-            foreach (var snapshot in solvedSnapshots)
-            {
-                snapshot.OperationPlanID = targetPlanId;
-                snapshot.Process.OperationPlanID = targetPlanId;
-                TrainProcessSnapshotStore.Insert(db, new ProcessScope
-                {
-                    InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId,
-                    OperationPlanID = targetPlanId
-                }, snapshot);
-            }
-            var savedMovements = db.Query<MovementRow>(@"SELECT * FROM movement
-                WHERE InstanceID=@InstanceId AND StationSchemeID=@StationSchemeId AND OperationPlanID=@targetPlanId",
-                new { context.InstanceId, context.StationSchemeId, targetPlanId }) ?? new();
-            MovementCellOccupationStore.Materialize(db, context.InstanceId, context.StationSchemeId, targetPlanId, savedMovements);
-            db.Commit();
-            return targetPlan;
         }
-        catch
+        else
         {
-            db.Rollback();
-            throw;
+            CapacityDataLifecycle.DeleteSolveResultData(db, context.InstanceId, context.StationSchemeId, targetPlanId);
+            if (db.ExecuteNonQuery(@"UPDATE operationplan SET Name=@Name, Description=@Description, UpdatedDate=@UpdatedDate
+                WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID AND OperationPlanID=@OperationPlanID", targetPlan) != 1)
+                throw new InvalidOperationException("更新结果作业计划失败。");
         }
+        InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap);
+        foreach (var snapshot in solvedSnapshots)
+        {
+            snapshot.OperationPlanID = targetPlanId;
+            snapshot.Process.OperationPlanID = targetPlanId;
+            TrainProcessSnapshotStore.Insert(db, new ProcessScope
+            {
+                InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId,
+                OperationPlanID = targetPlanId
+            }, snapshot);
+        }
+        var savedMovements = db.Query<MovementRow>(@"SELECT * FROM movement
+            WHERE InstanceID=@InstanceId AND StationSchemeID=@StationSchemeId AND OperationPlanID=@targetPlanId",
+            new { context.InstanceId, context.StationSchemeId, targetPlanId }) ?? new();
+        MovementCellOccupationStore.Materialize(db, context.InstanceId, context.StationSchemeId, targetPlanId, savedMovements);
+        return targetPlan;
+    }
+
+    private static bool HasLegacyJobMarker(string? description, string jobId, bool copiedPlan)
+    {
+        if (description == null) return false;
+        if (description.EndsWith($"任务 {jobId}。", StringComparison.Ordinal)) return true;
+        // Historical project copies retained the original job ID in the generated description.
+        const string marker = "生成；任务 ";
+        var markerAt = description.LastIndexOf(marker, StringComparison.Ordinal);
+        return copiedPlan && description.StartsWith("由作业计划“", StringComparison.Ordinal) &&
+            markerAt >= 0 && description.EndsWith('。') && markerAt + marker.Length < description.Length - 1;
     }
 
     private static void ValidateOwner(DBConnector db, SaturatedPlanJobContext context)
@@ -360,9 +406,9 @@ public sealed partial class SaturatedOperationPlanService
     {
         var inserted = db.ExecuteNonQuery(
             $@"INSERT INTO {Quote("operationplan")} (
-                   InstanceID, StationSchemeID, OperationPlanID, Name, Description, SortOrder, CreatedDate, UpdatedDate)
+                   InstanceID, StationSchemeID, OperationPlanID, SolveResultKey, Name, Description, SortOrder, CreatedDate, UpdatedDate)
                VALUES (
-                   @InstanceID, @StationSchemeID, @OperationPlanID, @Name, @Description, @SortOrder, @CreatedDate, @UpdatedDate)",
+                   @InstanceID, @StationSchemeID, @OperationPlanID, @SolveResultKey, @Name, @Description, @SortOrder, @CreatedDate, @UpdatedDate)",
             plan);
         if (inserted != 1) throw new InvalidOperationException("保存结果作业计划失败。");
     }

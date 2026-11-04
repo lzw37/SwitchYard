@@ -8,6 +8,9 @@ namespace SwitchYard.Capacity
 
         public string? OperationPlanID { get; set; }
 
+        [System.Text.Json.Serialization.JsonIgnore]
+        public string? SolveResultKey { get; set; }
+
         public string? Name { get; set; }
 
         public string? Description { get; set; }

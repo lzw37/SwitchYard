@@ -222,6 +222,7 @@ CREATE TABLE IF NOT EXISTS "operationplan" (
     "InstanceID" TEXT NULL,
     "StationSchemeID" TEXT NULL,
     "OperationPlanID" TEXT NULL,
+    "SolveResultKey" TEXT NULL,
     "Name" TEXT NULL,
     "Description" TEXT NULL,
     "SortOrder" INTEGER NULL,

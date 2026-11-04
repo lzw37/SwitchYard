@@ -3,10 +3,12 @@ import zh from "./locales/zh.json";
 import en from "./locales/en.json";
 import capacityPreviewZh from "./locales/capacity-preview.zh.json";
 import capacityPreviewEn from "./locales/capacity-preview.en.json";
+import resultAnalysisZh from "./locales/result-analysis.zh.json";
+import resultAnalysisEn from "./locales/result-analysis.en.json";
 
 const messages = {
-    zh: { ...zh, capacityPreview: capacityPreviewZh },
-    en: { ...en, capacityPreview: capacityPreviewEn },
+    zh: { ...zh, capacityPreview: capacityPreviewZh, resultAnalysis: resultAnalysisZh },
+    en: { ...en, capacityPreview: capacityPreviewEn, resultAnalysis: resultAnalysisEn },
 };
 
 function getDefaultLocale(): "en" | "zh" {

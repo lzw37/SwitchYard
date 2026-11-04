@@ -115,6 +115,16 @@ Content-Type: application/json
 
 Processes with positive counts must exist and match the supplied revisions. A transaction writes trains, movements, and process snapshots for the batch; failure rolls back these business writes. There is no batch idempotency key: submitting the same successful request again creates another batch. If a response is lost, reload the plan before retrying. See [operation processes](05-operation-process.md) for constraints and count limits.
 
+### Query results analysis
+
+Post this body to `/OperationPlan/GetResultAnalysis` to analyze 07:00–09:00 on the first plan day in half-hour buckets.
+
+```json
+{"instanceId":"I","stationSchemeId":"S","operationPlanId":"P","startSeconds":25200,"endSeconds":32400,"stepMinutes":30}
+```
+
+`bins` contains the bucket boundaries in seconds. Both `templates[].counts` and `cells[].binPercentages` follow that order. To compare plans, post to `/OperationPlan/CompareResultAnalysis` with the same instance and time parameters and a `plans` array of `stationSchemeId` and `operationPlanId` pairs. Each `items[].summary` uses the same metrics as a single plan.
+
 ### Preview solver input
 
 ```http
@@ -175,6 +185,8 @@ Movement fields `startLocationsByRoute` and `endLocationsByRoute` are keyed by c
 The former names `startLocationIdsByRoute` and `endLocationIdsByRoute` remain readable; output uses only the new names. Agent still accepts legacy encoded-array strings (such as `"[\"N1\",null,null]"`) and plain node strings in these lists. Serialization always writes objects; malformed encoded arrays are rejected. Inputs containing location objects also require model version `2.5.0` or later, even without a process reference.
 
 Submit a generic job to `POST /api/capacity-agents/jobs` with `{ "agentId": "...", "modelId": "...", "input": { ... } }`. Successful acceptance returns 202 and a job object. Read status and results from `GET /api/capacity-agents/jobs/{jobId}`. The dedicated `saturated-plan-jobs` endpoint builds input from the scope and `presetId` and associates it with the new-plan persistence workflow; a generic job does not automatically perform that workflow.
+
+For a draft or a finished task, post the current revision (for example, `{ "revision": 3 }`) to `POST /api/capacity-agents/jobs/{jobId}/start`. Acceptance returns 202 and the updated task under its original ID. An active task or a stale revision returns 409. The existing `POST /api/capacity-agents/jobs/{jobId}/retry` endpoint also reruns a finished task with its saved input.
 
 ### Shared capacity domain model
 

@@ -115,6 +115,16 @@ Content-Type: application/json
 
 正数量过程必须存在且版本一致。整批生成在事务中写入列车、移动与过程快照；失败时回滚本批业务写入。接口不提供批次幂等键，成功后再次提交相同请求会再生成一批。若响应丢失，先重新读取计划确认结果，避免盲目重试。约束与数量上限见[作业过程](05-operation-process.md)。
 
+### 查询结果分析
+
+向 `POST /OperationPlan/GetResultAnalysis` 提交以下请求可统计一个计划首日的早高峰，每半小时一档。
+
+```json
+{"instanceId":"I","stationSchemeId":"S","operationPlanId":"P","startSeconds":25200,"endSeconds":32400,"stepMinutes":30}
+```
+
+`bins` 给出各档的起止秒数，`templates[].counts` 和 `cells[].binPercentages` 与其一一对应。对比计划使用 `POST /OperationPlan/CompareResultAnalysis`，保留实例和时间参数，用 `plans` 数组传入各计划的 `stationSchemeId` 与 `operationPlanId`。返回的 `items[].summary` 与单计划视图使用同一组指标。
+
 ### 预览求解输入
 
 ```http
@@ -175,6 +185,8 @@ Content-Type: application/json
 旧字段名 `startLocationIdsByRoute`、`endLocationIdsByRoute` 仍可读取，输出只使用新字段名。Agent 仍接受旧版列表中的编码数组字符串（如 `"[\"N1\",null,null]"`）和纯节点字符串；重新输出时统一使用对象，畸形编码数组会被拒绝。包含地点对象的输入也要求模型版本至少为 `2.5.0`，即使没有作业过程引用。
 
 通用任务由 `POST /api/capacity-agents/jobs` 提交 `{ "agentId": "...", "modelId": "...", "input": { ... } }`，成功接收返回 202 和任务对象。通过 `GET /api/capacity-agents/jobs/{jobId}` 查询状态及结果。专用 `saturated-plan-jobs` 接口使用范围和 `presetId` 构建输入并关联新计划保存流程；通用任务不自动等同于这个流程。
+
+对草稿或已结束任务，向 `POST /api/capacity-agents/jobs/{jobId}/start` 提交当前版本号（`{ "revision": 3 }`）。接受后返回 202 和同一任务的最新状态。活动任务或版本过期会返回 409。兼容接口 `POST /api/capacity-agents/jobs/{jobId}/retry` 对已结束任务使用同样的原输入重新求解。
 
 ### 共享能力领域模型
 

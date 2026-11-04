@@ -108,13 +108,23 @@ public sealed class CapacitySolveJobService
             job.Settings = CapacitySolvePresetService.NormalizeSettings(request.Settings ?? ReadSettings(input) ?? record.Job.Settings);
             input = ApplySettings(input, job.Settings);
             job.StationSchemeId = request.StationSchemeId?.Trim(); job.SourceOperationPlanId = request.OperationPlanId?.Trim();
+            var candidate = record.WithJob(job);
+            candidate.SaturatedPlanContext = null;
+            if (job.StationSchemeId != record.Job.StationSchemeId || job.SourceOperationPlanId != record.Job.SourceOperationPlanId)
+            {
+                job.Result = null;
+                job.ResultOperationPlanId = null;
+                job.ResultOperationPlanName = null;
+                candidate.ResultPlanKey = null;
+            }
             job.Revision++;
-            var candidate = new StoredCapacitySolveJob { Job = job, Request = new()
+            candidate.Request = new()
             {
                 Name = job.Name, InstanceId = job.InstanceId, AgentId = job.AgentId, ModelId = job.ModelId, Input = input
-            } };
+            };
             _store.Save(candidate);
-            record.Job = job; record.Request = candidate.Request;
+            record.Job = job; record.Request = candidate.Request; record.SaturatedPlanContext = null;
+            record.ResultPlanKey = candidate.ResultPlanKey;
             return (Clone(job), null);
         }
     }
@@ -162,34 +172,47 @@ public sealed class CapacitySolveJobService
         return null;
     }
 
-    public async Task<(CapacitySolveJob? Job, string? Error)> StartAsync(string jobId, long revision, CancellationToken cancellationToken, bool requestedByAdmin = false)
+    public Task<(CapacitySolveJob? Job, string? Error)> StartAsync(string jobId, long revision, CancellationToken cancellationToken, bool requestedByAdmin = false) =>
+        StartRunAsync(jobId, revision, cancellationToken, requestedByAdmin);
+
+    public Task<(CapacitySolveJob? Job, string? Error)> RetryAsync(string jobId, CancellationToken cancellationToken, bool requestedByAdmin = false) =>
+        StartRunAsync(jobId, null, cancellationToken, requestedByAdmin);
+
+    private async Task<(CapacitySolveJob? Job, string? Error)> StartRunAsync(string jobId, long? revision, CancellationToken cancellationToken, bool requestedByAdmin)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_jobs.TryGetValue(jobId, out var record)) return (null, "任务不存在。");
         string connectionId;
+        string executionId;
         CapacityTaskResourceLimits resources;
         lock (record)
         {
             if (!_jobs.ContainsKey(jobId)) return (null, "任务不存在。");
-            if (record.Job.Status != "draft") return (null, "任务已经开始或已经结束，不能重复启动。");
-            if (record.Job.Revision != revision) return (null, "草稿已被修改，请先保存最新配置再开始求解。");
+            var rerun = IsTerminal(record.Job.Status);
+            if (!rerun && (record.Job.Status != "draft" || !revision.HasValue)) return (null, "请等待当前任务结束后再重新求解。");
+            if (revision.HasValue && record.Job.Revision != revision) return (null, "任务已更新，请刷新后再开始求解。");
             if (string.IsNullOrWhiteSpace(record.Request.AgentId) || string.IsNullOrWhiteSpace(record.Request.ModelId) || record.Request.Input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
                 return (null, "请选择计算代理、求解器并生成请求数据。");
             SaturatedPlanJobContext? planContext;
             try { planContext = PreparePlanContext(record.Job, record.Request, record.SaturatedPlanContext, requestedByAdmin); }
             catch (Exception exception) { return (null, "准备结果计划失败：" + exception.Message); }
-            if (!_agents.TryReserve(record.Request.AgentId, record.Request.ModelId, jobId, record.Job.RequestedBy,
-                out connectionId, out var agent, out resources, out var error, RequiredModelVersion(record.Request))) return (null, error);
             var job = Clone(record.Job);
+            var candidate = record.WithJob(job);
+            candidate.SaturatedPlanContext = planContext;
+            if (rerun) candidate.RunNumber++;
+            executionId = candidate.ExecutionId;
+            if (!_agents.TryReserve(record.Request.AgentId, record.Request.ModelId, executionId, job.RequestedBy,
+                out connectionId, out var agent, out resources, out var error, RequiredModelVersion(record.Request))) return (null, error);
             job.RequiresAcknowledgement = true; job.AcceptedAt = null;
+            job.StartedAt = null; job.CompletedAt = null; job.Error = null; job.Progress = 0;
             job.Status = "queued"; job.AgentName = agent?.Name ?? job.AgentId;
             job.ProgressMessage = "任务已下发，等待 CapacityAgent 确认接收";
             job.SubmittedAt = DateTimeOffset.UtcNow; job.Revision++;
-            try { _store.Save(new StoredCapacitySolveJob { Job = job, Request = record.Request, SaturatedPlanContext = planContext }); }
-            catch { _agents.Release(job.AgentId, jobId); throw; }
-            record.Job = job; record.SaturatedPlanContext = planContext;
+            try { _store.StartRun(candidate); }
+            catch { _agents.Release(job.AgentId, executionId); throw; }
+            record.Job = job; record.SaturatedPlanContext = planContext; record.RunNumber = candidate.RunNumber;
         }
-        return await DispatchAsync(record, connectionId, resources);
+        return await DispatchAsync(record, executionId, connectionId, resources);
     }
 
     public async Task<(CapacitySolveJob? Job, string? Error)> SubmitAsync(
@@ -255,7 +278,7 @@ public sealed class CapacitySolveJobService
             throw;
         }
 
-        return await DispatchAsync(record, connectionId, resources);
+        return await DispatchAsync(record, jobId, connectionId, resources);
     }
 
     private SaturatedPlanJobContext? PreparePlanContext(CapacitySolveJob job, CapacitySolveJobRequest request, SaturatedPlanJobContext? existing, bool requestedByAdmin)
@@ -274,7 +297,7 @@ public sealed class CapacitySolveJobService
         }, request.Input);
     }
 
-    private async Task<(CapacitySolveJob? Job, string? Error)> DispatchAsync(StoredCapacitySolveJob record, string connectionId, CapacityTaskResourceLimits resources)
+    private async Task<(CapacitySolveJob? Job, string? Error)> DispatchAsync(StoredCapacitySolveJob record, string executionId, string connectionId, CapacityTaskResourceLimits resources)
     {
         var job = record.Job;
         // After durable acceptance, closing the HTTP request must not cancel dispatch.
@@ -283,7 +306,7 @@ public sealed class CapacitySolveJobService
             using var dispatchTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
             await _hubContext.Clients.Client(connectionId).SendAsync("Solve", new CapacitySolveCommand
             {
-                JobId = job.JobId,
+                JobId = executionId,
                 RequiresAcknowledgement = job.RequiresAcknowledgement,
                 ModelId = job.ModelId,
                 Input = record.Request.Input.Clone(),
@@ -298,15 +321,14 @@ public sealed class CapacitySolveJobService
             // until cancellation acknowledgement or agent reconciliation, never run twice.
             lock (record)
             {
-                if (!IsTerminal(job.Status))
-                {
-                    job.Status = "cancelling";
-                    job.ProgressMessage = "任务发送未确认，等待计算代理确认停止";
-                    job.Error = $"向 CapacityAgent 发送任务失败：{exception.Message}";
-                    _store.Save(record);
-                }
+                if (record.ExecutionId != executionId || IsTerminal(record.Job.Status))
+                    return (Get(job.JobId), null);
+                job.Status = "cancelling";
+                job.ProgressMessage = "任务发送未确认，等待计算代理确认停止";
+                job.Error = $"向 CapacityAgent 发送任务失败：{exception.Message}";
+                _store.Save(record);
             }
-            await SendCancellationAsync(job);
+            await SendCancellationAsync(job.AgentId, executionId);
             _logger.LogError(exception, "Failed to dispatch capacity solve job {JobId}.", job.JobId);
             return (Get(job.JobId), job.Error);
         }
@@ -370,13 +392,14 @@ public sealed class CapacitySolveJobService
         return requestedMinimum;
     }
 
-    public bool Acknowledge(string connectionId, string jobId)
+    public bool Acknowledge(string connectionId, string executionId)
     {
-        if (!_jobs.TryGetValue(jobId, out var record)) return false;
-        if (!_agents.IsCurrentConnection(record.Job.AgentId, connectionId)) throw new HubException("任务不属于当前 CapacityAgent 连接。");
+        var record = FindExecutionRecord(executionId);
+        if (record == null) return false;
         lock (record)
         {
-            if (!IsActive(record.Job.Status)) return false;
+            if (!IsCurrentExecution(record, executionId) || !IsActive(record.Job.Status)) return false;
+            CheckAgentConnection(record, connectionId);
             MarkAccepted(record);
             return record.Job.Status != "cancelling";
         }
@@ -392,11 +415,13 @@ public sealed class CapacitySolveJobService
 
     public void ReportProgress(string connectionId, CapacitySolveJobProgress progress)
     {
-        var record = GetAgentRecord(connectionId, progress.JobId);
+        var record = FindExecutionRecord(progress.JobId);
+        if (record == null) return;
         lock (record)
         {
             var job = record.Job;
-            if (!IsActive(job.Status) || job.Status == "cancelling") return;
+            if (!IsCurrentExecution(record, progress.JobId) || !IsActive(job.Status) || job.Status == "cancelling") return;
+            CheckAgentConnection(record, connectionId);
             job.AcceptedAt ??= DateTimeOffset.UtcNow;
             job.Status = "running";
             job.StartedAt ??= DateTimeOffset.UtcNow;
@@ -409,68 +434,89 @@ public sealed class CapacitySolveJobService
 
     public void Complete(string connectionId, CapacitySolveJobCompletion completion)
     {
-        // A terminal task may have been deleted after persistence but before the
-        // agent received its acknowledgement. Acknowledge that replay as well.
-        if (!_jobs.ContainsKey(completion.JobId))
+        var record = FindExecutionRecord(completion.JobId);
+        if (record != null)
         {
-            var agentId = _agents.GetAgentId(connectionId) ?? throw new HubException("CapacityAgent 尚未注册。");
-            _agents.Release(agentId, completion.JobId);
-            return;
-        }
-        var record = GetAgentRecord(connectionId, completion.JobId);
-        lock (record)
-        {
-            var job = record.Job;
-            if (job.Status == "draft") return;
-            if (IsTerminal(job.Status))
+            lock (record)
             {
-                if (_jobs.ContainsKey(job.JobId)) _store.Save(record);
-                _agents.Release(job.AgentId, job.JobId);
-                return;
-            }
-            job.AcceptedAt ??= DateTimeOffset.UtcNow;
-            job.StartedAt ??= DateTimeOffset.UtcNow;
-            job.Result = completion.Result?.Clone();
-            if (job.Status == "cancelling" || completion.Cancelled)
-            {
-                job.Status = "cancelled";
-                job.ProgressMessage = "任务已取消";
-                job.Error = null;
-                job.Result = null;
-            }
-            else
-            {
-                job.Status = completion.Success ? "completed" : "failed";
-                job.Progress = completion.Success ? 100 : job.Progress;
-                job.ProgressMessage = completion.Success ? "求解完成" : "求解失败";
-                job.Error = completion.Success ? null : completion.Error ?? "CapacityAgent 求解失败。";
-                if (completion.Success)
+                if (IsCurrentExecution(record, completion.JobId))
                 {
-                    try
-                    {
-                        record.SaturatedPlanContext = PreparePlanContext(job, record.Request, record.SaturatedPlanContext, false);
-                        if (record.SaturatedPlanContext != null)
-                        {
-                            if (!completion.Result.HasValue) throw new InvalidOperationException("CapacityAgent 未返回可保存的求解结果。");
-                            var savedPlan = _saturatedPlans.Save(record.SaturatedPlanContext, completion.Result.Value, completion.JobId, job.Name, record.Request.Input);
-                            job.ResultOperationPlanId = savedPlan.OperationPlanID;
-                            job.ResultOperationPlanName = savedPlan.Name;
-                            job.ProgressMessage = $"求解完成，已生成作业计划“{savedPlan.Name}”";
-                        }
-                    }
-                    catch (Exception exception)
-                    {
-                        job.Status = "failed";
-                        job.Error = $"求解完成，但保存结果作业计划失败：{exception.Message}";
-                        job.ProgressMessage = "保存结果作业计划失败";
-                        _logger.LogError(exception, "Failed to save solved operation plan for job {JobId}.", completion.JobId);
-                    }
+                    CheckAgentConnection(record, connectionId);
+                    if (IsActive(record.Job.Status)) FinishRun(record, completion);
+                    _agents.Release(record.Job.AgentId, completion.JobId);
+                    return;
                 }
             }
-            job.CompletedAt = DateTimeOffset.UtcNow;
-            _store.Save(record);
-            _agents.Release(job.AgentId, job.JobId);
         }
+        // Acknowledge an outbox replay even after deletion or the start of a later run.
+        var agentId = _agents.GetAgentId(connectionId) ?? throw new HubException("CapacityAgent 尚未注册。");
+        _agents.Release(agentId, completion.JobId);
+    }
+
+    private void FinishRun(StoredCapacitySolveJob record, CapacitySolveJobCompletion completion)
+    {
+        var job = Clone(record.Job);
+        var candidate = record.WithJob(job);
+        job.CompletedAt = DateTimeOffset.UtcNow;
+        job.AcceptedAt ??= job.CompletedAt;
+        job.StartedAt ??= job.CompletedAt;
+        var missingResult = record.RunNumber > 1 && completion.Result?.ValueKind is null or JsonValueKind.Null or JsonValueKind.Undefined;
+        if (job.Status == "cancelling" || completion.Cancelled)
+        {
+            job.Status = "cancelled";
+            job.ProgressMessage = "任务已取消";
+            job.Error = null;
+        }
+        else if (!completion.Success || missingResult)
+        {
+            job.Status = "failed";
+            job.ProgressMessage = "求解失败";
+            job.Error = completion.Error ?? (completion.Success ? "CapacityAgent 未返回本轮求解结果。" : "CapacityAgent 求解失败。");
+            job.Result ??= completion.Result?.Clone();
+        }
+        else
+        {
+            job.Status = "completed";
+            job.Progress = 100;
+            job.ProgressMessage = "求解完成";
+            job.Error = null;
+            try
+            {
+                candidate.SaturatedPlanContext = PreparePlanContext(job, record.Request, record.SaturatedPlanContext, false);
+                job.Result = completion.Result?.Clone();
+                if (candidate.SaturatedPlanContext != null)
+                {
+                    if (!completion.Result.HasValue) throw new InvalidOperationException("CapacityAgent 未返回可保存的求解结果。");
+                    _saturatedPlans.Save(candidate.SaturatedPlanContext, completion.Result.Value, job.JobId, job.Name,
+                        record.Request.Input, record, (db, plan) =>
+                        {
+                            job.ResultOperationPlanId = plan.OperationPlanID;
+                            job.ResultOperationPlanName = plan.Name;
+                            job.ProgressMessage = $"求解完成，已保存作业计划“{plan.Name}”";
+                            candidate.ResultPlanKey = plan.SolveResultKey;
+                            _store.Save(candidate, db);
+                        });
+                    record.Job = job;
+                    record.SaturatedPlanContext = candidate.SaturatedPlanContext;
+                    record.ResultPlanKey = candidate.ResultPlanKey;
+                    return;
+                }
+            }
+            catch (Exception exception)
+            {
+                job.Status = "failed";
+                job.Error = $"求解完成，但保存结果作业计划失败：{exception.Message}";
+                job.ProgressMessage = "保存结果作业计划失败";
+                job.Result = record.Job.Result ?? completion.Result?.Clone();
+                job.ResultOperationPlanId = record.Job.ResultOperationPlanId;
+                job.ResultOperationPlanName = record.Job.ResultOperationPlanName;
+                candidate.ResultPlanKey = record.ResultPlanKey;
+                _logger.LogError(exception, "Failed to save solved operation plan for job {JobId}.", job.JobId);
+            }
+        }
+        _store.Save(candidate);
+        record.Job = job;
+        record.SaturatedPlanContext = candidate.SaturatedPlanContext;
     }
 
     public void FailJob(string jobId, string error)
@@ -478,43 +524,48 @@ public sealed class CapacitySolveJobService
         if (!_jobs.TryGetValue(jobId, out var record)) return;
         lock (record)
         {
-            var job = record.Job;
-            if (!IsActive(job.Status)) return;
+            if (!IsActive(record.Job.Status)) return;
+            var job = Clone(record.Job);
             job.Status = job.Status == "cancelling" ? "cancelled" : "failed";
             job.Error = job.Status == "cancelled" ? null : error;
             job.ProgressMessage = job.Status == "cancelled" ? "任务已取消" : "求解失败";
             job.CompletedAt = DateTimeOffset.UtcNow;
-            _store.Save(record);
-            _agents.Release(job.AgentId, job.JobId);
+            _store.Save(record.WithJob(job));
+            record.Job = job;
+            _agents.Release(job.AgentId, record.ExecutionId);
         }
     }
 
     public async Task<CapacitySolveJob?> CancelAsync(string jobId)
     {
         if (!_jobs.TryGetValue(jobId, out var record)) return null;
+        string executionId;
+        string agentId;
         lock (record)
         {
             if (!IsActive(record.Job.Status)) return Clone(record.Job);
             record.Job.Status = "cancelling";
             record.Job.ProgressMessage = "已请求取消，等待计算代理停止（离线时将在重连后执行）";
             _store.Save(record);
+            executionId = record.ExecutionId;
+            agentId = record.Job.AgentId;
         }
-        await SendCancellationAsync(record.Job);
+        await SendCancellationAsync(agentId, executionId);
         return Get(jobId);
     }
 
-    private async Task SendCancellationAsync(CapacitySolveJob job)
+    private async Task SendCancellationAsync(string agentId, string executionId)
     {
-        var connectionId = _agents.GetConnectionId(job.AgentId);
+        var connectionId = _agents.GetConnectionId(agentId);
         if (connectionId == null) return;
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await _hubContext.Clients.Client(connectionId).SendAsync("CancelJob", job.JobId, timeout.Token);
+            await _hubContext.Clients.Client(connectionId).SendAsync("CancelJob", executionId, timeout.Token);
         }
         catch (Exception exception)
         {
-            _logger.LogWarning(exception, "Cancellation for {JobId} will be retried after agent reconnects.", job.JobId);
+            _logger.LogWarning(exception, "Cancellation for {JobId} will be retried after agent reconnects.", executionId);
         }
     }
 
@@ -522,9 +573,9 @@ public sealed class CapacitySolveJobService
     {
         foreach (var record in _jobs.Values.Where(r => string.Equals(r.Job.AgentId, agentId, StringComparison.OrdinalIgnoreCase)))
         {
-            bool cancel;
-            lock (record) cancel = record.Job.Status == "cancelling";
-            if (cancel) await SendCancellationAsync(record.Job);
+            string? executionId;
+            lock (record) executionId = record.Job.Status == "cancelling" ? record.ExecutionId : null;
+            if (executionId != null) await SendCancellationAsync(agentId, executionId);
         }
     }
 
@@ -534,7 +585,7 @@ public sealed class CapacitySolveJobService
         var active = activeJobIds.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var record in _jobs.Values.Where(r => string.Equals(r.Job.AgentId, agentId, StringComparison.OrdinalIgnoreCase)))
         {
-            bool cancel;
+            string? cancellationId;
             lock (record)
             {
                 // New requests may reserve a slot as soon as Register makes the agent
@@ -543,30 +594,18 @@ public sealed class CapacitySolveJobService
                 if (registrationStartedAt.HasValue && record.Job.SubmittedAt > registrationStartedAt.Value) continue;
                 if (IsTerminal(record.Job.Status))
                 {
-                    _agents.Release(agentId, record.Job.JobId);
+                    _agents.Release(agentId, record.ExecutionId);
                     continue;
                 }
-                if (!active.Contains(record.Job.JobId))
+                if (!active.Contains(record.ExecutionId))
                 {
                     FailJob(record.Job.JobId, "CapacityAgent 已重启或任务已丢失，原求解任务未能完成。可使用原输入重试。");
                     continue;
                 }
                 MarkAccepted(record);
-                cancel = record.Job.Status == "cancelling";
+                cancellationId = record.Job.Status == "cancelling" ? record.ExecutionId : null;
             }
-            if (cancel) await SendCancellationAsync(record.Job);
-        }
-    }
-
-    public Task<(CapacitySolveJob? Job, string? Error)> RetryAsync(string jobId, CancellationToken cancellationToken)
-    {
-        if (!_jobs.TryGetValue(jobId, out var record))
-            return Task.FromResult<(CapacitySolveJob?, string?)>((null, "任务不存在。"));
-        lock (record)
-        {
-            if (!IsTerminal(record.Job.Status))
-                return Task.FromResult<(CapacitySolveJob?, string?)>((null, "任务尚未结束，无法重试。"));
-            return SubmitAsync(record.Request, record.Job.RequestedBy, cancellationToken, record.SaturatedPlanContext, jobId);
+            if (cancellationId != null) await SendCancellationAsync(agentId, cancellationId);
         }
     }
 
@@ -583,14 +622,15 @@ public sealed class CapacitySolveJobService
 
     public long? AppendLogs(string connectionId, CapacitySolveLogBatch batch)
     {
-        if (!_jobs.TryGetValue(batch.JobId, out var record)) return null;
+        var record = FindExecutionRecord(batch.JobId);
+        if (record == null) return null;
         lock (record)
         {
-            if (!_agents.IsCurrentConnection(record.Job.AgentId, connectionId)) throw new HubException("任务不属于当前 CapacityAgent。");
-            if (!_jobs.ContainsKey(batch.JobId)) return null;
+            if (!IsCurrentExecution(record, batch.JobId)) return null;
+            CheckAgentConnection(record, connectionId);
             if (batch.Entries == null || batch.Entries.Count > 8 || batch.Entries.Any(entry => entry == null || entry.Sequence < 1 || entry.Text == null || entry.Text.Length > 768))
                 throw new HubException("求解日志批次无效。");
-            return _store.AppendLogs(batch.JobId, batch.Entries);
+            return _store.AppendLogs(record.Job.JobId, batch.Entries);
         }
     }
 
@@ -621,11 +661,20 @@ public sealed class CapacitySolveJobService
         return (jobs.Skip(Math.Max(0, offset)).Take(Math.Clamp(limit, 1, 200)).ToList(), jobs.Count);
     }
 
-    private StoredCapacitySolveJob GetAgentRecord(string connectionId, string jobId)
+    private StoredCapacitySolveJob? FindExecutionRecord(string executionId)
     {
-        if (!_jobs.TryGetValue(jobId, out var record) || !_agents.IsCurrentConnection(record.Job.AgentId, connectionId))
-            throw new HubException("任务不存在或不属于当前 CapacityAgent。");
-        return record;
+        if (_jobs.TryGetValue(executionId, out var record)) return record;
+        var separator = executionId.LastIndexOf('.');
+        return separator > 0 && _jobs.TryGetValue(executionId[..separator], out record) ? record : null;
+    }
+
+    // Check again under the task lock: the run may have finished, restarted or been deleted.
+    private bool IsCurrentExecution(StoredCapacitySolveJob record, string executionId) =>
+        string.Equals(record.ExecutionId, executionId, StringComparison.OrdinalIgnoreCase) && _jobs.ContainsKey(record.Job.JobId);
+
+    private void CheckAgentConnection(StoredCapacitySolveJob record, string connectionId)
+    {
+        if (!_agents.IsCurrentConnection(record.Job.AgentId, connectionId)) throw new HubException("任务不属于当前 CapacityAgent 连接。");
     }
 
     private CapacitySolveJob WithConnectionStatus(CapacitySolveJob job)

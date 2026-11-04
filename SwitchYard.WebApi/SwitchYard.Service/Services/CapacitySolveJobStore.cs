@@ -28,12 +28,25 @@ public sealed class CapacitySolveJobStore
             .ToList();
     }
 
-    public void Save(StoredCapacitySolveJob record)
+    public void Save(StoredCapacitySolveJob record, DBConnector? db = null)
     {
         var sql = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
             ? "INSERT INTO capacitysolvejob (JobID, RecordJSON) VALUES (@id, @json) ON DUPLICATE KEY UPDATE RecordJSON = @json"
             : "INSERT INTO capacitysolvejob (JobID, RecordJSON) VALUES (@id, @json) ON CONFLICT(JobID) DO UPDATE SET RecordJSON = @json";
-        Open().ExecuteNonQuery(sql, new { id = record.Job.JobId, json = JsonSerializer.Serialize(record, JsonOptions) });
+        (db ?? Open()).ExecuteNonQuery(sql, new { id = record.Job.JobId, json = JsonSerializer.Serialize(record, JsonOptions) });
+    }
+
+    public void StartRun(StoredCapacitySolveJob record)
+    {
+        var db = Open();
+        db.BeginTransaction();
+        try
+        {
+            db.ExecuteNonQuery("DELETE FROM capacitysolvejoblog WHERE JobID=@jobId", new { jobId = record.Job.JobId });
+            Save(record, db);
+            db.Commit();
+        }
+        catch { db.Rollback(); throw; }
     }
 
     public void Delete(string jobId)
@@ -89,6 +102,17 @@ public sealed class CapacitySolveJobStore
 public sealed class StoredCapacitySolveJob
 {
     public CapacitySolveJob Job { get; set; } = new();
+    public string? ResultPlanKey { get; set; }
+    // Legacy records and agents already in flight use the public task ID for the first run.
+    public long RunNumber { get; set; } = 1;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string ExecutionId => RunNumber == 1 ? Job.JobId : FormattableString.Invariant($"{Job.JobId}.{RunNumber}");
     public CapacitySolveJobRequest Request { get; set; } = new();
     public SaturatedPlanJobContext? SaturatedPlanContext { get; set; }
+
+    public StoredCapacitySolveJob WithJob(CapacitySolveJob job) => new()
+    {
+        Job = job, Request = Request, SaturatedPlanContext = SaturatedPlanContext,
+        RunNumber = RunNumber, ResultPlanKey = ResultPlanKey
+    };
 }

@@ -183,6 +183,8 @@ These are not all anonymous endpoints or a list to execute automatically as test
 | GET | `/OperationPlan/GetBottleneckSummaryCategories` | [GetBottleneckSummaryCategories](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L736) |
 | PUT | `/OperationPlan/SaveBottleneckSummaryCategories` | [SaveBottleneckSummaryCategories](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L767) |
 | GET | `/OperationPlan/GetOperationAnalysisResult` | [GetOperationAnalysisResult](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L802) |
+| POST | `/OperationPlan/GetResultAnalysis` | [GetResultAnalysis](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanResultAnalysisController.cs#L24) |
+| POST | `/OperationPlan/CompareResultAnalysis` | [CompareResultAnalysis](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanResultAnalysisController.cs#L27) |
 | PUT | `/OperationPlan/SaveOperationAnalysisResult` | [SaveOperationAnalysisResult](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L833) |
 | GET | `/OperationPlan/GetOperationOccupationTimeSubTables` | [GetOperationOccupationTimeSubTables](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L869) |
 | PUT | `/OperationPlan/SaveOperationOccupationTimeSubTables` | [SaveOperationOccupationTimeSubTables](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationPlanController.cs#L904) |

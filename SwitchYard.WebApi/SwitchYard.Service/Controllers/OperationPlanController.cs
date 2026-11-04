@@ -2485,7 +2485,7 @@ namespace SwitchYard.Service.Controllers
             EnsureStationPlanChartSettingsSchema(dbConnector);
         }
 
-        private static void EnsureOperationPlanObjectSchema(DBConnector dbConnector)
+        internal static void EnsureOperationPlanObjectSchema(DBConnector dbConnector)
         {
             var tableName = QuoteIdentifier("operationplan");
             if (!TableExists(dbConnector, "operationplan"))
@@ -2497,6 +2497,7 @@ namespace SwitchYard.Service.Controllers
                             {QuoteIdentifier("InstanceID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("StationSchemeID")} VARCHAR(50) NULL,
                             {QuoteIdentifier("OperationPlanID")} VARCHAR(50) NULL,
+                            {QuoteIdentifier("SolveResultKey")} VARCHAR(50) NULL,
                             {QuoteIdentifier("Name")} VARCHAR(100) NULL,
                             {QuoteIdentifier("Description")} VARCHAR(500) NULL,
                             {QuoteIdentifier("SortOrder")} INT NULL,
@@ -2511,6 +2512,7 @@ namespace SwitchYard.Service.Controllers
                             {QuoteIdentifier("InstanceID")} TEXT NULL,
                             {QuoteIdentifier("StationSchemeID")} TEXT NULL,
                             {QuoteIdentifier("OperationPlanID")} TEXT NULL,
+                            {QuoteIdentifier("SolveResultKey")} TEXT NULL,
                             {QuoteIdentifier("Name")} TEXT NULL,
                             {QuoteIdentifier("Description")} TEXT NULL,
                             {QuoteIdentifier("SortOrder")} INTEGER NULL,
@@ -2531,6 +2533,7 @@ namespace SwitchYard.Service.Controllers
                 ["InstanceID"] = shortTextType,
                 ["StationSchemeID"] = shortTextType,
                 ["OperationPlanID"] = shortTextType,
+                ["SolveResultKey"] = shortTextType,
                 ["Name"] = nameTextType,
                 ["Description"] = descriptionTextType,
                 ["SortOrder"] = intType,
