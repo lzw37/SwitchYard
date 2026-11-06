@@ -5,6 +5,7 @@ using SwitchYard.Service.Utils;
 using SwitchYard.Service.Models;
 using SwitchYard.Service.Services;
 using System.Text.Json;
+using Dapper;
 
 namespace SwitchYard.Service.Controllers
 {
@@ -76,10 +77,7 @@ namespace SwitchYard.Service.Controllers
                 }
 
                 EnsureDefaultOperationPlan(dbConnector, operationPlan.InstanceID!, operationPlan.StationSchemeID!);
-                if (string.IsNullOrWhiteSpace(operationPlan.OperationPlanID))
-                {
-                    operationPlan.OperationPlanID = GenerateOperationPlanID(dbConnector, operationPlan.InstanceID!, operationPlan.StationSchemeID!);
-                }
+                operationPlan.OperationPlanID = GenerateOperationPlanID(dbConnector, operationPlan.InstanceID!, operationPlan.StationSchemeID!);
 
                 if (OperationPlanExists(dbConnector, operationPlan.InstanceID!, operationPlan.StationSchemeID!, operationPlan.OperationPlanID!))
                 {
@@ -130,24 +128,12 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("Operation plan not found.");
                 }
 
-                if (!string.Equals(originalOperationPlanID, operationPlan.OperationPlanID, StringComparison.OrdinalIgnoreCase) &&
-                    OperationPlanExists(dbConnector, operationPlan.InstanceID!, operationPlan.StationSchemeID!, operationPlan.OperationPlanID!))
-                {
-                    return BadRequest("Operation plan ID already exists in the selected station scheme.");
-                }
+                if (!string.Equals(originalOperationPlanID, operationPlan.OperationPlanID, StringComparison.Ordinal))
+                    return BadRequest("Operation plan IDs cannot be changed.");
 
                 operationPlan.UpdatedDate = DateTime.Now;
                 dbConnector.BeginTransaction();
                 UpdateOperationPlan(dbConnector, operationPlan, originalOperationPlanID!);
-                if (!string.Equals(originalOperationPlanID, operationPlan.OperationPlanID, StringComparison.OrdinalIgnoreCase))
-                {
-                    UpdateOperationPlanIDInScopedTables(
-                        dbConnector,
-                        operationPlan.InstanceID!,
-                        operationPlan.StationSchemeID!,
-                        originalOperationPlanID!,
-                        operationPlan.OperationPlanID!);
-                }
 
                 dbConnector.Commit();
                 return Ok(operationPlan);
@@ -194,11 +180,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("Operation plan not found.");
                 }
 
-                var targetOperationPlanID = TrimToMaxLength(request?.OperationPlanID ?? string.Empty, 50);
-                if (string.IsNullOrWhiteSpace(targetOperationPlanID))
-                {
-                    targetOperationPlanID = GenerateOperationPlanID(dbConnector, sourceScope.InstanceID!, sourceScope.StationSchemeID!);
-                }
+                var targetOperationPlanID = GenerateOperationPlanID(dbConnector, sourceScope.InstanceID!, sourceScope.StationSchemeID!);
 
                 if (OperationPlanExists(dbConnector, sourceScope.InstanceID!, sourceScope.StationSchemeID!, targetOperationPlanID))
                 {
@@ -358,10 +340,7 @@ namespace SwitchYard.Service.Controllers
                 }
 
                 EnsureDefaultOperationPlan(dbConnector, train.InstanceID!, train.StationSchemeID!);
-                if (string.IsNullOrWhiteSpace(train.ID))
-                {
-                    train.ID = GenerateOperationTrainID(dbConnector, train.InstanceID!, train.StationSchemeID!, train.OperationPlanID!);
-                }
+                train.ID = GenerateOperationTrainID(dbConnector, train.InstanceID!, train.StationSchemeID!, train.OperationPlanID!);
                 if (string.IsNullOrWhiteSpace(train.TrainNumber))
                 {
                     train.TrainNumber = GenerateOperationTrainNumber(dbConnector, train.InstanceID!, train.StationSchemeID!, train.OperationPlanID!);
@@ -541,15 +520,7 @@ namespace SwitchYard.Service.Controllers
                 if (IsProcessBoundTrain(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!, movement.TrainID!))
                     return ProcessBoundMovementConflict();
 
-                if (string.IsNullOrWhiteSpace(movement.MovementID))
-                {
-                    movement.MovementID = GenerateOperationMovementID(
-                        dbConnector,
-                        movement.InstanceID!,
-                        movement.StationSchemeID!,
-                        movement.OperationPlanID!,
-                        movement.TrainID!);
-                }
+                movement.MovementID = GenerateOperationMovementID(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!, movement.TrainID!);
 
                 if (OperationMovementExists(dbConnector, movement.InstanceID!, movement.StationSchemeID!, movement.OperationPlanID!, movement.TrainID!, movement.MovementID!))
                 {
@@ -784,6 +755,10 @@ namespace SwitchYard.Service.Controllers
 
                 EnsureDefaultOperationPlan(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!);
                 dbConnector.BeginTransaction();
+                var existingCategoryIDs = LoadOperationBottleneckSummaryCategories(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!, normalized.OperationPlanID!)
+                    .Select(row => row.CategoryID).ToHashSet(StringComparer.Ordinal);
+                foreach (var category in normalized.Categories)
+                    if (!existingCategoryIDs.Contains(category.CategoryID)) category.CategoryID = _snowflakeIdGenerator.NextIdString();
                 DeleteOperationBottleneckSummaryCategories(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!, normalized.OperationPlanID!);
                 InsertOperationBottleneckSummaryCategories(dbConnector, normalized.Categories);
                 dbConnector.Commit();
@@ -921,6 +896,10 @@ namespace SwitchYard.Service.Controllers
 
                 EnsureDefaultOperationPlan(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!);
                 dbConnector.BeginTransaction();
+                var existingSubTableIDs = LoadOperationOccupationTimeSubTableSettings(dbConnector, normalized.InstanceID!, normalized.StationSchemeID!, normalized.OperationPlanID!)
+                    .Select(row => row.SubTableID).ToHashSet(StringComparer.Ordinal);
+                foreach (var subTable in normalized.SubTables!)
+                    if (!existingSubTableIDs.Contains(subTable.SubTableID)) subTable.SubTableID = _snowflakeIdGenerator.NextIdString();
                 DeleteOperationOccupationTimeSubTableSettings(
                     dbConnector,
                     normalized.InstanceID!,
@@ -984,7 +963,10 @@ namespace SwitchYard.Service.Controllers
                     return (null, null, null, BadRequest("operationPlanID is required."));
                 }
 
-                normalizedOperationPlanID = DefaultOperationPlanID;
+                var db = GetCapacityDbConnector();
+                var authorization = ValidateCapacityInstanceOwnershipOrFail(db, scope.InstanceID!);
+                if (authorization is not null) return (null, null, null, authorization);
+                normalizedOperationPlanID = EnsureDefaultOperationPlan(db, scope.InstanceID!, scope.StationSchemeID!);
             }
 
             return (scope.InstanceID, scope.StationSchemeID, TrimToMaxLength(normalizedOperationPlanID, 50), null);
@@ -1131,7 +1113,7 @@ namespace SwitchYard.Service.Controllers
                 var categoryID = TrimToMaxLength(requestedCategory.CategoryID ?? string.Empty, 50);
                 if (string.IsNullOrWhiteSpace(categoryID))
                 {
-                    categoryID = Guid.NewGuid().ToString("N");
+                    categoryID = _snowflakeIdGenerator.NextIdString();
                 }
 
                 var baseCategoryID = categoryID;
@@ -1836,8 +1818,7 @@ namespace SwitchYard.Service.Controllers
         {
             dbConnector.ExecuteNonQuery(
                 $@"UPDATE {QuoteIdentifier("operationplan")}
-                   SET OperationPlanID = @OperationPlanID,
-                       Name = @Name,
+                   SET Name = @Name,
                        Description = @Description,
                        SortOrder = @SortOrder,
                        UpdatedDate = @UpdatedDate
@@ -1857,39 +1838,26 @@ namespace SwitchYard.Service.Controllers
                 });
         }
 
-        private static void EnsureDefaultOperationPlan(DBConnector dbConnector, string instanceID, string stationSchemeID)
+        private static string EnsureDefaultOperationPlan(DBConnector dbConnector, string instanceID, string stationSchemeID)
         {
-
-            var exists = (dbConnector.Query<OperationPlanRow>(
-                $@"SELECT OperationPlanID
-                   FROM {QuoteIdentifier("operationplan")}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND OperationPlanID = @operationPlanID
-                   LIMIT 1",
-                new { instanceID, stationSchemeID, operationPlanID = DefaultOperationPlanID }) ?? new List<OperationPlanRow>()).Any();
-            if (exists)
-            {
-                return;
-            }
-
+            var existing = dbConnector.Query<string>(@"SELECT OperationPlanID FROM operationplan
+                WHERE InstanceID=@instanceID AND StationSchemeID=@stationSchemeID
+                ORDER BY CASE WHEN OperationPlanID='default' THEN 0 ELSE 1 END, SortOrder IS NULL, SortOrder, OperationPlanID LIMIT 1",
+                new { instanceID, stationSchemeID })?.FirstOrDefault();
+            if (!string.IsNullOrEmpty(existing)) return existing;
+            // An orphaned legacy default plan already has an identity in its child rows.
+            // New station schemes always receive a server-generated identity.
+            var legacy = OperationPlanScopedTableNames.Where(table => TableExists(dbConnector, table)).Any(table =>
+                (dbConnector.Query<int>($@"SELECT COUNT(*) FROM {QuoteIdentifier(table)}
+                    WHERE InstanceID=@instanceID AND StationSchemeID=@stationSchemeID AND OperationPlanID='default'",
+                    new { instanceID, stationSchemeID })?.Single() ?? 0) > 0);
+            var operationPlanID = legacy ? DefaultOperationPlanID : SnowflakeIdGenerator.Shared.NextIdString();
             var now = DateTime.Now;
-            dbConnector.ExecuteNonQuery(
-                $@"INSERT INTO {QuoteIdentifier("operationplan")} (
-                       InstanceID, StationSchemeID, OperationPlanID, Name, Description, SortOrder, CreatedDate, UpdatedDate)
-                   VALUES (
-                       @instanceID, @stationSchemeID, @operationPlanID, @name, @description, @sortOrder, @createdDate, @updatedDate)",
-                new
-                {
-                    instanceID,
-                    stationSchemeID,
-                    operationPlanID = DefaultOperationPlanID,
-                    name = DefaultOperationPlanName,
-                    description = string.Empty,
-                    sortOrder = 0,
-                    createdDate = now,
-                    updatedDate = now
-                });
+            dbConnector.ExecuteNonQuery(@"INSERT INTO operationplan
+                (InstanceID,StationSchemeID,OperationPlanID,Name,Description,SortOrder,CreatedDate,UpdatedDate)
+                VALUES (@instanceID,@stationSchemeID,@operationPlanID,@name,'',0,@now,@now)",
+                new { instanceID, stationSchemeID, operationPlanID, name = DefaultOperationPlanName, now });
+            return operationPlanID;
         }
 
         private static IReadOnlyList<string> OperationPlanScopedTableNames => CapacityDataLifecycle.PlanTables;
@@ -1898,63 +1866,27 @@ namespace SwitchYard.Service.Controllers
             DBConnector dbConnector, string instanceID, string stationSchemeID, string operationPlanID) =>
             CapacityDataLifecycle.DeletePlanChildren(dbConnector, instanceID, stationSchemeID, operationPlanID);
 
-        private static void CopyOperationPlanScopedData(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string sourceOperationPlanID,
-            string targetOperationPlanID)
+        private void CopyOperationPlanScopedData(
+            DBConnector dbConnector, string instanceID, string stationSchemeID, string sourceOperationPlanID, string targetOperationPlanID)
         {
-            foreach (var tableName in OperationPlanScopedTableNames.Reverse())
-            {
-                var columns = GetColumnNames(dbConnector, tableName)
-                    .Where(column => !string.IsNullOrWhiteSpace(column))
-                    .ToList();
-                if (!columns.Any(column => string.Equals(column, "OperationPlanID", StringComparison.OrdinalIgnoreCase)))
+            var mapper = new CapacityCopyIdentityMap(instanceID, instanceID, _snowflakeIdGenerator.NextIdString);
+            mapper.MapPlan(stationSchemeID, sourceOperationPlanID, targetOperationPlanID);
+            var snapshots = OperationPlanScopedTableNames.Reverse().Where(table => TableExists(dbConnector, table))
+                .Select(table => (Table: table, Rows: (dbConnector.Query<dynamic>($@"SELECT * FROM {QuoteIdentifier(table)}
+                    WHERE InstanceID=@instanceID AND StationSchemeID=@stationSchemeID AND OperationPlanID=@sourceOperationPlanID",
+                    new { instanceID, stationSchemeID, sourceOperationPlanID }) ?? new())
+                    .Select(row => new Dictionary<string, object?>((IDictionary<string, object?>)row, StringComparer.OrdinalIgnoreCase)).ToList())).ToList();
+            mapper.Reserve(snapshots.SelectMany(snapshot => snapshot.Rows).SelectMany(row => row.Values).OfType<string>());
+            foreach (var snapshot in snapshots) foreach (var row in snapshot.Rows) mapper.Register(snapshot.Table, row);
+            foreach (var snapshot in snapshots)
+                foreach (var source in snapshot.Rows)
                 {
-                    continue;
+                    var row = mapper.CopyRow(snapshot.Table, source);
+                    var columns = row.Keys.ToList();
+                    if (dbConnector.ExecuteNonQuery($@"INSERT INTO {QuoteIdentifier(snapshot.Table)} ({string.Join(",", columns.Select(QuoteIdentifier))})
+                        VALUES ({string.Join(",", columns.Select(column => "@" + column))})", new DynamicParameters(row)) != 1)
+                        throw new InvalidOperationException("Incomplete operation plan copy.");
                 }
-
-                var insertColumns = string.Join(", ", columns.Select(QuoteIdentifier));
-                var selectColumns = string.Join(", ", columns.Select(column =>
-                    string.Equals(column, "OperationPlanID", StringComparison.OrdinalIgnoreCase)
-                        ? "@targetOperationPlanID"
-                        : QuoteIdentifier(column)));
-                dbConnector.ExecuteNonQuery(
-                    $@"INSERT INTO {QuoteIdentifier(tableName)} ({insertColumns})
-                       SELECT {selectColumns}
-                       FROM {QuoteIdentifier(tableName)}
-                       WHERE InstanceID = @instanceID
-                         AND StationSchemeID = @stationSchemeID
-                         AND OperationPlanID = @sourceOperationPlanID",
-                    new
-                    {
-                        instanceID,
-                        stationSchemeID,
-                        sourceOperationPlanID,
-                        targetOperationPlanID
-                    });
-            }
-        }
-
-        private static void UpdateOperationPlanIDInScopedTables(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string originalOperationPlanID,
-            string operationPlanID)
-        {
-            foreach (var tableName in OperationPlanScopedTableNames)
-            {
-                if ((tableName is TrainProcessSnapshotStore.TableName) && !TableExists(dbConnector, tableName)) continue;
-                dbConnector.ExecuteNonQuery(
-                    $@"UPDATE {QuoteIdentifier(tableName)}
-                       SET OperationPlanID = @operationPlanID
-                       WHERE InstanceID = @instanceID
-                         AND StationSchemeID = @stationSchemeID
-                         AND OperationPlanID = @originalOperationPlanID",
-                    new { instanceID, stationSchemeID, originalOperationPlanID, operationPlanID });
-            }
         }
 
         private void DeleteOperationBottleneckSummaryCategories(

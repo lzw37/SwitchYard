@@ -20,6 +20,8 @@
                         :label="formatStationSchemeLabel(option)"
                         :value="option.id"
                     />
+                    <el-option v-if="currentStationSchemeId && !stationSchemeOptions.some(option => option.id === currentStationSchemeId)"
+                        :label="t('stationLayout.placeholders.missingStationScheme')" :value="currentStationSchemeId" disabled />
                 </el-select>
             </div>
             <div v-if="!isSchemeTemplateTab" class="operation-plan-solve-controls">
@@ -57,7 +59,7 @@
                     <ActionButton
                         :icon="Refresh"
                         :disabled="operationPlanObjectInlineActive || savingOperationPlanObject"
-                        @click="loadOperationPlans" :label="t('operationPlan.actions.refresh')" />
+                        @click="loadOperationPlans()" :label="t('operationPlan.actions.refresh')" />
                 </div>
 
                 <el-table
@@ -75,9 +77,9 @@
                         <template #default="{ row }">
                             <el-input
                                 v-if="isOperationPlanObjectInlineEditing(row)"
-                                v-model="operationPlanObjectForm.operationPlanID"
+                                :model-value="operationPlanObjectForm.operationPlanID"
                                 size="small"
-                                :disabled="operationPlanObjectMode === 'edit'"
+                                readonly
                                 :placeholder="t('operationPlan.placeholders.autoId')"
                             />
                             <span v-else>{{ row.operationPlanID }}</span>
@@ -222,7 +224,7 @@
                 </el-descriptions>
                 <el-alert :title="t('operationPlan.trainOperationPlan.fromProcess.generatedHint')" type="info" :closable="false" show-icon />
                 <p v-if="selectedTrainProcessConstraints.process.description" class="operation-process-generation-help">{{ selectedTrainProcessConstraints.process.description }}</p>
-                <div v-if="processConstraintCatalogError" class="operation-process-catalog-error"><span>{{ processConstraintCatalogError }}</span><ActionButton :loading="loadingProcessConstraintCatalog" @click="loadProcessConstraintCatalog" :icon="Refresh" :label="t('operationPlan.actions.refresh')" /></div>
+                <div v-if="processConstraintCatalogError" class="operation-process-catalog-error"><span>{{ processConstraintCatalogError }}</span><ActionButton :loading="loadingProcessConstraintCatalog" @click="loadProcessConstraintCatalog(true)" :icon="Refresh" :label="t('operationPlan.actions.refresh')" /></div>
                 <el-tabs v-loading="loadingProcessConstraintCatalog">
                     <el-tab-pane :label="t('operationPlan.trainOperationPlan.fromProcess.activities')">
                         <el-table :data="selectedTrainProcessConstraints.process.activities" size="small" border max-height="560">
@@ -311,6 +313,7 @@
                     class="operation-process-editor-host"
                     :instance-i-d="selectedInstanceId || ''"
                     :station-scheme-i-d="currentStationSchemeId"
+                    :active="active && activeOperationPlanTab === 'operationProcess'"
                 />
             </el-tab-pane>
 
@@ -388,7 +391,7 @@
                             <ActionButton
                                 :icon="Refresh"
                                 :disabled="!canLoadTrainOperationPlan || operationPlanInlineActive"
-                                @click="loadTrainOperationPlan" :label="t('operationPlan.actions.refresh')" />
+                                @click="loadTrainOperationPlan()" :label="t('operationPlan.actions.refresh')" />
 
                             <ActionButton :icon="MagicStick" :disabled="!canGeneratePlanFromProcess" :loading="generatingPlanFromProcess" @click="openProcessPlanDialog" :label="t('operationPlan.trainOperationPlan.fromProcess.action')" />
                             <ActionButton :icon="UploadFilled" :disabled="!canImportCellOccupancy" :loading="cellOccupancyImportBusy || refreshingCellOccupancyImport" @click="cellOccupancyImportVisible = true" :label="t('operationPlan.cellOccupancyImport.action')" />
@@ -966,7 +969,7 @@
                             <ActionButton
                                 :icon="Refresh"
                                 :disabled="!canLoadOperationPlanChart || operationPlanInlineActive"
-                                @click="loadOperationPlanChartData" :label="t('operationPlan.actions.refresh')" />
+                                @click="loadOperationPlanChartData()" :label="t('operationPlan.actions.refresh')" />
                         </div>
                     </header>
 
@@ -1151,7 +1154,7 @@
                             <ActionButton
                                 :icon="Refresh"
                                 :disabled="!canLoadOperationPlanChart || operationPlanInlineActive"
-                                @click="loadOperationPlanChartData" :label="t('operationPlan.actions.refresh')" />
+                                @click="loadOperationPlanChartData()" :label="t('operationPlan.actions.refresh')" />
                         </div>
                     </header>
 
@@ -1699,6 +1702,7 @@ import { isDwellingRoute } from './simulationDwelling'
 import { ActionStack } from '@/utils/actionStack'
 import { StationPlanMovementAction } from './components/stationPlanActions'
 import { AnalysisSaveQueue } from './analysisSaveQueue'
+import { savedSelectionID, validSavedTrainIdentities } from './persistedIdentity'
 import { getTrackOccupancyGanttTimeScale, trackOccupancyGanttMetrics, type TrackOccupancyGanttRow, type TrackOccupancyGanttDragStart } from './components/trackOccupancyGantt'
 import { adjustOperationPlanGanttWindow, type OperationPlanGanttWindow } from './operationPlanGantt'
 import { normalizeMovementCellOccupations, type MovementCellOccupation } from './movementCellOccupation'
@@ -1712,6 +1716,7 @@ import { useCapacityStore } from '@/stores/capacity'
 import { useStationSchemeSelection } from './useStationSchemeSelection'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import { useCalculationParameterSets } from './calculationParameterSets'
+import { useDeferredTabRefresh } from './useDeferredTabRefresh'
 import CalculationParameterSetSelect from './components/CalculationParameterSetSelect.vue'
 import OperationPlanSelector from './components/OperationPlanSelector.vue'
 import ResourceOccupancyCharts from './components/ResourceOccupancyCharts.vue'
@@ -2056,10 +2061,10 @@ const capacityStore = useCapacityStore()
 const currentStationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId)
 watch(() => capacityStore.operationPlanUpdate, update => {
     if (update && update.instanceID === props.selectedInstanceId && update.stationSchemeID === currentStationSchemeId.value) {
-        void loadOperationPlans()
+        void planReferenceRefresh.request()
     }
 })
-const { sets: calculationParameterSets, loading: loadingParameterSets, error: parameterSetLoadError, reload: reloadParameterSets } = useCalculationParameterSets(() => props.selectedInstanceId, () => currentStationSchemeId.value)
+const { sets: calculationParameterSets, loading: loadingParameterSets, error: parameterSetLoadError, reload: reloadParameterSets } = useCalculationParameterSets(() => props.selectedInstanceId, () => currentStationSchemeId.value, () => props.active)
 function parameterSetLabel(id: string) {
     return calculationParameterSets.value.find(set => set.id === id)?.name || ''
 }
@@ -2116,7 +2121,7 @@ const operationPlanViewOptions = computed(() => {
 const stationSchemeOptions = ref<StationSchemeOption[]>([])
 const selectedStationSchemeName = computed(() => {
     const option = stationSchemeOptions.value.find(item => item.id === currentStationSchemeId.value)
-    return option ? formatStationSchemeLabel(option) : t('operationPlan.unnamedStationScheme')
+    return option ? formatStationSchemeLabel(option) : t(currentStationSchemeId.value ? 'stationLayout.placeholders.missingStationScheme' : 'operationPlan.unnamedStationScheme')
 })
 const operationPlanOptions = ref<StationOperationPlan[]>([])
 const stationRouteOptions = ref<StationRouteOption[]>([])
@@ -2345,14 +2350,23 @@ let operationPlanChartLoadVersion = 0
 let operationPlanChartSaveVersion = 0
 let resultPlanNavigationVersion = 0
 let stationScopeReady: Promise<void> = Promise.resolve()
+interface PlanRefreshOptions { preserveData?: boolean; preserveSelection?: boolean; isCurrent?: () => boolean }
+let latestStationSchemeIDs: Set<string> | null = null
+let latestOperationPlanIDs: Set<string> | null = null
 let processPlanSourceRequestVersion = 0
 let processPlanGenerationVersion = 0
 let processConstraintCatalogVersion = 0
 let routePickerLayoutLoadVersion = 0
 let routePickerResizeState: RoutePickerResizeState | null = null
 let operationAnalysisSnapshotEpoch = 0
+let analysisDraftRevision = 0
+let bottleneckCategoriesRevision = 0
+const analysisDraftDirty = ref(false)
+const bottleneckCategoriesDirty = ref(false)
+const occupationSubTablesDirty = ref(false)
+const savingBottleneckCategoryDraft = ref(false)
 const savedAnalysisSignatures = new Map<string, string>()
-type AnalysisSaveRequest = { payload: NonNullable<ReturnType<typeof buildOperationAnalysisSnapshotPayload>>; scopeKey: string; signature: string; epoch: number }
+type AnalysisSaveRequest = { payload: NonNullable<ReturnType<typeof buildOperationAnalysisSnapshotPayload>>; scopeKey: string; signature: string; epoch: number; editRevision: number }
 const analysisSaveQueue = new AnalysisSaveQueue<AnalysisSaveRequest>(saveOperationAnalysisSnapshotNow,
     error => console.error('Failed to save operation analysis result:', error))
 let operationBottleneckSummaryCategorySaveTimer: ReturnType<typeof window.setTimeout> | null = null
@@ -3910,11 +3924,11 @@ function normalizeOperationAnalysisSnapshot(data: any): OperationAnalysisSnapsho
         : null
 }
 
-function normalizeTrainOperationPlanResponse(data: any) {
+function normalizeTrainOperationPlanResponse(data: any, preserveSelection = false) {
     operationPlanChartGeometry.value = null
     operationPlanChartLaneAssignments.value = {}
     operationPlanChartRowLaneCounts.value = {}
-    clearTrainOperationPlanSelection()
+    if (!preserveSelection) clearTrainOperationPlanSelection()
     const trainRows: any[] = Array.isArray(data?.trains) ? data.trains : Array.isArray(data?.Trains) ? data.Trains : []
     const movementRows: any[] = Array.isArray(data?.movements) ? data.movements : Array.isArray(data?.Movements) ? data.Movements : []
     const previousSelectedTrainId = selectedTrainOperationPlanTrainId.value
@@ -3926,6 +3940,7 @@ function normalizeTrainOperationPlanResponse(data: any) {
         .filter((item): item is TrainOperationPlanMovement => item !== null)
     const constraints = data?.processConstraints ?? data?.ProcessConstraints
     const trainIDs = new Set(trainOperationPlanTrains.value.map(train => train.id))
+    if (preserveSelection) selectedTrainOperationPlanTrainIDs.value = selectedTrainOperationPlanTrainIDs.value.filter(id => trainIDs.has(id))
     trainProcessConstraints.value = Array.isArray(constraints) ? constraints.filter(isTrainProcessConstraints).filter(snapshot => trainIDs.has(snapshot.trainID)) : []
     if (trainProcessConstraints.value.length > 0) void loadProcessConstraintCatalog()
     selectedTrainOperationPlanTrainId.value = trainOperationPlanTrains.value.some((train) => train.id === previousSelectedTrainId)
@@ -4264,6 +4279,7 @@ function normalizeOperationOccupationTimeSubTableSetting(item: any): OperationOc
 }
 
 function applyOperationOccupationTimeSubTableSettings(settings: OperationOccupationTimeSubTable[]) {
+    const selectedID = activeOperationOccupationTimeSubTableId.value
     const nextSettings = settings.length > 0
         ? settings
         : Array.from(
@@ -4282,7 +4298,8 @@ function applyOperationOccupationTimeSubTableSettings(settings: OperationOccupat
             operationOccupationTimeDefaultSubTableCount,
             operationOccupationTimeSubTables.value.length,
         )
-        activeOperationOccupationTimeSubTableId.value = operationOccupationTimeSubTables.value[0]?.id || ''
+        activeOperationOccupationTimeSubTableId.value = operationOccupationTimeSubTables.value.some(item => item.id === selectedID)
+            ? selectedID : operationOccupationTimeSubTables.value[0]?.id || ''
         syncOperationOccupationTimeSubTables(displayOperationOccupationTimeTableCells.value)
     })
 }
@@ -4550,8 +4567,10 @@ function buildOperationBottleneckSummaryCategoryPayload() {
 
 async function saveOperationBottleneckSummaryCategoriesNow() {
     const payload = buildOperationBottleneckSummaryCategoryPayload()
-    if (!payload) return false
-
+    if (!payload || savingBottleneckCategoryDraft.value) return false
+    const scopeKey = operationPlanScopeKey.value, revision = bottleneckCategoriesRevision
+    bottleneckCategoriesDirty.value = true
+    savingBottleneckCategoryDraft.value = true
     try {
         const response = await axios.put('/OperationPlan/SaveBottleneckSummaryCategories', payload)
         if (
@@ -4562,15 +4581,29 @@ async function saveOperationBottleneckSummaryCategoriesNow() {
             return false
         }
 
-        operationBottleneckSummaryCategories.value = normalizeOperationBottleneckSummaryCategoriesResponse(response.data)
+        const categories = normalizeOperationBottleneckSummaryCategoriesResponse(response.data)
+        operationBottleneckRoutePickerCategoryId.value = savedSelectionID(payload.categories.map(item => item.categoryID),
+            categories.map(item => item.id), operationBottleneckRoutePickerCategoryId.value)
+        if (revision === bottleneckCategoriesRevision) {
+            operationBottleneckSummaryCategories.value = categories
+            bottleneckCategoriesDirty.value = false
+        } else {
+            operationBottleneckSummaryCategories.value = operationBottleneckSummaryCategories.value.map(item => ({ ...item,
+                id: savedSelectionID(payload.categories.map(row => row.categoryID), categories.map(row => row.id), item.id) || item.id }))
+        }
         return true
     } catch (error) {
         console.error('Failed to save operation bottleneck summary categories:', error)
         return false
+    } finally {
+        savingBottleneckCategoryDraft.value = false
+        if (!operationPlanDisposed && hasScope.value && bottleneckCategoriesDirty.value && revision !== bottleneckCategoriesRevision) scheduleSaveOperationBottleneckSummaryCategories(0)
     }
 }
 
 function scheduleSaveOperationBottleneckSummaryCategories(delay = 500) {
+    bottleneckCategoriesDirty.value = true
+    bottleneckCategoriesRevision++
     if (operationBottleneckSummaryCategorySaveTimer) {
         window.clearTimeout(operationBottleneckSummaryCategorySaveTimer)
     }
@@ -4829,12 +4862,16 @@ function clearOperationAnalysisSnapshotState() {
     usingOperationAnalysisSnapshot.value = false
 }
 
-async function saveOperationAnalysisSnapshotNow({ payload, scopeKey, signature, epoch }: AnalysisSaveRequest) {
-    if (savedAnalysisSignatures.get(scopeKey) === signature) return
+async function saveOperationAnalysisSnapshotNow({ payload, scopeKey, signature, epoch, editRevision }: AnalysisSaveRequest) {
+    if (savedAnalysisSignatures.get(scopeKey) === signature) {
+        if (scopeKey === operationPlanScopeKey.value && editRevision === analysisDraftRevision) analysisDraftDirty.value = false
+        return
+    }
     savingOperationAnalysisSnapshot.value = true
     try {
         const response = await axios.put('/OperationPlan/SaveOperationAnalysisResult', payload)
         savedAnalysisSignatures.set(scopeKey, signature)
+        if (scopeKey === operationPlanScopeKey.value && editRevision === analysisDraftRevision) analysisDraftDirty.value = false
         if (savedAnalysisSignatures.size > 20) savedAnalysisSignatures.delete(savedAnalysisSignatures.keys().next().value!)
         if (operationPlanDisposed || epoch !== operationAnalysisSnapshotEpoch) return
         if (
@@ -4866,8 +4903,10 @@ function scheduleSaveOperationAnalysisSnapshot(delay = 800) {
     if (operationPlanDisposed || loadingOperationPlanChart.value || loadingTrainOperationPlan.value || recalculatingCellOccupations.value) return
     const payload = buildOperationAnalysisSnapshotPayload()
     if (!payload) return
+    analysisDraftDirty.value = true
+    const editRevision = ++analysisDraftRevision
     analysisSaveQueue.schedule(operationPlanScopeKey.value, { payload, scopeKey: operationPlanScopeKey.value,
-        signature: JSON.stringify(payload), epoch: operationAnalysisSnapshotEpoch }, delay)
+        signature: JSON.stringify(payload), epoch: operationAnalysisSnapshotEpoch, editRevision }, delay)
 }
 
 async function loadOperationAnalysisSnapshotFallback(
@@ -5496,7 +5535,7 @@ async function openRoutePicker(target: RoutePickerTarget = 'trainOperationPlanMo
     routePickerVisible.value = true
     await nextTick()
     resetRoutePickerTableHeight()
-    await loadRoutePickerLayoutPreview()
+    await Promise.all([loadStationRoutes({ preserveData: true }), loadStationRouteEnds(), loadRoutePickerLayoutPreview()])
 }
 
 function closeRoutePicker() {
@@ -5570,11 +5609,6 @@ async function loadRoutePickerLayoutPreview() {
     }
 
     const layoutKey = getRoutePickerLayoutKey()
-    if (routePickerLayoutData.value && routePickerLayoutKey.value === layoutKey) {
-        await loadRoutePickerLayoutIntoEditor()
-        return
-    }
-
     const loadVersion = ++routePickerLayoutLoadVersion
     loadingRoutePickerLayout.value = true
     try {
@@ -5592,7 +5626,7 @@ async function loadRoutePickerLayoutPreview() {
     } catch (error) {
         if (loadVersion !== routePickerLayoutLoadVersion) return
         console.error('Failed to load operation plan route preview layout:', error)
-        clearRoutePickerLayoutPreview()
+        if (routePickerLayoutKey.value !== layoutKey) clearRoutePickerLayoutPreview()
         ElMessage.error(t('routeDesign.messages.loadFailed'))
     } finally {
         if (loadVersion === routePickerLayoutLoadVersion) {
@@ -5738,6 +5772,7 @@ function clearOperationPlans() {
     operationPlanObjectLoadVersion++
     currentOperationPlanId.value = ''
     operationPlanOptions.value = []
+    latestOperationPlanIDs = null
     operationPlanObjectMode.value = 'create'
     operationPlanObjectOriginalId.value = ''
     operationPlanObjectForm.value = createEmptyOperationPlanObject()
@@ -5769,7 +5804,7 @@ function clearSchemePlanData() {
     clearRoutePickerLayoutPreview()
 }
 
-async function loadOperationPlans() {
+async function loadOperationPlans(options: PlanRefreshOptions = {}) {
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -5779,7 +5814,6 @@ async function loadOperationPlans() {
     }
 
     const loadVersion = ++operationPlanObjectLoadVersion
-    const previousOperationPlanID = currentOperationPlanId.value
     loadingOperationPlans.value = true
     try {
         const response = await axios.get('/OperationPlan/GetOperationPlans', {
@@ -5787,23 +5821,27 @@ async function loadOperationPlans() {
         })
         if (
             loadVersion !== operationPlanObjectLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
             return
         }
 
-        operationPlanOptions.value = (Array.isArray(response.data) ? response.data : [])
+        const loaded = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeOperationPlanObject)
             .filter((item): item is StationOperationPlan => item !== null)
-        if (operationPlanOptions.value.some((item) => item.operationPlanID === previousOperationPlanID)) {
-            currentOperationPlanId.value = previousOperationPlanID
-        } else {
+        latestOperationPlanIDs = new Set(loaded.map(item => item.operationPlanID))
+        const editingRows = options.preserveData ? operationPlanOptions.value.filter(item => item.isDraft ||
+            (item.operationPlanID === operationPlanObjectOriginalId.value && !latestOperationPlanIDs!.has(item.operationPlanID))) : []
+        operationPlanOptions.value = [...loaded, ...editingRows]
+        if (!options.preserveSelection && !latestOperationPlanIDs.has(currentOperationPlanId.value)) {
             currentOperationPlanId.value = operationPlanOptions.value[0]?.operationPlanID || ''
         }
     } catch (error) {
         if (
             loadVersion !== operationPlanObjectLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
@@ -5811,7 +5849,7 @@ async function loadOperationPlans() {
         }
 
         console.error('Failed to load operation plan objects:', error)
-        clearOperationPlans()
+        if (!options.preserveData) clearOperationPlans()
         ElMessage.error(t('operationPlan.planObject.messages.loadFailed'))
     } finally {
         if (loadVersion === operationPlanObjectLoadVersion) {
@@ -5874,11 +5912,11 @@ function processMovementLocation(row: TrainOperationPlanMovement) {
 function openProcessConstraintDrawer() {
     if (!selectedTrainProcessConstraints.value) return
     processConstraintDrawerVisible.value = true
-    void loadProcessConstraintCatalog()
+    void loadProcessConstraintCatalog(true)
 }
 
-async function loadProcessConstraintCatalog() {
-    if (!hasSchemeScope.value || loadingProcessConstraintCatalog.value || processConstraintCatalogScopeKey.value === stationSchemeScopeKey.value) return
+async function loadProcessConstraintCatalog(force = false) {
+    if (!hasSchemeScope.value || (!force && (loadingProcessConstraintCatalog.value || processConstraintCatalogScopeKey.value === stationSchemeScopeKey.value))) return
     const scope = getStationSchemeScope()
     const requestVersion = ++processConstraintCatalogVersion
     loadingProcessConstraintCatalog.value = true
@@ -6174,7 +6212,7 @@ function clearOperationPlanChart() {
     savingOperationBottleneckSummaryCategories.value = false
 }
 
-async function loadStationSchemes() {
+async function loadStationSchemes(options: PlanRefreshOptions = {}) {
     const instanceID = props.selectedInstanceId
     if (!instanceID) {
         stationSchemeLoadVersion++
@@ -6191,22 +6229,22 @@ async function loadStationSchemes() {
     loadingStationSchemes.value = true
     try {
         const response = await axios.get('/StationLayout/GetStationSchemes', { params: { instanceID } })
-        if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId) return
+        if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId || (options.isCurrent && !options.isCurrent())) return
 
         stationSchemeOptions.value = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeStationSchemeOption)
             .filter((item): item is StationSchemeOption => item !== null)
-        if (currentStationSchemeId.value === requestedSchemeID &&
+        latestStationSchemeIDs = new Set(stationSchemeOptions.value.map(item => item.id))
+        if (!options.preserveSelection && currentStationSchemeId.value === requestedSchemeID &&
             !stationSchemeOptions.value.some((item) => item.id === currentStationSchemeId.value)) {
             const fallbackSchemeID = stationSchemeOptions.value[0]?.id
             if (fallbackSchemeID) currentStationSchemeId.value = fallbackSchemeID
             else capacityStore.clearStationScheme(instanceID)
         }
     } catch (error) {
-        if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId) return
+        if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId || (options.isCurrent && !options.isCurrent())) return
         console.error('Failed to load operation plan station schemes:', error)
-        stationSchemeOptions.value = []
-        clearOperationPlans()
+        if (!options.preserveData) { stationSchemeOptions.value = []; clearOperationPlans() }
         ElMessage.error(t('stationLayout.messages.loadSchemesFailed'))
     } finally {
         if (loadVersion === stationSchemeLoadVersion && instanceID === props.selectedInstanceId) {
@@ -6215,7 +6253,7 @@ async function loadStationSchemes() {
     }
 }
 
-async function loadStationRoutes() {
+async function loadStationRoutes(options: PlanRefreshOptions = {}) {
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -6232,6 +6270,7 @@ async function loadStationRoutes() {
         })
         if (
             loadVersion !== stationRouteLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
@@ -6244,6 +6283,7 @@ async function loadStationRoutes() {
     } catch (error) {
         if (
             loadVersion !== stationRouteLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
@@ -6251,7 +6291,7 @@ async function loadStationRoutes() {
         }
 
         console.error('Failed to load operation plan station routes:', error)
-        stationRouteOptions.value = []
+        if (!options.preserveData) stationRouteOptions.value = []
     } finally {
         if (loadVersion === stationRouteLoadVersion) {
             loadingStationRoutes.value = false
@@ -6259,7 +6299,7 @@ async function loadStationRoutes() {
     }
 }
 
-async function loadStationRouteEnds() {
+async function loadStationRouteEnds(options: PlanRefreshOptions = {}) {
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -6276,6 +6316,7 @@ async function loadStationRouteEnds() {
         })
         if (
             loadVersion !== stationRouteEndLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
@@ -6288,6 +6329,7 @@ async function loadStationRouteEnds() {
     } catch (error) {
         if (
             loadVersion !== stationRouteEndLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
@@ -6295,7 +6337,7 @@ async function loadStationRouteEnds() {
         }
 
         console.error('Failed to load operation plan station route ends:', error)
-        stationRouteEndOptions.value = []
+        if (!options.preserveData) stationRouteEndOptions.value = []
     } finally {
         if (loadVersion === stationRouteEndLoadVersion) {
             loadingStationRouteEnds.value = false
@@ -6430,10 +6472,10 @@ async function recalculateCellOccupations() {
     }
 }
 
-async function loadTrainOperationPlan() {
+async function loadTrainOperationPlan(options: PlanRefreshOptions = {}) {
     savedAnalysisSignatures.delete(operationPlanScopeKey.value)
     if (recalculatingCellOccupations.value) return
-    clearTrainOperationPlanSelection()
+    if (!options.preserveSelection) clearTrainOperationPlanSelection()
     const { instanceID, stationSchemeID, operationPlanID } = getOperationPlanScope()
     if (!instanceID || !stationSchemeID || !operationPlanID) {
         clearTrainOperationPlan()
@@ -6449,6 +6491,7 @@ async function loadTrainOperationPlan() {
         })
         if (
             loadVersion !== trainOperationPlanLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim() ||
             operationPlanID !== getCurrentOperationPlanID()
@@ -6456,13 +6499,14 @@ async function loadTrainOperationPlan() {
             return
         }
 
-        normalizeTrainOperationPlanResponse(response.data)
+        normalizeTrainOperationPlanResponse(response.data, options.preserveSelection)
         if (isOperationPlanChartDataTab(activeOperationPlanTab.value)) {
-            await loadOperationPlanChartData()
+            await loadOperationPlanChartData(options)
         }
     } catch (error) {
         if (
             loadVersion !== trainOperationPlanLoadVersion ||
+            (options.isCurrent && !options.isCurrent()) ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim() ||
             operationPlanID !== getCurrentOperationPlanID()
@@ -6471,6 +6515,7 @@ async function loadTrainOperationPlan() {
         }
 
         console.error('Failed to load train operation plan:', error)
+        if (options.preserveData) { ElMessage.error(t('operationPlan.trainOperationPlan.messages.loadFailed')); return }
         trainOperationPlanTrains.value = []
         trainOperationPlanMovements.value = []
         trainProcessConstraints.value = []
@@ -6586,7 +6631,9 @@ async function loadOperationOccupationTimeSubTableSettings(
     instanceID: string,
     stationSchemeID: string,
     loadVersion = operationPlanChartLoadVersion,
+    preserveData = false,
 ) {
+    if (loadVersion !== operationPlanChartLoadVersion) return
     const operationPlanID = getCurrentOperationPlanID()
     if (!operationPlanID) {
         runWithoutOperationOccupationTimeSubTableSave(resetOperationOccupationTimeSubTables)
@@ -6631,6 +6678,7 @@ async function loadOperationOccupationTimeSubTableSettings(
         if (loadVersion !== operationPlanChartLoadVersion) return
         console.error('Failed to load operation occupation time sub table settings:', error)
         operationOccupationTimeSubTableSettingsError.value = true
+        if (preserveData) return
         runWithoutOperationOccupationTimeSubTableSave(() => {
             resetOperationOccupationTimeSubTables()
             syncOperationOccupationTimeSubTables(displayOperationOccupationTimeTableCells.value)
@@ -6658,6 +6706,7 @@ async function saveOperationOccupationTimeSubTableSettingsNow() {
     if (subTables.length === 0) return
 
     const savingRevision = operationOccupationTimeSubTableSaveRevision
+    occupationSubTablesDirty.value = true
     savingOperationOccupationTimeSubTableSettings.value = true
     try {
         const response = await axios.put('/OperationPlan/SaveOperationOccupationTimeSubTables', {
@@ -6677,8 +6726,20 @@ async function saveOperationOccupationTimeSubTableSettingsNow() {
         const settings = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeOperationOccupationTimeSubTableSetting)
             .filter((item): item is OperationOccupationTimeSubTable => item !== null)
-        if (settings.length > 0 && savingRevision === operationOccupationTimeSubTableSaveRevision) {
-            applyOperationOccupationTimeSubTableSettings(settings)
+        if (settings.length > 0 && settings.length === subTables.length) {
+            const oldIDs = subTables.map(item => item.subTableID), newIDs = settings.map(item => item.id)
+            const selectedID = savedSelectionID(oldIDs, newIDs, activeOperationOccupationTimeSubTableId.value)
+            operationOccupationTimeSubTableDialogTargetId.value = savedSelectionID(oldIDs, newIDs, operationOccupationTimeSubTableDialogTargetId.value)
+            if (savingRevision === operationOccupationTimeSubTableSaveRevision) {
+                applyOperationOccupationTimeSubTableSettings(settings)
+                occupationSubTablesDirty.value = false
+            }
+            else runWithoutOperationOccupationTimeSubTableSave(() => {
+                // Preserve edits made in flight, but send the assigned IDs on the next save.
+                operationOccupationTimeSubTables.value = operationOccupationTimeSubTables.value.map(item => ({ ...item,
+                    id: savedSelectionID(oldIDs, newIDs, item.id) || item.id }))
+            })
+            if (selectedID) activeOperationOccupationTimeSubTableId.value = selectedID
         }
     } catch (error) {
         console.error('Failed to save operation occupation time sub table settings:', error)
@@ -6692,6 +6753,7 @@ async function saveOperationOccupationTimeSubTableSettingsNow() {
 
 function scheduleSaveOperationOccupationTimeSubTableSettings(delay = 500) {
     if (suppressOperationOccupationTimeSubTableSave || loadingOperationOccupationTimeSubTableSettings.value) return
+    occupationSubTablesDirty.value = true
 
     if (operationOccupationTimeSubTableSaveTimer) {
         window.clearTimeout(operationOccupationTimeSubTableSaveTimer)
@@ -6977,15 +7039,13 @@ async function confirmStationPlanCreation() {
         if (!isCurrent()) return
         const savedTrain = normalizeTrainOperationPlanTrain(response.data?.train ?? response.data?.Train)
         const savedMovements = readArray(response.data, 'movements', 'Movements').map(normalizeTrainOperationPlanMovement)
-        if (!savedTrain || savedTrain.id !== train.id || savedMovements.length !== movements.length ||
-            savedMovements.some(row => !row || row.trainID !== train.id || !movements.some(item => item.movementID === row.movementID)) ||
-            new Set(savedMovements.map(row => row?.movementID)).size !== movements.length)
+        if (!savedTrain || !validSavedTrainIdentities(scope, savedTrain, savedMovements, movements.length))
             throw new Error(t('stationPlanView.creation.invalidResponse'))
         stationPlanActions.clear()
-        trainOperationPlanTrains.value = [...trainOperationPlanTrains.value.filter(row => row.id !== train.id), savedTrain]
-        trainOperationPlanMovements.value = [...trainOperationPlanMovements.value.filter(row => row.trainID !== train.id),
+        trainOperationPlanTrains.value = [...trainOperationPlanTrains.value.filter(row => row.id !== savedTrain.id), savedTrain]
+        trainOperationPlanMovements.value = [...trainOperationPlanMovements.value.filter(row => row.trainID !== savedTrain.id),
             ...savedMovements.filter((row): row is TrainOperationPlanMovement => row !== null)]
-        selectedTrainOperationPlanTrainId.value = train.id
+        selectedTrainOperationPlanTrainId.value = savedTrain.id
         clearOperationAnalysisSnapshotState()
         scheduleSaveOperationAnalysisSnapshot()
         resetStationPlanCreation()
@@ -7150,8 +7210,7 @@ async function replayStationPlanAction(operation: 'undo' | 'redo') {
 }
 
 async function refreshStationPlanView() {
-    await loadStationRoutes()
-    await loadTrainOperationPlan()
+    await refreshOperationPlanData()
 }
 
 async function loadStationPlanSettings() {
@@ -7317,7 +7376,8 @@ async function persistStationPlanCharts(request: StationPlanChartSave) {
         const response = await axios.put('/OperationPlan/SaveStationPlanCharts', { ...scope, charts: request.charts })
         if (version !== stationPlanSettingsVersion || scopeKey !== operationPlanScopeKey.value) return
         if (response.data?.isConfigured !== true) throw new Error('Station plan charts were not saved')
-        applyStationPlanCharts(normalizeStationPlanCharts(response.data.charts), request.selectedID)
+        const charts = normalizeStationPlanCharts(response.data.charts)
+        applyStationPlanCharts(charts, savedSelectionID(request.charts.map(item => item.chartID), charts.map(item => item.chartID), request.selectedID))
         pendingStationPlanChartSave = null
         if (request.closeDialog) stationPlanSettingsVisible.value = false
         ElMessage.success(t('stationPlanView.settingsSaved'))
@@ -7331,7 +7391,7 @@ async function persistStationPlanCharts(request: StationPlanChartSave) {
     }
 }
 
-async function loadOperationPlanChartData() {
+async function loadOperationPlanChartData(options: PlanRefreshOptions = {}) {
     const { instanceID, stationSchemeID, operationPlanID } = getOperationPlanScope()
     if (!instanceID || !stationSchemeID || !operationPlanID) {
         clearOperationPlanChart()
@@ -7339,30 +7399,29 @@ async function loadOperationPlanChartData() {
     }
 
     const loadVersion = ++operationPlanChartLoadVersion
+    const isCurrent = () => loadVersion === operationPlanChartLoadVersion &&
+        instanceID === props.selectedInstanceId && stationSchemeID === currentStationSchemeId.value.trim() &&
+        operationPlanID === getCurrentOperationPlanID() && (!options.isCurrent || options.isCurrent())
     capacityReportLoadedScope.value = ''
     loadingOperationPlanChart.value = true
     clearOperationAnalysisSnapshotState()
     try {
         if (stationRouteOptions.value.length === 0 && !loadingStationRoutes.value) {
-            await loadStationRoutes()
+            await loadStationRoutes(options)
         }
+        if (!isCurrent()) return
         await Promise.all([
             loadOperationPlanChartResources(instanceID, stationSchemeID, loadVersion),
-            loadStationRouteEnds(),
+            loadStationRouteEnds(options),
             loadOperationBottleneckSummaryCategories(instanceID, stationSchemeID, loadVersion),
         ])
-        await loadOperationOccupationTimeSubTableSettings(instanceID, stationSchemeID, loadVersion)
-        if (activeOperationPlanTab.value === 'stationPlanView' && loadVersion === operationPlanChartLoadVersion) await loadStationPlanSettings()
-        if (
-            loadVersion !== operationPlanChartLoadVersion ||
-            instanceID !== props.selectedInstanceId ||
-            stationSchemeID !== currentStationSchemeId.value.trim() ||
-            operationPlanID !== getCurrentOperationPlanID()
-        ) {
-            return
-        }
-
+        if (!isCurrent()) return
+        await loadOperationOccupationTimeSubTableSettings(instanceID, stationSchemeID, loadVersion, options.preserveData)
+        if (!isCurrent()) return
+        if (activeOperationPlanTab.value === 'stationPlanView') await loadStationPlanSettings()
+        if (!isCurrent()) return
         await nextTick()
+        if (!isCurrent()) return
         if (operationPlanChartBars.value.length === 0) {
             await loadOperationAnalysisSnapshotFallback(instanceID, stationSchemeID, loadVersion)
             if (loadVersion === operationPlanChartLoadVersion) capacityReportLoadedScope.value = operationPlanScopeKey.value
@@ -7370,8 +7429,9 @@ async function loadOperationPlanChartData() {
         }
         capacityReportLoadedScope.value = operationPlanScopeKey.value
     } catch (error) {
-        if (loadVersion !== operationPlanChartLoadVersion) return
+        if (loadVersion !== operationPlanChartLoadVersion || (options.isCurrent && !options.isCurrent())) return
         console.error('Failed to load operation plan chart:', error)
+        if (options.preserveData) { ElMessage.error(t('operationPlan.trainOperationChart.messages.loadFailed')); return }
         const fallbackLoaded = await loadOperationAnalysisSnapshotFallback(instanceID, stationSchemeID, loadVersion)
         if (fallbackLoaded && loadVersion === operationPlanChartLoadVersion) capacityReportLoadedScope.value = operationPlanScopeKey.value
         if (!fallbackLoaded) {
@@ -7731,7 +7791,10 @@ async function refreshOperationPlanData() {
         return
     }
 
-    await Promise.all([loadStationRoutes(), loadTrainOperationPlan()])
+    if (bottleneckCategoriesDirty.value) await saveOperationBottleneckSummaryCategoriesNow()
+    if (occupationSubTablesDirty.value) await saveOperationOccupationTimeSubTableSettingsNow()
+    if (analysisDraftDirty.value) { scheduleSaveOperationAnalysisSnapshot(0); await analysisSaveQueue.flush() }
+    await Promise.all([reloadParameterSets(), planReferenceRefresh.request()])
 }
 
 async function handleStationSchemeChange() {
@@ -7745,7 +7808,7 @@ async function handleStationSchemeChange() {
     await loadOperationPlans()
     if (operationPlanDisposed || changeVersion !== stationSchemeChangeVersion ||
         instanceID !== props.selectedInstanceId || stationSchemeID !== currentStationSchemeId.value) return
-    await refreshOperationPlanData()
+    await Promise.all([loadStationRoutes(), loadTrainOperationPlan()])
 }
 
 async function handleOperationPlanChange() {
@@ -7774,11 +7837,87 @@ watch(routePickerEndpointFilterKey, () => {
     if (routePickerVisible.value) routePickerPreviewRouteId.value = ''
 })
 
+const planRefreshBlocked = computed(() => operationPlanInlineActive.value || operationPlanObjectInlineActive.value ||
+    stationPlanCreationActive.value || stationProcessTrainVisible.value || stationPlanSettingsVisible.value ||
+    operationOccupationTimeSubTableDialogVisible.value || operationBottleneckRoutePickerVisible.value ||
+    processPlanDialogVisible.value || routePickerVisible.value || cellOccupancyImportVisible.value ||
+    operationPlanChartDrag.value !== null || stationPlanActions.busy || openingResultPlan.value || exportingCapacityReport.value ||
+    savingOperationPlanObject.value || savingTrainOperationPlanTrain.value || savingTrainOperationPlanMovement.value ||
+    stationPlanCreationSaving.value || stationProcessTrainSaving.value || generatingPlanFromProcess.value ||
+    deletingTrainOperationPlanTrains.value || confirmingTrainBatchDelete.value || recalculatingCellOccupations.value ||
+    cellOccupancyImportBusy.value || refreshingCellOccupancyImport.value || savingStationPlanSettings.value ||
+    stationPlanSettingsSaveError.value || savingOperationBottleneckSummaryCategories.value ||
+    savingOperationOccupationTimeSubTableSettings.value || savingOperationAnalysisSnapshot.value ||
+    savingBottleneckCategoryDraft.value || analysisDraftDirty.value || bottleneckCategoriesDirty.value || occupationSubTablesDirty.value)
+
+const planDetailRefresh = useDeferredTabRefresh({
+    active: () => props.active,
+    scope: () => operationPlanScopeKey.value,
+    blocked: () => planRefreshBlocked.value,
+    automatic: false,
+    refresh: async isCurrent => {
+        await stationScopeReady
+        if (!isCurrent()) return
+        // Shared station selections can belong to drafts in other retained tabs.
+        if (latestStationSchemeIDs && !latestStationSchemeIDs.has(currentStationSchemeId.value)) {
+            return
+        }
+        if (latestOperationPlanIDs && !latestOperationPlanIDs.has(currentOperationPlanId.value)) {
+            currentOperationPlanId.value = operationPlanOptions.value.find(item => !item.isDraft && latestOperationPlanIDs!.has(item.operationPlanID))?.operationPlanID || ''
+            await handleOperationPlanChange()
+            return
+        }
+        if (operationBottleneckSummaryCategorySaveTimer) {
+            window.clearTimeout(operationBottleneckSummaryCategorySaveTimer)
+            operationBottleneckSummaryCategorySaveTimer = null
+            if (!await saveOperationBottleneckSummaryCategoriesNow()) return
+        }
+        if (operationOccupationTimeSubTableSaveTimer) {
+            window.clearTimeout(operationOccupationTimeSubTableSaveTimer)
+            operationOccupationTimeSubTableSaveTimer = null
+            await saveOperationOccupationTimeSubTableSettingsNow()
+        }
+        await analysisSaveQueue.flush()
+        if (isCurrent()) await loadTrainOperationPlan({ preserveData: true, preserveSelection: true, isCurrent })
+    },
+})
+
+// Existing loaders use these generations before applying chart subrequests. Edits begun
+// during a background request must also invalidate those dependent requests.
+watch([() => props.active, planRefreshBlocked], ([active, blocked]) => {
+    if ((active && !blocked) || !planDetailRefresh.refreshing.value) return
+    trainOperationPlanLoadVersion++
+    operationPlanChartLoadVersion++
+    if (loadingStationPlanSettings.value) stationPlanSettingsVersion++
+    loadingTrainOperationPlan.value = false
+    loadingOperationPlanChart.value = false
+    loadingStationPlanSettings.value = false
+    loadingOperationBottleneckSummaryCategories.value = false
+    loadingOperationOccupationTimeSubTableSettings.value = false
+}, { flush: 'sync' })
+
+const planReferenceRefresh = useDeferredTabRefresh({
+    active: () => props.active,
+    scope: () => stationSchemeScopeKey.value,
+    refresh: async isCurrent => {
+        await stationScopeReady
+        if (!isCurrent()) return
+        const options = { preserveData: true, preserveSelection: true, isCurrent }
+        await loadStationSchemes(options)
+        if (!isCurrent()) return
+        if (latestStationSchemeIDs && !latestStationSchemeIDs.has(currentStationSchemeId.value)) return
+        await Promise.all([loadOperationPlans(options), loadStationRoutes(options), loadStationRouteEnds(options), loadProcessConstraintCatalog(true)])
+        if (!isCurrent()) return
+        if (routePickerVisible.value) await loadRoutePickerLayoutPreview()
+        if (isCurrent()) await planDetailRefresh.request()
+    },
+})
+
 watch(activeOperationPlanTab, (tab) => {
     if (tab !== 'stationPlanView') { resetStationPlanCreation(); resetStationProcessTrain() }
     cancelOperationPlanChartDrag()
-    if (!openingResultPlan.value && isOperationPlanChartDataTab(tab)) {
-        void loadOperationPlanChartData()
+    if (props.active && !openingResultPlan.value) {
+        void planReferenceRefresh.request()
     }
 })
 
@@ -7811,6 +7950,11 @@ watch([trainOperationPlanStartTime, trainOperationPlanEndTime], () => {
 })
 
 watch(operationPlanScopeKey, () => {
+    analysisDraftRevision++
+    bottleneckCategoriesRevision++
+    analysisDraftDirty.value = false
+    bottleneckCategoriesDirty.value = false
+    occupationSubTablesDirty.value = false
     selectResourceOccupancyChartCells(null)
     resetStationProcessTrain()
     resetStationPlanCreation()
@@ -7887,7 +8031,8 @@ watch([operationOccupationTotalTimeSeconds, operationOccupationEmptyWasteFactor]
 watch(
     displayOperationOccupationTimeTableCells,
     (cells) => {
-        syncOperationOccupationTimeSubTables(cells)
+        // Resource reloads also replace this computed list. Its derived layout is not a user edit.
+        runWithoutOperationOccupationTimeSubTableSave(() => syncOperationOccupationTimeSubTables(cells))
     },
     { immediate: true },
 )
@@ -7895,7 +8040,8 @@ watch(
 watch(
     operationOccupationTimeSubTables,
     () => {
-        if (suppressOperationOccupationTimeSubTableSave || loadingOperationOccupationTimeSubTableSettings.value) return
+        if (suppressOperationOccupationTimeSubTableSave || loadingOperationOccupationTimeSubTableSettings.value ||
+            loadingOperationPlanChart.value || loadingTrainOperationPlan.value) return
         operationOccupationTimeSubTableSaveRevision += 1
         scheduleSaveOperationOccupationTimeSubTableSettings()
     },
@@ -7916,6 +8062,7 @@ watch(
 watch(
     () => props.selectedInstanceId,
     instanceID => {
+        latestStationSchemeIDs = null
         resultPlanNavigationVersion++
         openingResultPlan.value = false
         stationScopeReady = (async () => {

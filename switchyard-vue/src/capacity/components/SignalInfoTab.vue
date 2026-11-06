@@ -4,7 +4,7 @@
             <el-collapse-item :title="t('stationLayout.draw.signal')" name="1">
                 <el-form label-width="auto" style="margin:10px">
                     <el-form-item label="ID">
-                        <el-input v-model="signal.id" />
+                        <el-input :model-value="signal.id" readonly />
                     </el-form-item>
                     <el-form-item :label="t('stationLayout.editor.binding.position')">
                         <div style="display: flex;">

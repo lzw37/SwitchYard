@@ -116,7 +116,7 @@
 <script setup lang="ts">
 import ActionButton from '@/components/ui/ActionButton.vue'
 import { Check, Close, CopyDocument, Delete, Edit, Plus, Refresh } from '@element-plus/icons-vue'
-import { onMounted, reactive, ref } from 'vue'
+import { onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import axios from '@/utils/axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -132,6 +132,7 @@ interface CapacityInstance {
     isActive: number
 }
 
+const props = withDefaults(defineProps<{ active?: boolean }>(), { active: true })
 const emit = defineEmits<{
     instancesChanged: []
 }>()
@@ -186,7 +187,9 @@ const copyRules = reactive<FormRules>({
     ],
 })
 
+let loadVersion = 0
 const loadInstances = async () => {
+    const version = ++loadVersion
     loading.value = true
     try {
         const response = await axios.get<PagedResult<CapacityInstance>>('/Capacity/GetInstancePage', {
@@ -196,6 +199,7 @@ const loadInstances = async () => {
             },
         })
 
+        if (version !== loadVersion) return
         const result = response.data
         const totalPages = Math.max(1, Math.ceil((result.totalCount || 0) / (result.pageSize || pagination.pageSize)))
         if (result.totalCount > 0 && pagination.pageNumber > totalPages) {
@@ -212,12 +216,11 @@ const loadInstances = async () => {
         pagination.pageSize = result.pageSize || pagination.pageSize
         pagination.totalCount = result.totalCount || 0
     } catch (error: any) {
+        if (version !== loadVersion) return
         console.error('Failed to load capacity instances:', error)
-        instances.value = []
-        pagination.totalCount = 0
         ElMessage.error(t('capacityInstance.messages.loadError'))
     } finally {
-        loading.value = false
+        if (version === loadVersion) loading.value = false
     }
 }
 
@@ -406,6 +409,8 @@ const formatDate = (dateString?: string) => {
 onMounted(() => {
     void loadInstances()
 })
+watch(() => props.active, (active) => { if (active) void loadInstances() })
+onBeforeUnmount(() => { loadVersion++ })
 </script>
 
 <style scoped>

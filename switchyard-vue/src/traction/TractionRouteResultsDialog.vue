@@ -28,6 +28,7 @@ const selectedKeys = ref<string[]>([]), activeKey = ref(''), report = shallowRef
 const commonVisible = ref(false), commonWorkspace = ref<TractionWorkspaceContent | null>(null)
 const commonFields = ref<TractionBatchField[]>(['train', 'signal'])
 const resultSelectionIds = ref<string[]>([]), transferring = ref(false), transferError = ref('')
+const hasSelectedParameterSet = computed(() => !!props.parameterSetId && !!props.parameterSets?.some(set => set.id === props.parameterSetId))
 const transferTargetName = ref('')
 const transferReport = shallowRef<TractionParameterTransferReport | null>(null)
 const canTransferRow = (row: TractionRouteCase) => !!row.savedAtUtc && row.isCurrent && props.routes.some(route => route.id === row.routeId)
@@ -48,9 +49,9 @@ function selectResults(rows: TractionRouteCase[]) {
     resultSelectionIds.value = rows.map(row => row.id); transferReport.value = null; transferError.value = ''
 }
 async function transferSelectedResults() {
-    if (!props.transferResults || !selectedResults.value.length || !props.parameterSetId || props.busy || running.value || transferring.value) return
+    if (!props.transferResults || !selectedResults.value.length || !hasSelectedParameterSet.value || props.parameterSetsLoading || props.parameterSetError || props.busy || running.value || transferring.value) return
     const key = props.batchScopeKey
-    transferTargetName.value = props.parameterSets?.find(set => set.id === props.parameterSetId)?.name || props.parameterSetId
+    transferTargetName.value = props.parameterSets?.find(set => set.id === props.parameterSetId)?.name || props.parameterSetId || ''
     transferring.value = true; transferReport.value = null; transferError.value = ''
     try { transferReport.value = await props.transferResults(selectedResults.value.map(row => ({ ...row }))) }
     catch (error) { transferError.value = batchFailureMessage(error) }
@@ -203,9 +204,9 @@ onBeforeUnmount(() => { generation++; stopRequested.value = true; loadingQueue.l
         <el-tab-pane :label="ui('已有结果', 'Saved results')" name="results" :disabled="running">
         <div class="route-results-toolbar"><span>{{ ui('进路记录', 'Routes') }} {{ rows.length }} · {{ ui('已有结果', 'Results') }} {{ rows.filter(r => r.savedAtUtc).length }}</span><div><el-button :disabled="busy || transferring" @click="emit('refresh')">{{ ui('刷新列表', 'Refresh list') }}</el-button><el-button type="primary" :disabled="busy || transferring || !prepareBatch" @click="tab = 'batch'">{{ ui('批量计算', 'Batch calculate') }}</el-button></div></div>
         <div v-if="transferResults" class="results-transfer-toolbar">
-            <label>{{ ui('计算参数集', 'Calculation parameter set') }}<el-select :model-value="parameterSetId" :loading="parameterSetsLoading" :disabled="busy || transferring || parameterSetsLoading" :aria-label="ui('结果带入目标参数集', 'Target parameter set for saved results')" @update:model-value="(value: string) => emit('update:parameterSetId', value)"><el-option v-for="set in parameterSets" :key="set.id" :value="set.id" :label="set.name" /></el-select></label>
+            <label>{{ ui('计算参数集', 'Calculation parameter set') }}<el-select :model-value="parameterSetId" :loading="parameterSetsLoading" :disabled="busy || transferring || parameterSetsLoading" :aria-label="ui('结果带入目标参数集', 'Target parameter set for saved results')" @update:model-value="(value: string) => emit('update:parameterSetId', value)"><el-option v-if="parameterSetId && !hasSelectedParameterSet" :value="parameterSetId" :label="parameterSetId + ' · ' + ui('参数集已不存在，请重新选择', 'Parameter set unavailable; select another')" disabled /><el-option v-for="set in parameterSets" :key="set.id" :value="set.id" :label="set.name" /></el-select></label>
             <span>{{ ui('已选', 'Selected') }} {{ selectedResults.length }} · {{ ui('带入作业时间和轨道电路占用时间', 'Apply operation and track-circuit occupancy times') }}</span>
-            <el-button type="primary" :loading="transferring" :disabled="busy || transferring || !selectedResults.length || !parameterSetId || parameterSetsLoading || !!parameterSetError" @click="transferSelectedResults">{{ ui('带入计算参数', 'Apply to calculation parameters') }} ({{ selectedResults.length }})</el-button>
+            <el-button type="primary" :loading="transferring" :disabled="busy || transferring || !selectedResults.length || !hasSelectedParameterSet || parameterSetsLoading || !!parameterSetError" @click="transferSelectedResults">{{ ui('带入计算参数', 'Apply to calculation parameters') }} ({{ selectedResults.length }})</el-button>
         </div>
         <el-alert v-if="parameterSetError && transferResults" :title="ui('计算参数集加载失败', 'Could not load calculation parameter sets')" type="error" :closable="false"><el-button link @click="emit('reload-parameter-sets')">{{ ui('重新加载', 'Reload') }}</el-button></el-alert>
         <el-alert v-if="transferError || transferReport" :title="transferError || transferSummary" :type="transferError || transferReport?.error ? 'error' : transferReport?.skippedCellCount ? 'warning' : 'success'" :closable="false" show-icon />

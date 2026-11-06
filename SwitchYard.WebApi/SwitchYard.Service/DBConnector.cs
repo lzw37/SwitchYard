@@ -17,6 +17,7 @@ namespace SwitchYard.Service
         // Transaction support fields shared by connectors
         protected DbConnection? _transactionConnection;
         protected DbTransaction? _transaction;
+        internal bool HasActiveTransaction => _transaction is not null;
         protected static IConfiguration? _configuration;
         private readonly string _databaseSectionName;
 

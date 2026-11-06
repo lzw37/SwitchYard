@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Dapper;
 using SwitchYard.Service.Models;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -34,6 +35,7 @@ public sealed partial class TractionWorkspaceStore
             var old = ReadProjectTrains(scope.InstanceID);
             if ((old?.Revision ?? 0) != revision) throw new TractionProjectTrainConflictException(old?.Revision ?? 0);
             if (revision >= TractionWorkspaceValidation.MaximumRevision) throw new ArgumentException("Project train revision is exhausted.");
+            catalog = AssignPresetIds(catalog, old?.Catalog);
             var nextById = catalog.Presets.ToDictionary(p => p.Id, StringComparer.Ordinal);
             var affected = (old?.Catalog.Presets ?? []).Where(p => !nextById.TryGetValue(p.Id, out var next) || !SameTrain(p.Parameters, next.Parameters)).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var item in ProjectWorkspaces(scope.InstanceID)) {
@@ -52,6 +54,16 @@ public sealed partial class TractionWorkspaceStore
     private static TractionTrainPresetCatalog NormalizeCatalog(TractionTrainPresetCatalog catalog) => catalog with {
         Presets = catalog.Presets.Select(p => p with { Parameters = TrainCharacteristicTables.Normalize(p.Parameters) }).ToArray()
     };
+    private static TractionTrainPresetCatalog AssignPresetIds(TractionTrainPresetCatalog catalog, TractionTrainPresetCatalog? existing)
+    {
+        var persisted = (existing?.Presets ?? []).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
+        var ids = catalog.Presets.ToDictionary(p => p.Id,
+            p => persisted.Contains(p.Id) ? p.Id : SnowflakeIdGenerator.Shared.NextIdString(), StringComparer.Ordinal);
+        return catalog with {
+            SelectedId = ids[catalog.SelectedId],
+            Presets = catalog.Presets.Select(p => p with { Id = ids[p.Id] }).ToArray()
+        };
+    }
     private static bool SameTrain(SpeedProfileTrainInput a, SpeedProfileTrainInput b) => JsonSerializer.Serialize(TrainCharacteristicTables.Normalize(a)) == JsonSerializer.Serialize(TrainCharacteristicTables.Normalize(b));
     private static bool SamePresets(TractionTrainPresetCatalog a, TractionTrainPresetCatalog b) => a.Version == b.Version && JsonSerializer.Serialize(a.Presets) == JsonSerializer.Serialize(b.Presets);
 
@@ -119,7 +131,7 @@ public sealed partial class TractionWorkspaceStore
                 var signature = JsonSerializer.Serialize(new { Name = preset.Name.Trim().ToUpperInvariant(), NameEn = preset.NameEn?.Trim().ToUpperInvariant(), Train = TrainCharacteristicTables.Normalize(preset.Parameters) });
                 merged.TryGetValue(signature, out var same);
                 if (same is null) {
-                    var id = presets.Any(p => p.Id == preset.Id) ? Guid.NewGuid().ToString("N") : preset.Id;
+                    var id = SnowflakeIdGenerator.Shared.NextIdString();
                     same = preset with { Id = id, Name = UniqueName(preset.Name, false), NameEn = preset.NameEn is null ? null : UniqueName(preset.NameEn, true) };
                     presets.Add(same);
                     merged[signature] = same;

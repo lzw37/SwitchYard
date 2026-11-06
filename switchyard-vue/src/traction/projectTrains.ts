@@ -18,7 +18,10 @@ export async function saveProjectTrains(scope: TractionScope, revision: number, 
     const snapshot = cloneTrainPresetCatalog(catalog)
     const { data } = await axios.put<ProjectTrains>(endpoint, { instanceID: scope.instanceID, stationSchemeID: scope.stationSchemeID, revision, catalog: snapshot }, { timeout: 60_000 })
     const saved = normalize(data, scope.instanceID)
-    if (saved.revision !== revision + 1 || JSON.stringify(saved.catalog) !== JSON.stringify(snapshot)) throw new Error('Project train library save was not acknowledged.')
+    const definitions = (value: TrainPresetCatalog) => value.presets.map(({ id: _id, ...definition }) => definition)
+    if (saved.revision !== revision + 1 ||
+        saved.catalog.presets.findIndex(preset => preset.id === saved.catalog.selectedId) !== snapshot.presets.findIndex(preset => preset.id === snapshot.selectedId) ||
+        JSON.stringify(definitions(saved.catalog)) !== JSON.stringify(definitions(snapshot))) throw new Error('Project train library save was not acknowledged.')
     return saved
 }
 /** A route owns its selection; the parameter definitions always come from its project. */

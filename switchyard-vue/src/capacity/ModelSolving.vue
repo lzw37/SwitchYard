@@ -21,6 +21,7 @@
                         :label="scheme.name || scheme.id"
                         :value="scheme.id"
                     />
+                    <el-option v-if="stationSchemeId && !stationSchemes.some(scheme => scheme.id === stationSchemeId)" :label="stationSchemeId" :value="stationSchemeId" />
                 </el-select>
             </div>
             <div class="form-field">
@@ -38,6 +39,7 @@
                         :label="plan.name || plan.operationPlanID"
                         :value="plan.operationPlanID"
                     />
+                    <el-option v-if="operationPlanId && !operationPlans.some(plan => plan.operationPlanID === operationPlanId)" :label="operationPlanId" :value="operationPlanId" />
                 </el-select>
             </div>
 
@@ -192,12 +194,14 @@ import SolveJobManager from './components/SolveJobManager.vue'
 import SolveJobLogs from './components/SolveJobLogs.vue'
 import SolverParametersForm from './components/SolverParametersForm.vue'
 import { applySolveSettings, normalizeSolveSettings } from './solveSettings'
+import { sameSolveInputIdentities } from './persistedIdentity'
 import JsonViewer from '@/components/ui/JsonViewer.vue'
 import { isSolveJobActive, isSolveJobWaitingForAgent, solveJobDisplayStatus, solveJobTiming, type SolveJob } from './solveJobs'
 import { SolveDraftSaveQueue } from './solveDraftSaveQueue'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useDeferredTabRefresh } from './useDeferredTabRefresh'
 import { useAuthStore } from '@/stores/auth'
 import { useCapacityStore } from '@/stores/capacity'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -253,7 +257,7 @@ interface CapacityAgentResources {
     collectedAt: string
 }
 
-const props = defineProps<{ selectedInstanceId: string; newTaskRequest?: PlanNavigationRequest | null }>()
+const props = withDefaults(defineProps<{ selectedInstanceId: string; newTaskRequest?: PlanNavigationRequest | null; active?: boolean }>(), { active: true })
 const emit = defineEmits<{ 'new-task-request-handled': [requestId: number]; 'view-plan': [scope: PlanNavigationScope] }>()
 const { t } = useI18n()
 
@@ -277,6 +281,7 @@ const requestLoadError = ref('')
 const loadingJobInput = ref(false)
 const inputEditorVisible = ref(false)
 const editingInputJson = ref('')
+let inputEditorBaseline = ''
 const agentManagerVisible = ref(false)
 const activeDataTab = ref('request')
 const draftMode = ref(false)
@@ -309,6 +314,8 @@ const progressNow = ref(Date.now())
 const currentTiming = computed(() => currentJob.value ? solveJobTiming(currentJob.value, progressNow.value) : null)
 let schemeLoadVersion = 0
 let planLoadVersion = 0
+let agentLoadVersion = 0
+let taskEditRevision = 0
 
 const connectedAgents = computed(() => agents.value.filter((agent) => agent.isConnected))
 const selectedAgent = computed(() =>
@@ -359,6 +366,7 @@ const draftQueue = new SolveDraftSaveQueue(
 function scheduleDraftSave() {
     const job = currentJob.value
     if (!draftReady.value || job?.status !== 'draft' || job.instanceId !== props.selectedInstanceId) return
+    taskEditRevision++
     draftQueue.schedule(job.jobId, {
         instanceId: job.instanceId, name: taskName.value,
         stationSchemeId: stationSchemeId.value, operationPlanId: operationPlanId.value,
@@ -384,11 +392,10 @@ watch(stationSchemeId, () => {
     }
 }, { flush: 'sync' })
 
-async function loadStationSchemes() {
+async function loadStationSchemes(preserveSelection = false) {
     const instanceID = props.selectedInstanceId
     const requestedSchemeId = stationSchemeId.value
     const loadVersion = ++schemeLoadVersion
-    stationSchemes.value = []
     loadingSchemes.value = false
     if (!instanceID) return
 
@@ -399,7 +406,7 @@ async function loadStationSchemes() {
         stationSchemes.value = (Array.isArray(response.data) ? response.data : [])
             .map((item: any) => ({ id: String(item.id || '').trim(), name: String(item.name || '').trim() }))
             .filter((item: StationScheme) => item.id)
-        if (!formLocked.value && requestedSchemeId === stationSchemeId.value && !stationSchemes.value.some(scheme => scheme.id === stationSchemeId.value)) {
+        if (!preserveSelection && !formLocked.value && requestedSchemeId === stationSchemeId.value && !stationSchemes.value.some(scheme => scheme.id === stationSchemeId.value)) {
             const firstScheme = stationSchemes.value[0]?.id
             if (firstScheme) stationSchemeId.value = firstScheme
             else stationSchemeId.value = ''
@@ -413,11 +420,10 @@ async function loadStationSchemes() {
     }
 }
 
-async function loadOperationPlans() {
+async function loadOperationPlans(preserveSelection = false) {
     const instanceID = props.selectedInstanceId
     const stationSchemeID = stationSchemeId.value
     const loadVersion = ++planLoadVersion
-    clearPlansAndInput()
     loadingPlans.value = false
     if (!instanceID || !stationSchemeID) return
 
@@ -436,9 +442,8 @@ async function loadOperationPlans() {
                 name: String(item.name || '').trim(),
             }))
             .filter((item: OperationPlan) => item.operationPlanID)
-        operationPlanId.value = operationPlanId.value || operationPlans.value.find((plan) => plan.operationPlanID === 'default')?.operationPlanID
-            || operationPlans.value[0]?.operationPlanID
-            || ''
+        if (!preserveSelection) operationPlanId.value = operationPlanId.value || operationPlans.value.find((plan) => plan.operationPlanID === 'default')?.operationPlanID
+            || operationPlans.value[0]?.operationPlanID || ''
     } catch (error) {
         if (loadVersion !== planLoadVersion || instanceID !== props.selectedInstanceId || stationSchemeID !== stationSchemeId.value) return
         console.error(error)
@@ -449,19 +454,22 @@ async function loadOperationPlans() {
 }
 
 async function loadAgents(silent = true) {
+    const requestVersion = ++agentLoadVersion
     if (!silent) loadingAgents.value = true
     try {
         const response = await axios.get<CapacityAgent[]>('/api/capacity-agents')
+        if (disposed || requestVersion !== agentLoadVersion) return
         agents.value = (Array.isArray(response.data) ? response.data : []).map(normalizeAgent)
         if (!selectedAgentId.value && !formLocked.value) {
             selectedAgentId.value = connectedAgents.value.find(agent => agent.canUse && agent.isAvailable)?.agentId || ''
         }
         syncSelectedModel()
     } catch (error) {
+        if (disposed || requestVersion !== agentLoadVersion) return
         console.error(error)
         if (!silent) ElMessage.error(t('modelSolving.messages.loadAgentsFailed'))
     } finally {
-        if (!silent) loadingAgents.value = false
+        if (requestVersion === agentLoadVersion) loadingAgents.value = false
     }
 }
 
@@ -507,12 +515,22 @@ function syncJobFields(job: SolveJob) {
     operationPlanId.value = job.sourceOperationPlanId || ''
     selectedAgentId.value = job.agentId; selectedModelId.value = job.modelId
 }
-function openInputEditor() { editingInputJson.value = inputJson.value; inputEditorVisible.value = true; draftMode.value = true }
+function openInputEditor() { inputEditorBaseline = inputJson.value; editingInputJson.value = inputEditorBaseline; inputEditorVisible.value = true; draftMode.value = true }
 async function saveInputEdit() {
+    if (formLocked.value || generatingInput.value || inputJson.value !== inputEditorBaseline) {
+        ElMessage.error(t('modelSolving.messages.inputChanged')); return
+    }
     let formatted: string
-    try { formatted = JSON.stringify(applySolveSettings(JSON.parse(editingInputJson.value), solverSettings.value), null, 2) }
+    try {
+        const edited = JSON.parse(editingInputJson.value)
+        if (!sameSolveInputIdentities(JSON.parse(inputEditorBaseline || 'null'), edited)) {
+            ElMessage.error(t('modelSolving.messages.readonlyIds')); return
+        }
+        formatted = JSON.stringify(applySolveSettings(edited, solverSettings.value), null, 2)
+    }
     catch { ElMessage.error(t('modelSolving.messages.invalidJson')); return }
     inputJson.value = formatted
+    inputEditorBaseline = formatted
     try { await flushDraft(); inputEditorVisible.value = false; activeDataTab.value = 'request' }
     catch (error) { ElMessage.error(apiErrorMessage(error, t('modelSolving.workspace.saveFailed'))) }
 }
@@ -702,22 +720,18 @@ function downloadResult() {
 function selectAgent(agent: CapacityAgent | undefined) {
     if (formLocked.value || !agent?.isConnected || !agent.canUse || !agent.isAvailable) return
     selectedAgentId.value = agent.agentId
-    syncSelectedModel()
+    syncSelectedModel(true)
 }
 
 function handleAgentSelectionChange() {
     draftMode.value = true
-    syncSelectedModel()
+    syncSelectedModel(true)
 }
 
-function syncSelectedModel() {
-    if (!formLocked.value && !availableModels.value.some((model) => model.id === selectedModelId.value)) {
+function syncSelectedModel(replaceMissing = false) {
+    if (!formLocked.value && (!selectedModelId.value || (replaceMissing && !availableModels.value.some((model) => model.id === selectedModelId.value)))) {
         selectedModelId.value = availableModels.value[0]?.id || ''
     }
-}
-
-function clearPlansAndInput() {
-    operationPlans.value = []
 }
 
 function agentStatusText(agent: CapacityAgent) {
@@ -860,6 +874,8 @@ watch(() => props.selectedInstanceId, () => {
     jobRequestVersion++
     selectedJobId.value = ''
     currentJob.value = null
+    stationSchemes.value = []
+    operationPlans.value = []
     stationSchemeId.value = capacityStore.stationSchemeId(props.selectedInstanceId)
     inputJson.value = ''
     inputEditorVisible.value = false
@@ -871,7 +887,7 @@ watch(() => props.selectedInstanceId, () => {
     submitting.value = false
 }, { flush: 'sync' })
 watch(() => props.selectedInstanceId, () => void loadStationSchemes(), { immediate: true })
-watch([() => props.selectedInstanceId, stationSchemeId], () => void loadOperationPlans(), { immediate: true })
+watch([() => props.selectedInstanceId, stationSchemeId], () => { operationPlans.value = []; void loadOperationPlans() }, { immediate: true })
 watch(operationPlanId, () => { if (draftReady.value && currentJob.value?.status === 'draft' && currentJob.value.instanceId === props.selectedInstanceId) inputJson.value = '' }, { flush: 'sync' })
 
 let lastNewTaskRequest = 0
@@ -881,6 +897,48 @@ watch(() => props.newTaskRequest, async request => {
     try { await startNewTask(request) }
     finally { emit('new-task-request-handled', request.requestId) }
 }, { immediate: true })
+
+async function refreshSelectedTask(isCurrent: () => boolean) {
+    const jobId = selectedJobId.value
+    if (!jobId || inputEditorVisible.value || draftQueue.state(jobId) !== 'saved') return
+    const editRevision = taskEditRevision, instance = instanceVersion
+    const requestVersion = ++jobRequestVersion, inputVersion = ++inputLoadVersion
+    const canApply = () => isCurrent() && isCurrentInstance(instance) && selectedJobId.value === jobId &&
+        requestVersion === jobRequestVersion && inputVersion === inputLoadVersion &&
+        editRevision === taskEditRevision && !inputEditorVisible.value && draftQueue.state(jobId) === 'saved'
+    pollingJob.value = true
+    try {
+        const [jobResponse, inputResponse] = await Promise.all([
+            axios.get<SolveJob>(`/api/capacity-agents/jobs/${encodeURIComponent(jobId)}`),
+            axios.get(`/api/capacity-agents/jobs/${encodeURIComponent(jobId)}/input`),
+        ])
+        const job = jobResponse.data
+        if (!canApply() || job.instanceId !== props.selectedInstanceId || job.revision < (currentJob.value?.revision ?? 0)) return
+        draftReady.value = false
+        draftQueue.forget(jobId)
+        currentJob.value = job
+        syncJobFields(job)
+        jobInputJson.value = JSON.stringify(inputResponse.data, null, 2)
+        requestLoadError.value = ''
+        if (job.status === 'draft') inputJson.value = jobInputJson.value === 'null' ? '' : jobInputJson.value
+        draftReady.value = job.status === 'draft'
+        draftMode.value = job.status === 'draft'
+    } catch (error: any) {
+        if (!canApply()) return
+        if (error?.response?.status === 404) clearTaskSelection()
+        else ElMessage.error(apiErrorMessage(error, t('modelSolving.messages.refreshJobFailed')))
+    } finally { if (requestVersion === jobRequestVersion) pollingJob.value = false }
+}
+
+useDeferredTabRefresh({
+    active: () => props.active,
+    scope: () => props.selectedInstanceId,
+    blocked: () => creatingTask.value || submitting.value || managementBusy.value,
+    refresh: async isCurrent => {
+        await Promise.all([loadStationSchemes(true), loadOperationPlans(true), loadAgents(true), jobManager.value?.refresh(false)])
+        if (isCurrent()) await refreshSelectedTask(isCurrent)
+    },
+})
 
 onMounted(() => {
     resizeObserver = new ResizeObserver(entries => {
@@ -909,6 +967,7 @@ onBeforeUnmount(() => {
     jobRequestVersion++
     schemeLoadVersion++
     planLoadVersion++
+    agentLoadVersion++
     if (pollingTimer !== undefined) window.clearInterval(pollingTimer)
     if (progressTimer !== undefined) window.clearInterval(progressTimer)
 })

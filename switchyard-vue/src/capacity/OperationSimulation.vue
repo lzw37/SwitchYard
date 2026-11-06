@@ -33,6 +33,8 @@
                         :disabled="!selectedInstanceId || loadingStationSchemes"
                         :placeholder="t('stationLayout.placeholders.selectStationScheme')"
                     >
+                        <el-option v-if="currentStationSchemeId && !stationSchemeOptions.some(option => option.id === currentStationSchemeId)"
+                            :value="currentStationSchemeId" :label="t('stationLayout.placeholders.missingStationScheme')" disabled />
                         <el-option
                             v-for="option in stationSchemeOptions"
                             :key="option.id"
@@ -394,6 +396,7 @@ import TrackOccupancyGantt from './components/TrackOccupancyGantt.vue'
 import { trackOccupancyGanttMetrics, type TrackOccupancyGanttRow } from './components/trackOccupancyGantt'
 import { namedTrackCellNames } from './components/chartRowKinds'
 import { normalizeMovementCellOccupations } from './movementCellOccupation'
+import { savedSelectionID } from './persistedIdentity'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Check, Close, Edit, Plus, Refresh, RefreshLeft, VideoPause, VideoPlay } from '@element-plus/icons-vue'
@@ -676,6 +679,8 @@ const ganttSubTableDialogForm = ref<GanttSubTableDialogForm>({
 
 let stationSchemeLoadVersion = 0
 let schemeDataLoadVersion = 0
+let catalogRefreshVersion = 0
+const refreshingSimulation = ref(false)
 let isDisposed = false
 let layoutNeedsFit = false
 let operationPlanLoadVersion = 0
@@ -690,8 +695,10 @@ let ganttScrollFrameId: number | null = null
 let ganttSubTableSaveTimer: ReturnType<typeof window.setTimeout> | null = null
 let suppressGanttSubTableSave = false
 let ganttSubTableSaveRevision = 0
+let ganttSubTableSavedRevision = 0
 let ganttSubTableSavingRevision = 0
 let ganttSubTableSaveRequest: Promise<unknown> | null = null
+let ganttSubTableSavingIdentity: { scope: string; ids: string[] } | null = null
 let lastAnimationTimestamp = 0
 let lastPlaybackRenderTimestamp = 0
 let playbackRuntimeSeconds = 0
@@ -1304,7 +1311,9 @@ function applyGanttSubTableSettings(settings: GanttSubTable[]) {
             hasCustomSelection: true,
         }))
         ganttSubTableSequence.value = Math.max(ganttDefaultSubTableCount, ganttSubTables.value.length)
-        activeGanttSubTableId.value = ganttSubTables.value[0]?.id || ''
+        if (!ganttSubTables.value.some(item => item.id === activeGanttSubTableId.value)) {
+            activeGanttSubTableId.value = ganttSubTables.value[0]?.id || ''
+        }
         syncGanttSubTables(ganttAvailableCells.value)
     })
 }
@@ -2181,6 +2190,8 @@ function clearGanttSubTableState() {
     }
     loadingGanttSubTableSettings.value = false
     savingGanttSubTableSettings.value = false
+    ganttSubTableSaveRevision = 0
+    ganttSubTableSavedRevision = 0
     ganttSubTableDialogVisible.value = false
     ganttSubTableDialogTargetId.value = ''
     ganttSubTableDialogTargetSequence.value = 0
@@ -2204,9 +2215,8 @@ function clearLayout() {
 }
 
 async function loadStationSchemes() {
-    if (isDisposed) return
+    if (isDisposed) return false
     const instanceID = props.selectedInstanceId
-    stationSchemesInstanceId.value = ''
     if (!instanceID) {
         stationSchemeLoadVersion++
         stationSchemeOptions.value = []
@@ -2214,7 +2224,8 @@ async function loadStationSchemes() {
         clearStationRoutes()
         clearLayout()
         loadingStationSchemes.value = false
-        return
+        stationSchemesInstanceId.value = ''
+        return false
     }
 
     const loadVersion = ++stationSchemeLoadVersion
@@ -2222,26 +2233,21 @@ async function loadStationSchemes() {
     loadingStationSchemes.value = true
     try {
         const response = await axios.get('/StationLayout/GetStationSchemes', { params: { instanceID } })
-        if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId) return
+        if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId) return false
         stationSchemeOptions.value = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeStationSchemeOption)
             .filter((item): item is StationSchemeOption => item !== null)
-        if (currentStationSchemeId.value === requestedSchemeId) {
-            if (!stationSchemeOptions.value.some((item) => item.id === requestedSchemeId)) {
-                const fallbackId = stationSchemeOptions.value[0]?.id
-                if (fallbackId) currentStationSchemeId.value = fallbackId
-                else capacityStore.clearStationScheme(instanceID)
-            }
+        if (!requestedSchemeId && !currentStationSchemeId.value) {
+            const fallbackId = stationSchemeOptions.value[0]?.id
+            if (fallbackId) currentStationSchemeId.value = fallbackId
         }
         stationSchemesInstanceId.value = instanceID
+        return stationSchemeOptions.value.some(item => item.id === currentStationSchemeId.value)
     } catch (error) {
         if (loadVersion !== stationSchemeLoadVersion || instanceID !== props.selectedInstanceId) return
         console.error('Failed to load simulation station schemes:', error)
-        stationSchemeOptions.value = []
-        clearOperationPlans()
-        clearStationRoutes()
-        clearLayout()
         ElMessage.error(t('operationSimulation.loadSchemesFailed'))
+        return false
     } finally {
         if (loadVersion === stationSchemeLoadVersion) loadingStationSchemes.value = false
     }
@@ -2252,7 +2258,7 @@ async function loadOperationPlans() {
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
         clearOperationPlans()
-        return
+        return false
     }
 
     const loadVersion = ++operationPlanLoadVersion
@@ -2267,21 +2273,24 @@ async function loadOperationPlans() {
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim()
         ) {
-            return
+            return false
         }
         operationPlanOptions.value = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeOperationPlanOption)
             .filter((item): item is OperationPlanOption => item !== null)
-        currentOperationPlanId.value = operationPlanOptions.value.some((item) => item.operationPlanID === previousId)
-            ? previousId
-            : operationPlanOptions.value.find((item) => item.operationPlanID === defaultOperationPlanID)?.operationPlanID ||
-                operationPlanOptions.value[0]?.operationPlanID ||
-                ''
+        // Keep a selection made while this request was in flight.
+        if (currentOperationPlanId.value === previousId) {
+            currentOperationPlanId.value = operationPlanOptions.value.some((item) => item.operationPlanID === previousId)
+                ? previousId
+                : operationPlanOptions.value.find((item) => item.operationPlanID === defaultOperationPlanID)?.operationPlanID ||
+                    operationPlanOptions.value[0]?.operationPlanID || ''
+        }
+        return true
     } catch (error) {
         if (loadVersion !== operationPlanLoadVersion) return
         console.error('Failed to load simulation operation plans:', error)
-        clearOperationPlans()
         ElMessage.error(t('stationLayout3d.messages.loadOperationPlansFailed'))
+        return false
     } finally {
         if (loadVersion === operationPlanLoadVersion) loadingOperationPlans.value = false
     }
@@ -2314,7 +2323,6 @@ async function loadStationRoutes() {
     } catch (error) {
         if (loadVersion !== stationRouteLoadVersion) return
         console.error('Failed to load simulation station routes:', error)
-        stationRouteOptions.value = []
         ElMessage.error(t('stationLayout3d.messages.loadStationRoutesFailed'))
     } finally {
         if (loadVersion === stationRouteLoadVersion) loadingStationRoutes.value = false
@@ -2349,7 +2357,6 @@ async function loadTrainOperationPlan() {
     } catch (error) {
         if (loadVersion !== trainPlanLoadVersion) return
         console.error('Failed to load simulation train operation plan:', error)
-        clearTrainPlan()
         ElMessage.error(t('stationLayout3d.messages.loadTrainOperationPlanFailed'))
     } finally {
         if (loadVersion === trainPlanLoadVersion) loadingTrainOperationPlan.value = false
@@ -2420,7 +2427,6 @@ async function loadStationRouteTimes() {
     } catch (error) {
         if (loadVersion !== stationRouteTimeLoadVersion) return
         console.error('Failed to load simulation station route times:', error)
-        stationRouteTimesByKey.value = {}
         ElMessage.error(t('stationLayout3d.messages.loadRouteTimesFailed'))
     } finally {
         if (loadVersion === stationRouteTimeLoadVersion) loadingStationRouteTimes.value = false
@@ -2428,6 +2434,11 @@ async function loadStationRouteTimes() {
 }
 
 async function loadGanttSubTableSettings() {
+    // Dialog drafts and autosave failures belong to the user. Keep them even
+    // when the tab returns while a server read or save is still in flight.
+    if (ganttSubTableDialogVisible.value || ganttSubTableSaveTimer !== null || savingGanttSubTableSettings.value
+        || ganttSubTableSaveRevision !== ganttSubTableSavedRevision) return
+    const editRevision = ganttSubTableSaveRevision
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value.trim()
     const operationPlanID = currentOperationPlanId.value.trim()
@@ -2450,7 +2461,8 @@ async function loadGanttSubTableSettings() {
             loadVersion !== ganttSubTableLoadVersion ||
             instanceID !== props.selectedInstanceId ||
             stationSchemeID !== currentStationSchemeId.value.trim() ||
-            operationPlanID !== currentOperationPlanId.value.trim()
+            operationPlanID !== currentOperationPlanId.value.trim() ||
+            editRevision !== ganttSubTableSaveRevision || ganttSubTableDialogVisible.value
         ) {
             return
         }
@@ -2473,13 +2485,11 @@ async function loadGanttSubTableSettings() {
     } catch (error) {
         if (loadVersion !== ganttSubTableLoadVersion) return
         console.error('Failed to load simulation gantt sub table settings:', error)
-        runWithoutGanttSubTableSave(() => {
-            resetGanttSubTables()
-            syncGanttSubTables(ganttAvailableCells.value)
-        })
     } finally {
         if (loadVersion === ganttSubTableLoadVersion) {
             loadingGanttSubTableSettings.value = false
+            if (editRevision !== ganttSubTableSaveRevision && ganttSubTableSaveTimer === null
+                && !savingGanttSubTableSettings.value) scheduleSaveGanttSubTableSettings(0)
         }
     }
 }
@@ -2512,6 +2522,7 @@ async function saveGanttSubTableSettingsNow() {
         subTables,
     })
     ganttSubTableSaveRequest = request
+    ganttSubTableSavingIdentity = { scope: JSON.stringify([instanceID, stationSchemeID, operationPlanID]), ids: subTables.map(item => item.subTableID) }
     try {
         const response = await request
         if (
@@ -2526,8 +2537,17 @@ async function saveGanttSubTableSettingsNow() {
         const settings = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeGanttSubTableSetting)
             .filter((item): item is GanttSubTable => item !== null)
-        if (settings.length > 0 && savingRevision === ganttSubTableSaveRevision) {
-            applyGanttSubTableSettings(settings)
+        ganttSubTableSavedRevision = savingRevision
+        if (settings.length > 0 && settings.length === subTables.length) {
+            const oldIDs = subTables.map(item => item.subTableID), newIDs = settings.map(item => item.id)
+            const selectedID = savedSelectionID(oldIDs, newIDs, activeGanttSubTableId.value)
+            ganttSubTableDialogTargetId.value = savedSelectionID(oldIDs, newIDs, ganttSubTableDialogTargetId.value)
+            if (savingRevision === ganttSubTableSaveRevision) applyGanttSubTableSettings(settings)
+            else runWithoutGanttSubTableSave(() => {
+                ganttSubTables.value = ganttSubTables.value.map(item => ({ ...item,
+                    id: savedSelectionID(oldIDs, newIDs, item.id) || item.id }))
+            })
+            if (selectedID) activeGanttSubTableId.value = selectedID
         }
     } catch (error) {
         if (!isDisposed) console.error('Failed to save simulation gantt sub table settings:', error)
@@ -2535,6 +2555,7 @@ async function saveGanttSubTableSettingsNow() {
         // An older scheme's save may finish after a new scheme started saving.
         if (ganttSubTableSaveRequest === request) {
             ganttSubTableSaveRequest = null
+            ganttSubTableSavingIdentity = null
             savingGanttSubTableSettings.value = false
             if (!isDisposed && savingRevision !== ganttSubTableSaveRevision) {
                 scheduleSaveGanttSubTableSettings(0)
@@ -2556,9 +2577,19 @@ function flushPendingGanttSubTableSettings() {
         subTables: buildGanttSubTableSettingsPayload(),
     }
     if (!payload.subTables.length) return
+    const savingIdentity = ganttSubTableSavingIdentity
     void (ganttSubTableSaveRequest || Promise.resolve())
         .catch(() => undefined)
-        .then(() => axios.put('/OperationPlan/SaveOperationOccupationTimeSubTables', payload))
+        .then(response => {
+            if (savingIdentity?.scope === JSON.stringify([payload.instanceID, payload.stationSchemeID, payload.operationPlanID])) {
+                const data = (response as { data?: unknown } | undefined)?.data
+                const ids = (Array.isArray(data) ? data : []).map(normalizeGanttSubTableSetting)
+                    .filter((item): item is GanttSubTable => item !== null).map(item => item.id)
+                payload.subTables = payload.subTables.map(item => ({ ...item,
+                    subTableID: savedSelectionID(savingIdentity.ids, ids, item.subTableID) || item.subTableID }))
+            }
+            return axios.put('/OperationPlan/SaveOperationOccupationTimeSubTables', payload)
+        })
         .catch(error => console.error('Failed to save pending simulation gantt sub table settings:', error))
 }
 
@@ -2603,7 +2634,6 @@ async function loadLayout() {
     } catch (error) {
         if (loadVersion !== layoutLoadVersion) return
         console.error('Failed to load simulation layout:', error)
-        clearLayout()
         ElMessage.error(t('operationSimulation.loadLayoutFailed'))
     } finally {
         if (loadVersion === layoutLoadVersion) loadingLayout.value = false
@@ -2669,12 +2699,33 @@ function fitLayoutToFullView() {
 }
 
 async function refreshSimulationData() {
+    const version = ++catalogRefreshVersion, instanceID = props.selectedInstanceId
+    const previousScheme = currentStationSchemeId.value
+    const schemesWereLoaded = stationSchemesInstanceId.value === instanceID
+    if (!await loadStationSchemes() || isDisposed || version !== catalogRefreshVersion
+        || instanceID !== props.selectedInstanceId) return
+    // A changed scheme is handled by the shared-selection watcher.
+    if (!schemesWereLoaded || previousScheme !== currentStationSchemeId.value) return
+    const previousPlan = currentOperationPlanId.value
+    const dataVersion = schemeDataLoadVersion
+    if (!await loadOperationPlans() || isDisposed || version !== catalogRefreshVersion
+        || instanceID !== props.selectedInstanceId || previousScheme !== currentStationSchemeId.value
+        || dataVersion !== schemeDataLoadVersion) return
+    if (previousPlan !== currentOperationPlanId.value) {
+        clearTrainPlan()
+        clearGanttSubTableState()
+    }
+    await loadSimulationData()
+}
+
+async function loadSimulationData() {
     if (isDisposed) return
-    const loadVersion = schemeDataLoadVersion
+    const loadVersion = ++schemeDataLoadVersion
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value
     const operationPlanID = currentOperationPlanId.value
     if (!hasScope.value) {
+        refreshingSimulation.value = false
         clearStationRoutes()
         clearTrainPlan()
         clearGanttSubTableState()
@@ -2682,13 +2733,18 @@ async function refreshSimulationData() {
         return
     }
     stopPlaybackForReload()
-    await Promise.all([loadStationRoutes(), loadTrainOperationPlan(), loadLayout()])
-    if (
-        isDisposed || loadVersion !== schemeDataLoadVersion ||
-        instanceID !== props.selectedInstanceId || stationSchemeID !== currentStationSchemeId.value ||
-        operationPlanID !== currentOperationPlanId.value
-    ) return
-    await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings(), loadSimulationTraction()])
+    refreshingSimulation.value = true
+    try {
+        await Promise.all([loadStationRoutes(), loadTrainOperationPlan(), loadLayout()])
+        if (
+            isDisposed || loadVersion !== schemeDataLoadVersion ||
+            instanceID !== props.selectedInstanceId || stationSchemeID !== currentStationSchemeId.value ||
+            operationPlanID !== currentOperationPlanId.value
+        ) return
+        await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings(), loadSimulationTraction()])
+    } finally {
+        if (loadVersion === schemeDataLoadVersion) refreshingSimulation.value = false
+    }
 }
 
 async function loadSimulationTraction() {
@@ -2699,6 +2755,7 @@ async function loadSimulationTraction() {
 }
 
 async function handleStationSchemeChange() {
+    refreshingSimulation.value = false
     const loadVersion = ++schemeDataLoadVersion
     const instanceID = props.selectedInstanceId
     const stationSchemeID = currentStationSchemeId.value
@@ -2706,19 +2763,24 @@ async function handleStationSchemeChange() {
     clearOperationPlans()
     clearStationRoutes()
     clearLayout()
-    await loadOperationPlans()
+    if (!await loadOperationPlans()) return
     if (
         isDisposed || loadVersion !== schemeDataLoadVersion ||
         instanceID !== props.selectedInstanceId || stationSchemeID !== currentStationSchemeId.value
     ) return
-    await refreshSimulationData()
+    await loadSimulationData()
 }
 
 async function handleOperationPlanChange() {
+    refreshingSimulation.value = false
+    const version = ++schemeDataLoadVersion
+    const scope = JSON.stringify([props.selectedInstanceId, currentStationSchemeId.value, currentOperationPlanId.value])
     stopPlaybackForReload()
     clearTrainPlan()
     clearGanttSubTableState()
     await loadTrainOperationPlan()
+    if (isDisposed || version !== schemeDataLoadVersion
+        || scope !== JSON.stringify([props.selectedInstanceId, currentStationSchemeId.value, currentOperationPlanId.value])) return
     await Promise.all([loadStationRouteTimes(), loadGanttSubTableSettings(), loadSimulationTraction()])
 }
 
@@ -2738,19 +2800,22 @@ function handlePlaybackModeChange() {
 watch(
     () => props.selectedInstanceId,
     async () => {
+        refreshingSimulation.value = false
         schemeDataLoadVersion++
         stopPlaybackForReload()
         clearOperationPlans()
         clearStationRoutes()
         clearLayout()
         stationSchemeOptions.value = []
+        stationSchemesInstanceId.value = ''
         await loadStationSchemes()
     },
     { immediate: true },
 )
 
 watch([currentStationSchemeId, stationSchemesInstanceId], () => {
-    if (props.selectedInstanceId && stationSchemesInstanceId.value === props.selectedInstanceId) {
+    if (props.selectedInstanceId && stationSchemesInstanceId.value === props.selectedInstanceId
+        && stationSchemeOptions.value.some(item => item.id === currentStationSchemeId.value)) {
         void handleStationSchemeChange()
     }
 })
@@ -2768,6 +2833,7 @@ watch(routeRuns, () => {
 watch(
     ganttAvailableCells,
     (cells) => {
+        if (refreshingSimulation.value || ganttSubTableDialogVisible.value) return
         syncGanttSubTables(cells)
     },
     { immediate: true },
@@ -2776,7 +2842,7 @@ watch(
 watch(
     ganttSubTables,
     () => {
-        if (suppressGanttSubTableSave || loadingGanttSubTableSettings.value) return
+        if (suppressGanttSubTableSave) return
         ganttSubTableSaveRevision += 1
         scheduleSaveGanttSubTableSettings()
     },
@@ -2795,12 +2861,21 @@ watch(playheadSeconds, () => {
     flush: 'post',
 })
 
+function invalidateSimulationReads() {
+    catalogRefreshVersion++; schemeDataLoadVersion++; stationSchemeLoadVersion++; operationPlanLoadVersion++
+    stationRouteLoadVersion++; stationRouteTimeLoadVersion++; trainPlanLoadVersion++; layoutLoadVersion++; ganttSubTableLoadVersion++
+    refreshingSimulation.value = false
+    loadingStationSchemes.value = false; loadingOperationPlans.value = false; loadingStationRoutes.value = false
+    loadingStationRouteTimes.value = false; loadingTrainOperationPlan.value = false; loadingLayout.value = false
+    loadingGanttSubTableSettings.value = false
+    simulationTraction.clear()
+}
+
 watch(() => props.active, (active) => {
-    if (!active) pausePlayback()
+    if (!active) { pausePlayback(); invalidateSimulationReads() }
     else {
         void nextTick(fitVisibleLayout)
-        // Traction results may have been recalculated while its tab was open.
-        if (hasScope.value) void loadSimulationTraction()
+        void refreshSimulationData()
     }
 })
 

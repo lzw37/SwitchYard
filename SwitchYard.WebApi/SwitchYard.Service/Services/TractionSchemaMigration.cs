@@ -92,15 +92,17 @@ public static class TractionSchemaMigration
             var scopes = db.Query<LegacyScope>("SELECT InstanceID,StationSchemeID FROM tractionworkspace") ?? [];
             foreach (var scope in scopes) {
                 var now = DateTime.UtcNow.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
-                db.ExecuteNonQuery("INSERT INTO tractioncalculationset(InstanceID,StationSchemeID,CalculationSetID,Name,Revision,CreatedAtUtc,UpdatedAtUtc) VALUES(@InstanceID,@StationSchemeID,'default','默认计算方案',1,@now,@now)", new { scope.InstanceID, scope.StationSchemeID, now });
+                var calculationSetID = SwitchYard.Service.Utils.SnowflakeIdGenerator.Shared.NextIdString();
+                var parameters = new { scope.InstanceID, scope.StationSchemeID, calculationSetID, now };
+                db.ExecuteNonQuery("INSERT INTO tractioncalculationset(InstanceID,StationSchemeID,CalculationSetID,Name,Revision,CreatedAtUtc,UpdatedAtUtc) VALUES(@InstanceID,@StationSchemeID,@calculationSetID,'默认计算方案',1,@now,@now)", parameters);
                 foreach (var target in DataTables.Reverse()) {
                     var source = target.Replace("tractionset", "traction");
                     if (!Exists(db, mysql, source)) continue;
                     var columns = Columns(db, mysql, source);
                     var fields = string.Join(",", columns.Select(name => ((char)96) + name + ((char)96)));
-                    db.ExecuteNonQuery($"INSERT INTO {target}({fields},CalculationSetID) SELECT {fields},'default' FROM {source} WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID", scope);
+                    db.ExecuteNonQuery($"INSERT INTO {target}({fields},CalculationSetID) SELECT {fields},@calculationSetID FROM {source} WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID", parameters);
                 }
-                db.ExecuteNonQuery("INSERT INTO tractionsetselection(InstanceID,StationSchemeID,SelectedCalculationSetID) VALUES(@InstanceID,@StationSchemeID,'default')", scope);
+                db.ExecuteNonQuery("INSERT INTO tractionsetselection(InstanceID,StationSchemeID,SelectedCalculationSetID) VALUES(@InstanceID,@StationSchemeID,@calculationSetID)", parameters);
                 // Move every normalized row atomically; an interrupted migration retains all legacy data.
                 foreach (var table in LegacyTables) if (Exists(db, mysql, table))
                     db.ExecuteNonQuery($"DELETE FROM {table} WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID", scope);

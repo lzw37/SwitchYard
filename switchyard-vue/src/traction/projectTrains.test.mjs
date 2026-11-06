@@ -47,6 +47,21 @@ test('route selections remain independent while all definitions come from the on
     assert.notEqual(project.catalog.presets[0].parameters.massT,1)
     assert.deepEqual(first.settings,a.settings)
 })
+test('project save accepts backend IDs and the remapped default selection while rejecting changed definitions',async t=>{
+    const catalog=createDefaultTrainPresetCatalog(),savedCatalog=clone(catalog)
+    const selectedIndex=catalog.presets.findIndex(p=>p.id===catalog.selectedId)
+    savedCatalog.presets.forEach((preset,index)=>{preset.id=String(900000000000000000n+BigInt(index))})
+    savedCatalog.selectedId=savedCatalog.presets[selectedIndex].id
+    mock(t,async config=>response(config,{instanceID:'I',revision:2,catalog:savedCatalog}))
+    const saved=await saveProjectTrains(scope,1,catalog)
+    assert.deepEqual(saved.catalog,savedCatalog)
+    assert.notEqual(saved.catalog.selectedId,catalog.selectedId)
+    savedCatalog.presets[0].parameters.massT+=1
+    await assert.rejects(saveProjectTrains(scope,1,catalog),/not acknowledged/)
+    savedCatalog.presets[0].parameters.massT-=1
+    savedCatalog.selectedId=savedCatalog.presets[(selectedIndex+1)%savedCatalog.presets.length].id
+    await assert.rejects(saveProjectTrains(scope,1,catalog),/not acknowledged/)
+})
 test('batch source rebasing mirrors selective server invalidation and preserves unrelated route fields',()=>{
     const project=library(),a=workspace(),b=workspace()
     b.catalog.selectedId=b.catalog.presets[1].id

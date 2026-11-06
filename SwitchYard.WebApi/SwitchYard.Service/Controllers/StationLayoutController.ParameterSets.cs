@@ -30,9 +30,10 @@ public partial class StationLayoutController
             CalculationParameterSets.EnsureDefault(db, request.InstanceID, request.StationSchemeID);
             var catalog = new CalculationParameterSets(db, request.InstanceID, request.StationSchemeID);
             var creating = string.IsNullOrWhiteSpace(request.ID);
-            var id = creating ? _snowflakeIdGenerator.NextIdString() : request.ID!.Trim();
+            var id = creating ? _snowflakeIdGenerator.NextIdString() : catalog.Resolve(request.ID);
             var existing = catalog.Sets.SingleOrDefault(set => set.ID == id);
-            if (!creating && existing is null) { db.Rollback(); return NotFound("计算参数集不存在。"); }
+            if (!creating && request.ID!.Trim() != CalculationParameterSets.InitialDefaultID && !catalog.Sets.Any(set => set.ID == request.ID.Trim()))
+            { db.Rollback(); return NotFound("计算参数集不存在。"); }
             if (creating && !string.IsNullOrWhiteSpace(request.CopyFromID) && !catalog.Sets.Any(set => set.ID == request.CopyFromID))
             { db.Rollback(); return BadRequest("要复制的计算参数集不存在。"); }
             var row = new CalculationParameterSet { InstanceID = request.InstanceID, StationSchemeID = request.StationSchemeID,
@@ -81,7 +82,7 @@ public partial class StationLayoutController
     private static string RequireCalculationParameterSet(DBConnector db, string instanceID, string stationSchemeID, string? id)
     {
         var sets = new CalculationParameterSets(db, instanceID, stationSchemeID);
-        if (!string.IsNullOrWhiteSpace(id) && !sets.Sets.Any(set => set.ID == id.Trim()))
+        if (!string.IsNullOrWhiteSpace(id) && id.Trim() != CalculationParameterSets.InitialDefaultID && !sets.Sets.Any(set => set.ID == id.Trim()))
             throw new ArgumentException("计算参数集不存在，请刷新后重新选择。");
         return sets.Resolve(id);
     }

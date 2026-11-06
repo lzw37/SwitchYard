@@ -10,6 +10,7 @@ import type {
 defineOptions({ inheritAttrs: false });
 
 const props = defineProps({
+  active: { type: Boolean, default: true },
   selectedInstanceId: {
     type: String,
     default: "",
@@ -54,6 +55,7 @@ defineExpose({ exportJson, importJson });
 
 <template>
   <StationLayoutImpl
+    :active="props.active"
     ref="layoutRef"
     :selected-instance-id="props.selectedInstanceId"
     :station-scheme-id="props.stationSchemeId"

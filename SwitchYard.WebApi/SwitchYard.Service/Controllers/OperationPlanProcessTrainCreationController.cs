@@ -25,7 +25,7 @@ public partial class OperationPlanController
             if (request is null || new[] { scope.InstanceID, scope.StationSchemeID, scope.OperationPlanID }.Any(id => id.Length is 0 or > 50) ||
                 string.IsNullOrWhiteSpace(request.ProcessTemplateID) || request.ProcessTemplateID.Length > 100 || request.Revision <= 0)
                 return BadRequest(new { message = "请提供有效的计划范围、已保存作业过程和 revision。" });
-            var trainID = request.Train?.ID?.Trim() ?? "";
+            var trainID = _snowflakeIdGenerator.NextIdString();
             var trainNumber = request.Train?.TrainNumber?.Trim() ?? "";
             var trainType = request.Train?.TrainType?.Trim() ?? "";
             if (trainID.Length is 0 or > 50 || trainNumber.Length is 0 or > 50 || trainType.Length > 20)
@@ -90,7 +90,7 @@ public partial class OperationPlanController
             var events = execution.Events.ToDictionary(ev => ev.Id, StringComparer.Ordinal);
             foreach (var activity in OperationProcessPlanScheduler.OrderedActivities(execution))
             {
-                var movementID = (movements.Count + 1).ToString(CultureInfo.InvariantCulture);
+                var movementID = _snowflakeIdGenerator.NextIdString();
                 snapshot.ActivityMovementMap.Add(activity.Id, movementID);
                 var routeID = schedule.SelectedRouteIDs[activity.Id];
                 movements.Add(new MovementRow {

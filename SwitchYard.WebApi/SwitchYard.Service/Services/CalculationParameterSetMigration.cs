@@ -31,8 +31,12 @@ public static class CalculationParameterSetMigration
         {
             var scopes = db.Query<Scope>("SELECT InstanceID, ID AS StationSchemeID FROM stationscheme UNION SELECT InstanceID,StationSchemeID FROM stationroutetime UNION SELECT InstanceID,StationSchemeID FROM train") ?? [];
             foreach (var scope in scopes.Where(scope => !string.IsNullOrWhiteSpace(scope.InstanceID) && !string.IsNullOrWhiteSpace(scope.StationSchemeID)))
+            {
                 CalculationParameterSets.EnsureDefault(db, scope.InstanceID, scope.StationSchemeID);
-            db.ExecuteNonQuery("UPDATE stationroutetime SET CalculationParameterSetID='default' WHERE CalculationParameterSetID IS NULL OR TRIM(CalculationParameterSetID)=''");
+                var id = new CalculationParameterSets(db, scope.InstanceID, scope.StationSchemeID).DefaultID;
+                db.ExecuteNonQuery($"UPDATE stationroutetime SET CalculationParameterSetID=@id WHERE {CalculationParameterSets.Scope} AND (CalculationParameterSetID IS NULL OR TRIM(CalculationParameterSetID)='')",
+                    new { scope.InstanceID, scope.StationSchemeID, id });
+            }
             db.ExecuteNonQuery("INSERT INTO capacityschemamigration(Version,AppliedAtUtc) VALUES(@version,@now)", new { version, now = DateTime.UtcNow });
             db.Commit();
         }

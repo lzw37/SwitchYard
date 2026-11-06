@@ -2,6 +2,7 @@ using System.Globalization;
 using Dapper;
 using MySqlConnector;
 using SwitchYard.Service.Models;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -26,7 +27,13 @@ public sealed partial class TractionWorkspaceStore
         workspace = workspace with { Catalog = workspace.Catalog with { Presets = workspace.Catalog.Presets.Select(p => p with { Parameters = TrainCharacteristicTables.Normalize(p.Parameters) }).ToArray() } };
         TractionWorkspaceValidation.Workspace(workspace);
         return Transaction(scope, () => {
-            var project = EnsureProjectTrains(scope, workspace.Catalog)!;
+            var project = ReadProjectTrains(scope.InstanceID);
+            if (project is null)
+            {
+                var catalog = AssignPresetIds(workspace.Catalog, null);
+                project = EnsureProjectTrains(scope, catalog)!;
+                workspace = workspace with { Catalog = catalog };
+            }
             if ((workspace.CatalogRevision != 0 && workspace.CatalogRevision != project.Revision)
                 || !SamePresets(workspace.Catalog, project.Catalog)) throw new TractionProjectTrainConflictException(project.Revision);
             var current = ReadWorkspace(scope);
@@ -109,7 +116,7 @@ public sealed partial class TractionWorkspaceStore
     }
 
     public TractionCalculationSetCatalog ListSets(TractionScope station) => Transaction(station, () => {
-        if (!ReadSets(station).Any()) InsertSet(station with { CalculationSetID = "default" }, "默认计算方案");
+        if (!ReadSets(station).Any()) InsertSet(station with { CalculationSetID = SnowflakeIdGenerator.Shared.NextIdString() }, "默认计算方案");
         var sets = ReadSets(station);
         var selected = db.Query<string>($"SELECT SelectedCalculationSetID FROM tractionsetselection WHERE {StationFilter}", station)?.SingleOrDefault();
         if (!sets.Any(item => item.Id == selected)) { selected = sets[0].Id; SelectSetInternal(station with { CalculationSetID = selected }); }
@@ -124,15 +131,23 @@ public sealed partial class TractionWorkspaceStore
             source = station with { CalculationSetID = sourceId }; TractionWorkspaceValidation.Scope(source);
             CheckSetRevision(source, sourceRevision ?? -1);
         }
-        var target = station with { CalculationSetID = Guid.NewGuid().ToString("N") };
+        var target = station with { CalculationSetID = SnowflakeIdGenerator.Shared.NextIdString() };
         InsertSet(target, name.Trim());
         if (source is not null) {
             var mysql = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName);
+            var routeCases = ReadRoutes(source).Select(item => (Source: item.Id, Target: SnowflakeIdGenerator.Shared.NextIdString())).ToArray();
+            var parameters = new DynamicParameters(new { source.InstanceID, source.StationSchemeID, source.CalculationSetID, targetID = target.CalculationSetID });
+            for (var index = 0; index < routeCases.Length; index++) {
+                parameters.Add($"sourceCase{index}", routeCases[index].Source);
+                parameters.Add($"targetCase{index}", routeCases[index].Target);
+            }
+            var caseExpression = routeCases.Length == 0 ? "RouteCaseID" : "CASE RouteCaseID "
+                + string.Join(" ", routeCases.Select((_, index) => $"WHEN @sourceCase{index} THEN @targetCase{index}")) + " ELSE RouteCaseID END";
             foreach (var table in TractionSchemaMigration.DataTables.Reverse().Concat(TractionRouteSchemaMigration.Tables.Reverse())) {
                 var columns = TractionSchemaMigration.Columns(db, mysql, table);
                 var fields = string.Join(",", columns.Select(column => ((char)96) + column + ((char)96)));
-                var values = string.Join(",", columns.Select(column => column == "CalculationSetID" ? "@targetID" : ((char)96) + column + ((char)96)));
-                db.ExecuteNonQuery($"INSERT INTO {table}({fields}) SELECT {values} FROM {table} WHERE {Filter}", new { source.InstanceID, source.StationSchemeID, source.CalculationSetID, targetID = target.CalculationSetID });
+                var values = string.Join(",", columns.Select(column => column == "CalculationSetID" ? "@targetID" : column == "RouteCaseID" ? caseExpression : ((char)96) + column + ((char)96)));
+                db.ExecuteNonQuery($"INSERT INTO {table}({fields}) SELECT {values} FROM {table} WHERE {Filter}", parameters);
             }
         }
         SelectSetInternal(target);
@@ -211,7 +226,7 @@ public sealed partial class TractionWorkspaceStore
     public TractionRouteCase OpenRoute(TractionScope scope, string routeId, string continuationId, bool select = true) => Transaction(scope, () => {
         TractionWorkspaceValidation.ID(routeId); TractionWorkspaceValidation.ID(continuationId, empty: true);
         var existing = ReadRoutes(scope).SingleOrDefault(item => item.RouteId == routeId && item.ContinuationId == continuationId);
-        var target = scope with { RouteCaseID = existing?.Id ?? Guid.NewGuid().ToString("N") };
+        var target = scope with { RouteCaseID = existing?.Id ?? SnowflakeIdGenerator.Shared.NextIdString() };
         if (existing is null) {
             var ids = new[] { routeId, continuationId }.Where(id => id.Length > 0).Distinct().ToArray();
             var routes = db.Query<RouteIdentity>($"SELECT ID,StartNodeID,EndNodeID FROM stationroute WHERE {StationFilter} AND ID IN @ids", new { scope.InstanceID, scope.StationSchemeID, ids }) ?? [];

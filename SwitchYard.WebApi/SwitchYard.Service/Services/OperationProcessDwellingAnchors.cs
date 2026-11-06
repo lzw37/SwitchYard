@@ -1,4 +1,5 @@
 using SwitchYard.Service.Models;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -66,7 +67,7 @@ public static class OperationProcessDwellingAnchors
                 else
                 {
                     var name = activity.Name ?? "";
-                    anchor = new() { Id = "anchor-" + Guid.NewGuid(), Name = name[..Math.Min(199, name.Length)] + "锚", DwellingActivityID = activity.Id };
+                    anchor = new() { Id = SnowflakeIdGenerator.Shared.NextIdString(), Name = name[..Math.Min(199, name.Length)] + "锚", DwellingActivityID = activity.Id };
                     template.Anchors.Add(anchor);
                 }
             }

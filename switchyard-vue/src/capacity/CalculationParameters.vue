@@ -25,6 +25,8 @@
                     :placeholder="t('stationLayout.placeholders.selectStationScheme')"
                 >
                     <el-option v-for="option in stationSchemeOptions" :key="option.id" :label="option.name" :value="option.id" />
+                    <el-option v-if="currentStationSchemeId && !stationSchemeOptions.some(option => option.id === currentStationSchemeId)"
+                        :value="currentStationSchemeId" :label="`${currentStationSchemeId} · ${t('stationLayout.placeholders.missingStationScheme')}`" disabled />
                 </el-select>
                 </div>
             </template>
@@ -44,6 +46,7 @@
 
         <CalculationParameterSetManager v-model="selectedParameterSetID"
             :instance-i-d="selectedInstanceId" :station-scheme-i-d="currentStationSchemeId"
+            :active="props.active" :preserve-selection="hasParameterDraft"
             :disabled="loadingData || creatingRouteTimes || savingRouteTimes || batchSettingRouteTimes"
             @change="changeParameterSet" />
 
@@ -509,7 +512,7 @@ interface BatchRouteTimeSetting {
     endOccupationShift: number | null
 }
 
-const props = withDefaults(defineProps<{ selectedInstanceId?: string | null }>(), { selectedInstanceId: '' })
+const props = withDefaults(defineProps<{ selectedInstanceId?: string | null; active?: boolean }>(), { selectedInstanceId: '', active: true })
 const { t } = useI18n()
 
 const stationLayoutEditorRef = ref<any>(null)
@@ -756,8 +759,17 @@ let layoutLoadVersion = 0
 let routeLoadVersion = 0
 let routeEndLoadVersion = 0
 let routeTimeLoadVersion = 0
+let activationVersion = 0
 let routeParameterScope = ''
 const parameterScopeKey = () => JSON.stringify([selectedInstanceId.value, currentStationSchemeId.value, selectedParameterSetID.value])
+const routeTimeBaseline = ref('')
+function routeTimeDraftSnapshot() {
+    return JSON.stringify([routeTimes.value, routeOperationTimeS.value, uniformStartOccupationShift.value, uniformEndOccupationShift.value])
+}
+function rememberRouteTimeBaseline() { routeTimeBaseline.value = routeTimeDraftSnapshot() }
+const hasParameterDraft = computed(() => savingRouteTimes.value || creatingRouteTimes.value || batchSettingRouteTimes.value
+    || batchSetDialogVisible.value || batchRouteListDialogVisible.value
+    || !!selectedRouteId.value && routeTimeDraftSnapshot() !== routeTimeBaseline.value)
 
 function readString(source: any, ...keys: string[]) {
     for (const key of keys) {
@@ -1410,6 +1422,11 @@ function fitFullLayout() {
 }
 
 function selectStationRoute(row: StationRoute) {
+    if (selectedRouteId.value !== row.id) {
+        routeTimes.value = []; routeOperationTimeS.value = null
+        syncUniformShiftDraftFromRows()
+        rememberRouteTimeBaseline()
+    }
     selectedRouteId.value = row.id
     fitRouteInLayout(buildRouteDataRect(row))
     void loadRouteTimes()
@@ -1446,6 +1463,7 @@ function clearStationRoutes() {
     selectedRouteId.value = ''
     routeTimes.value = []; routeOperationTimeS.value = null
     syncUniformShiftDraftFromRows()
+    rememberRouteTimeBaseline()
     clearRouteFilters()
 }
 
@@ -1471,9 +1489,9 @@ async function loadStationSchemes() {
         const response = await axios.get('/StationLayout/GetStationSchemes', { params: { instanceID } })
         if (loadVersion !== stationSchemeLoadVersion || instanceID !== selectedInstanceId.value) return
         stationSchemeOptions.value = (Array.isArray(response.data) ? response.data : []).map(normalizeStationSchemeOption).filter((item): item is StationSchemeOption => item !== null)
-        if (currentStationSchemeId.value === requestedSchemeId && !stationSchemeOptions.value.some(option => option.id === requestedSchemeId)) {
-            if (stationSchemeOptions.value[0]) currentStationSchemeId.value = stationSchemeOptions.value[0].id
-            else capacityStore.clearStationScheme(instanceID)
+        // Other cached tabs can own drafts even when this page is clean.
+        if (!requestedSchemeId && currentStationSchemeId.value === requestedSchemeId && stationSchemeOptions.value[0]) {
+            currentStationSchemeId.value = stationSchemeOptions.value[0].id
         }
     } catch (error) {
         if (loadVersion !== stationSchemeLoadVersion || instanceID !== selectedInstanceId.value) return
@@ -1484,7 +1502,7 @@ async function loadStationSchemes() {
     }
 }
 
-async function loadLayout() {
+async function loadLayout(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -1513,14 +1531,14 @@ async function loadLayout() {
     } catch (error) {
         if (loadVersion !== layoutLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
         console.error('Failed to load calculation parameter layout:', error)
-        clearLayout()
+        if (!options.preserveDraft) clearLayout()
         ElMessage.error(t('routeDesign.messages.loadFailed'))
     } finally {
         if (loadVersion === layoutLoadVersion && instanceID === selectedInstanceId.value && stationSchemeID === currentStationSchemeId.value) loadingData.value = false
     }
 }
 
-async function loadStationRoutes(preferredRouteId = '') {
+async function loadStationRoutes(preferredRouteId = '', options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     const calculationParameterSetID = selectedParameterSetID.value
@@ -1543,23 +1561,32 @@ async function loadStationRoutes(preferredRouteId = '') {
         stationRoutes.value = (Array.isArray(response.data) ? response.data : []).map(normalizeStationRoute).filter((item): item is StationRoute => item !== null)
         await nextTick()
         if (!isCurrent()) return
-        selectStationRouteById(previousId)
+        if (options.preserveDraft) {
+            if (!hasParameterDraft.value) {
+                const route = stationRoutes.value.find(item => item.id === selectedRouteId.value) || stationRoutes.value[0]
+                selectedRouteId.value = route?.id || ''
+                await loadRouteTimes({ preserveDraft: true })
+            }
+        } else selectStationRouteById(previousId)
     } catch (error) {
         if (!isCurrent()) return
         console.error('Failed to load calculation parameter routes:', error)
-        stationRoutes.value = []
-        selectedRouteId.value = ''
-        routeTimeLoadVersion++
-        loadingRouteTimes.value = false
-        routeTimes.value = []; routeOperationTimeS.value = null
-        syncUniformShiftDraftFromRows()
+        if (!options.preserveDraft) {
+            stationRoutes.value = []
+            selectedRouteId.value = ''
+            routeTimeLoadVersion++
+            loadingRouteTimes.value = false
+            routeTimes.value = []; routeOperationTimeS.value = null
+            syncUniformShiftDraftFromRows()
+            rememberRouteTimeBaseline()
+        }
         ElMessage.error(t('routeDesign.stationRoute.messages.loadFailed'))
     } finally {
         if (loadVersion === routeLoadVersion) loadingRoutes.value = false
     }
 }
 
-async function loadStationRouteEnds() {
+async function loadStationRouteEnds(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -1580,14 +1607,14 @@ async function loadStationRouteEnds() {
     } catch (error) {
         if (loadVersion !== routeEndLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value.trim()) return
         console.error('Failed to load calculation parameter route ends:', error)
-        stationRouteEndOptions.value = []
+        if (!options.preserveDraft) stationRouteEndOptions.value = []
         ElMessage.error(t('routeDesign.routeEnd.messages.loadFailed'))
     } finally {
         if (loadVersion === routeEndLoadVersion) loadingRouteEnds.value = false
     }
 }
 
-async function loadRouteTimes() {
+async function loadRouteTimes(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     const routeID = selectedRouteId.value
@@ -1597,6 +1624,7 @@ async function loadRouteTimes() {
         routeTimes.value = []; routeOperationTimeS.value = null
         loadingRouteTimes.value = false
         syncUniformShiftDraftFromRows()
+        rememberRouteTimeBaseline()
         return
     }
     const isCurrent = () => loadVersion === routeTimeLoadVersion && routeID === selectedRouteId.value
@@ -1608,16 +1636,21 @@ async function loadRouteTimes() {
             params: { instanceID, stationSchemeID, routeID, trainTypeID: '', calculationParameterSetID, includeOperationTime: true },
         })
         if (!isCurrent()) return
+        if (options.preserveDraft && hasParameterDraft.value) return
         routeTimes.value = mergeRouteTimesWithSelectedRouteCells(readRouteParameterResponse(response.data)
             .map(normalizeStationRouteTime)
             .filter((item): item is StationRouteTime => item !== null))
         syncUniformShiftDraftFromRows()
+        rememberRouteTimeBaseline()
         setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
     } catch (error) {
         if (!isCurrent()) return
         console.error('Failed to load station route times:', error)
-        routeTimes.value = []; routeOperationTimeS.value = null
-        syncUniformShiftDraftFromRows()
+        if (!options.preserveDraft) {
+            routeTimes.value = []; routeOperationTimeS.value = null
+            syncUniformShiftDraftFromRows()
+            rememberRouteTimeBaseline()
+        }
         ElMessage.error(t('calculationParameters.manager.messages.loadFailed'))
     } finally {
         if (loadVersion === routeTimeLoadVersion) loadingRouteTimes.value = false
@@ -1651,6 +1684,7 @@ async function createRouteTimes() {
             .map(normalizeStationRouteTime)
             .filter((item): item is StationRouteTime => item !== null), true)
         syncUniformShiftDraftFromRows()
+        rememberRouteTimeBaseline()
         setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
         ElMessage.success(t('calculationParameters.manager.messages.createSuccess', { count: routeTimes.value.length }))
     } catch (error) {
@@ -1700,6 +1734,7 @@ async function saveRouteTimes() {
             .map(normalizeStationRouteTime)
             .filter((item): item is StationRouteTime => item !== null), true)
         syncUniformShiftDraftFromRows()
+        rememberRouteTimeBaseline()
         setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
         ElMessage.success(t('calculationParameters.manager.messages.saveSuccess'))
     } catch (error) {
@@ -1713,9 +1748,10 @@ async function saveRouteTimes() {
 }
 
 async function refreshForInstance() {
+    const version = activationVersion
     const instanceID = selectedInstanceId.value
     await loadStationSchemes()
-    if (disposed || instanceID !== selectedInstanceId.value) return
+    if (disposed || version !== activationVersion || instanceID !== selectedInstanceId.value) return
     await handleStationSchemeChange()
 }
 
@@ -1727,6 +1763,7 @@ function changeParameterSet() {
     loadingRouteTimes.value = false
     routeTimes.value = []; routeOperationTimeS.value = null
     syncUniformShiftDraftFromRows()
+    rememberRouteTimeBaseline()
     void loadStationRoutes()
 }
 
@@ -1735,14 +1772,44 @@ async function refreshRouteList() {
 }
 
 async function handleStationSchemeChange() {
+    const version = activationVersion
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value
     clearRouteFilters()
     clearStationRoutes()
     clearStationRouteEnds()
+    if (!props.active) { clearLayout(); return }
     await loadLayout()
-    if (disposed || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
+    if (disposed || version !== activationVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
     await Promise.all([loadStationRoutes(), loadStationRouteEnds()])
+}
+
+async function refreshOnActivation() {
+    const version = ++activationVersion
+    const instanceID = selectedInstanceId.value
+    const stationSchemeID = currentStationSchemeId.value
+    await loadStationSchemes()
+    if (disposed || !props.active || version !== activationVersion || instanceID !== selectedInstanceId.value) return
+    if (stationSchemeID !== currentStationSchemeId.value) {
+        await handleStationSchemeChange()
+        return
+    }
+    await Promise.all([loadLayout({ preserveDraft: true }), loadStationRoutes('', { preserveDraft: true }), loadStationRouteEnds({ preserveDraft: true })])
+}
+
+function invalidatePageLoads() {
+    activationVersion++
+    stationSchemeLoadVersion++
+    layoutLoadVersion++
+    routeLoadVersion++
+    routeEndLoadVersion++
+    // A tab change invalidates reads, but a pending save must still acknowledge its draft.
+    if (!savingRouteTimes.value && !creatingRouteTimes.value && !batchSettingRouteTimes.value) routeTimeLoadVersion++
+    loadingStationSchemes.value = false
+    loadingData.value = false
+    loadingRoutes.value = false
+    loadingRouteEnds.value = false
+    loadingRouteTimes.value = false
 }
 
 function resetRoutePaneWidth() {
@@ -1765,22 +1832,34 @@ watch([selectedInstanceId, currentStationSchemeId, selectedParameterSetID],
 
 watch(() => capacityStore.routeOccupancyUpdate, update => {
     if (!update || update.instanceID !== selectedInstanceId.value || update.stationSchemeID !== currentStationSchemeId.value.trim()) return
+    if (update.calculationParameterSetID === selectedParameterSetID.value && hasParameterDraft.value) {
+        void loadStationRoutes('', { preserveDraft: true })
+        return
+    }
     selectedParameterSetID.value = update.calculationParameterSetID
     routeLoadVersion++
     routeTimeLoadVersion++
     loadingRouteTimes.value = false
     routeTimes.value = []; routeOperationTimeS.value = null
     syncUniformShiftDraftFromRows()
+    rememberRouteTimeBaseline()
     clearRouteFilters()
     selectedRouteId.value = update.routeIDs[0] || ''
     void loadStationRoutes(selectedRouteId.value)
 }, { flush: 'sync' })
 
+watch(() => props.active, active => {
+    invalidatePageLoads()
+    if (active) void refreshOnActivation()
+}, { flush: 'sync' })
+
 watch(selectedInstanceId, () => {
+    invalidatePageLoads()
     stationSchemeOptions.value = []
     clearStationRoutes()
     clearStationRouteEnds()
-    void refreshForInstance()
+    if (props.active) void refreshForInstance()
+    else clearLayout()
 }, { immediate: true })
 
 watch([selectedInstanceId, currentStationSchemeId], ([instanceID, schemeID], [previousInstanceID, previousSchemeID]) => {

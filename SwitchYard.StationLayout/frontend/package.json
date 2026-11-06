@@ -28,6 +28,7 @@
     "build": "vite build && vue-tsc --declaration --emitDeclarationOnly",
     "type-check": "vue-tsc --noEmit",
     "test:free-zoom": "node --test tests/layout-free-zoom.mjs",
+    "test:tab-refresh": "node --test tests/layout-tab-refresh.mjs",
     "test:pointer-zoom": "node --test tests/layout-pointer-zoom.mjs",
     "test:full-view": "node --test tests/layout-full-view.mjs tests/layout-arc-bounds.mjs",
     "test:contract": "tsc -p tsconfig.contract.json --noEmit",

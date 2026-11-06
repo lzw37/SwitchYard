@@ -74,9 +74,8 @@ public partial class OperationPlanController
             var preview = result.Preview;
             if (!request.CreateNewPlan)
             {
-                var occupiedIDs = new HashSet<string>(trains.Select(row => row.ID ?? "").Concat(movements.Select(row => row.TrainID ?? "")), StringComparer.OrdinalIgnoreCase);
                 var trainNumbers = new HashSet<string>(trains.Select(row => row.TrainNumber ?? ""), StringComparer.OrdinalIgnoreCase);
-                var conflicts = result.Trains.Where(row => occupiedIDs.Contains(row.ID) || trainNumbers.Contains(row.TrainNumber)).Select(row => row.TrainNumber).ToArray();
+                var conflicts = result.Trains.Where(row => trainNumbers.Contains(row.TrainNumber)).Select(row => row.TrainNumber).ToArray();
                 if (conflicts.Length > 0)
                     preview.Errors.Add($"当前计划已存在同编号列车或作业：{string.Join("、", conflicts.Take(12))}。请选择新建计划，或先处理重复记录。");
             }
@@ -104,6 +103,7 @@ public partial class OperationPlanController
                 }));
             }
 
+            AssignCellImportIdentities(result);
             foreach (var route in result.NewRoutes) InsertCellImportRow(db, "stationroute", route, target, false);
             foreach (var time in result.NewRouteTimes) InsertCellImportRow(db, "stationroutetime", time, target, false);
             foreach (var train in result.Trains) InsertCellImportRow(db, "train", train, target, true);
@@ -136,6 +136,23 @@ public partial class OperationPlanController
             try { db?.Rollback(); }
             catch (Exception ex) { _logger.LogError(ex, "Failed to clean up the CellOccupancy import transaction."); }
             finally { if (gateHeld) CellOccupancyImportGate.Release(); }
+        }
+    }
+
+    private void AssignCellImportIdentities(CellOccupancyImportResult result)
+    {
+        var routes = result.NewRoutes.ToDictionary(row => row.ID, _ => _snowflakeIdGenerator.NextIdString(), StringComparer.OrdinalIgnoreCase);
+        var trains = result.Trains.ToDictionary(row => row.ID, _ => _snowflakeIdGenerator.NextIdString(), StringComparer.OrdinalIgnoreCase);
+        foreach (var row in result.NewRoutes) row.ID = routes[row.ID];
+        foreach (var row in result.NewRouteTimes) row.RouteID = routes.GetValueOrDefault(row.RouteID, row.RouteID);
+        foreach (var row in result.Preview.RouteMatches) row.RouteID = routes.GetValueOrDefault(row.RouteID, row.RouteID);
+        foreach (var row in result.Trains) row.ID = trains[row.ID];
+        foreach (var row in result.Movements)
+        {
+            row.TrainID = trains[row.TrainID];
+            row.MovementID = _snowflakeIdGenerator.NextIdString();
+            row.Route = routes.GetValueOrDefault(row.Route, row.Route);
+            row.RouteIDList = string.Join(",", ParseRouteIDList(row.RouteIDList).Select(id => routes.GetValueOrDefault(id, id)));
         }
     }
 

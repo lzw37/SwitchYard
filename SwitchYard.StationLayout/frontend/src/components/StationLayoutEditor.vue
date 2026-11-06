@@ -6359,6 +6359,7 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+    hasPendingEdits: () => Boolean(inlineRename.value || tempLine.value || tempPlatformPosition.value),
     nodeCoordinateRows,
     updateNodeActualX,
     applySavedLayout,

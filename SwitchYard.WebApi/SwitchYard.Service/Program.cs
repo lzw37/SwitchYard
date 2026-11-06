@@ -261,7 +261,7 @@ try
     builder.Services.AddScoped<SketchLayoutStore>();
     builder.Services.AddScoped<InstanceAuthorizationService>();
     builder.Services.AddScoped<HumpInstanceCopyService>();
-    builder.Services.AddSingleton<SnowflakeIdGenerator>();
+    builder.Services.AddSingleton(SnowflakeIdGenerator.Shared);
     builder.Services.AddSwitchYardStationLayoutLegacyHost();
     builder.Services.AddSingleton<CapacityAgentRegistry>();
     builder.Services.AddSingleton<CapacitySolvePresetService>();

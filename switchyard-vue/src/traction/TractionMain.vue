@@ -57,9 +57,10 @@ const selectedSetName = computed(() => calculationSets.value.find(item => item.i
 const parameterSetId = useCalculationParameterSetSelection(() => props.selectedInstanceId, schemeId)
 const { sets: parameterSets, loading: loadingParameterSets, error: parameterSetError, reload: reloadParameterSets } =
     useCalculationParameterSets(() => props.selectedInstanceId, () => schemeId.value)
+const hasSelectedParameterSet = computed(() => !!parameterSetId.value && parameterSets.value.some(set => set.id === parameterSetId.value))
 const updatingOccupancy = ref(false)
 watch(parameterSets, sets => {
-    if (sets.length && !sets.some(set => set.id === parameterSetId.value)) {
+    if (sets.length && !parameterSetId.value) {
         parameterSetId.value = sets.find(set => set.isDefault)?.id || sets[0]!.id
     }
 })
@@ -73,6 +74,9 @@ const loadingData = ref(false)
 const loadError = ref(false)
 let schemeVersion = 0
 let dataVersion = 0
+let dataScope = ''
+let tabRefreshVersion = 0
+let tabRefreshDeferred = false
 const train = reactive(defaultTrainParameters())
 const trainCatalog = ref<TrainPresetCatalog>(createDefaultTrainPresetCatalog())
 const projectTrains = shallowRef<ProjectTrains | null>(null)
@@ -609,7 +613,7 @@ async function openRouteResults() {
     cancelCalculation()
     try {
         await flushCurrentWorkspace()
-        const rows = await loadTractionRoutes(scope)
+        const [rows] = await Promise.all([loadTractionRoutes(scope), reloadParameterSets()])
         if (key === scopeKey() && !disposed) routeCases.value = rows
     } catch (error) { if (key === scopeKey()) routeError.value = setFailure(error) }
     finally { routeBusy.value = false }
@@ -646,14 +650,14 @@ async function completeBatch(report: TractionBatchReport) {
     finally { routeBusy.value = false }
 }
 async function transferRouteResults(selection: TractionRouteCase[]): Promise<TractionParameterTransferReport> {
-    if (updatingOccupancy.value || batchBusy.value || calculationPending.value || loadingParameterSets.value || parameterSetError.value || !parameterSetId.value)
+    if (updatingOccupancy.value || batchBusy.value || calculationPending.value || loadingParameterSets.value || parameterSetError.value || !hasSelectedParameterSet.value)
         throw new Error(ui('请等待载入完成并选择计算参数集。', 'Wait for loading and select a calculation parameter set.'))
     const destination = parameterSetId.value
     const context = await prepareBatch()
     const target = { instanceID: context.scope.instanceID, stationSchemeID: context.scope.stationSchemeID, calculationParameterSetID: destination, trainTypeID: '' as const }
     const report: TractionParameterTransferReport = { completedRouteIDs: [], updatedCellCount: 0, skippedCellCount: 0, operationTimeOnlyRouteIDs: [], error: '' }
     const scopeIsCurrent = () => !disposed && props.active !== false && props.selectedInstanceId === target.instanceID
-        && schemeId.value === target.stationSchemeID && selectedSetId.value === context.scope.calculationSetID && parameterSetId.value === destination
+        && schemeId.value === target.stationSchemeID && selectedSetId.value === context.scope.calculationSetID && parameterSetId.value === destination && hasSelectedParameterSet.value
     updatingOccupancy.value = true; routeBusy.value = true
     try {
         const updates = await prepareTractionParameterTransfers(context, selection)
@@ -749,10 +753,94 @@ async function applySetAction(action: TractionSetAction) {
     finally { setBusy.value = false }
 }
 function reloadWorkspace() {
+    void refreshTabData()
+}
+
+// The existing conflict recovery button explicitly reloads the saved version;
+// normal refreshes and tab activation preserve the draft instead.
+function reloadSavedWorkspace() {
     if (saveTimer !== undefined) clearTimeout(saveTimer)
-    saveTimer = undefined; pendingSave = null
+    saveTimer = undefined; pendingSave = null; tabRefreshVersion++; tabRefreshDeferred = false
     workspaceReady.value = false
     void loadSchemes()
+}
+
+// Refresh catalogs independently of the editable workspace. A save failure,
+// in-flight save, or edit made while reading must never be replaced by a GET.
+async function refreshTabData() {
+    const version = ++tabRefreshVersion, instanceId = props.selectedInstanceId
+    const schemeRequest = ++schemeVersion
+    const station = stationScope(), key = scopeKey(), fingerprint = workspaceFingerprint(captureWorkspace())
+    const session = workspaceSession
+    const current = () => !disposed && version === tabRefreshVersion && schemeRequest === schemeVersion && props.active !== false
+        && instanceId === props.selectedInstanceId && key === scopeKey()
+    const canReplace = () => current() && workspaceSession === session
+        && workspaceFingerprint(captureWorkspace()) === fingerprint
+        && (!session || fingerprint === session.fingerprint) && !pendingSave && !savingWrites.value
+        && !workspaceConflict.value && !savingTrain.value && !batchBusy.value && !routeBusy.value
+        && !switchingSet.value && !workspaceLoading.value && !updatingOccupancy.value
+        && !trainParametersVisible.value && !lineParametersVisible.value
+    const preserveDraft = () => { tabRefreshDeferred = true }
+    loadingSchemes.value = true
+    try {
+        const [list] = await Promise.all([gateway.getStationSchemes({ instanceId }), reloadParameterSets()])
+        if (!current()) return
+        schemes.value = list
+        if (!list.some(item => item.id === station.stationSchemeID)) {
+            // A shared selection may own a draft in another (hidden) tab.
+            // Only initialize an empty selection; let the user replace a missing one.
+            if (station.stationSchemeID) return
+            if (!canReplace()) { preserveDraft(); return }
+            if (list[0]) schemeId.value = list[0].id
+            return
+        }
+        const [catalog] = await Promise.all([loadTractionSets(station), loadData()])
+        if (!current()) return
+        calculationSets.value = catalog.sets
+        if (!catalog.sets.some(item => item.id === selectedSetId.value)) {
+            if (canReplace()) await switchCalculationSet(catalog.selectedId, false)
+            else preserveDraft()
+            return
+        }
+        const rows = await loadTractionRoutes(setScope())
+        if (!current()) return
+        routeCases.value = rows
+        if (!canReplace()) { preserveDraft(); return }
+        const selected = rows.find(row => row.id === selectedCaseId.value)
+            || rows.find(row => row.isSelected && row.routeId) || rows.find(row => row.routeId)
+        if (!selected) {
+            await loadWorkspaceData()
+            return
+        }
+        const target = { ...setScope(), routeCaseID: selected.id }
+        const [workspace, snapshot, library] = await Promise.all([
+            loadTractionWorkspace(target), loadTractionCalculation(target), loadProjectTrains(station),
+        ])
+        if (!canReplace()) { preserveDraft(); return }
+        if (!workspace) {
+            await loadWorkspaceData()
+            return
+        }
+        workspaceReady.value = false
+        if (library) projectTrains.value = library
+        const refreshedSession = new TractionWorkspaceSession(target, workspace)
+        workspaceSession = refreshedSession
+        tabRefreshDeferred = false
+        selectedCaseId.value = selected.id
+        applyWorkspace(workspace)
+        calculation.value = snapshot
+        calculationLoadError.value = false
+        workspaceError.value = ''; workspaceConflict.value = false
+        await nextTick()
+        if (!disposed && workspaceSession === refreshedSession) {
+            workspaceReady.value = true
+            saved.value = workspaceFingerprint(captureWorkspace()) === refreshedSession.fingerprint
+        }
+    } catch (error) {
+        if (current()) reportWorkspaceError(error)
+    } finally {
+        if (version === tabRefreshVersion && schemeRequest === schemeVersion) loadingSchemes.value = false
+    }
 }
 function restoreLegacyParameters() {
     trainParametersVisible.value = false
@@ -848,14 +936,14 @@ function exportCsv() {
     download('traction-speed-position.csv', '\uFEFF' + rows.join('\r\n'), 'text/csv;charset=utf-8')
 }
 async function updateCalculationParameters() {
-    if (!workspaceReady.value || workspaceConflict.value || routeBusy.value || updatingOccupancy.value || calculationPending.value || !resultMatchesInputs.value || !result.value || !routeProfile.value || !selectedRoute.value || !parameterSetId.value) return
+    if (!workspaceReady.value || workspaceConflict.value || routeBusy.value || updatingOccupancy.value || calculationPending.value || !resultMatchesInputs.value || !result.value || !routeProfile.value || !selectedRoute.value || !hasSelectedParameterSet.value || loadingParameterSets.value || parameterSetError.value) return
     const snapshot = result.value
     const scope = { instanceID: props.selectedInstanceId, stationSchemeID: schemeId.value, calculationParameterSetID: parameterSetId.value, trainTypeID: '' }
     const preview = occupancyPreview.value
     const completedRouteIDs: string[] = []
     let updatedCellCount = 0
     const scopeIsCurrent = () => !disposed && resultMatchesInputs.value && result.value === snapshot && props.selectedInstanceId === scope.instanceID
-        && schemeId.value === scope.stationSchemeID && parameterSetId.value === scope.calculationParameterSetID
+        && schemeId.value === scope.stationSchemeID && parameterSetId.value === scope.calculationParameterSetID && hasSelectedParameterSet.value
     updatingOccupancy.value = true
     try {
         if (preview.error) throw new Error(preview.error)
@@ -901,6 +989,7 @@ async function updateCalculationParameters() {
     }
 }
 async function loadSchemes() {
+    tabRefreshVersion++
     const version = ++schemeVersion
     const instanceId = props.selectedInstanceId
     dataVersion++
@@ -909,15 +998,12 @@ async function loadSchemes() {
     loadingSchemes.value = true
     try {
         const list = await gateway.getStationSchemes({ instanceId })
-        if (version !== schemeVersion || instanceId !== props.selectedInstanceId) return
+        if (disposed || version !== schemeVersion || instanceId !== props.selectedInstanceId) return
         schemes.value = list
-        const chosen = list.some(item => item.id === schemeId.value) ? schemeId.value : list[0]?.id || ''
-        if (chosen) {
+        const chosen = schemeId.value || list[0]?.id || ''
+        if (chosen && list.some(item => item.id === chosen)) {
             if (chosen === schemeId.value) await loadWorkspaceData()
             else schemeId.value = chosen
-        } else {
-            capacityStore.clearStationScheme(instanceId)
-            loadingData.value = false
         }
     } catch { if (version === schemeVersion) loadError.value = true }
     finally { if (version === schemeVersion) loadingSchemes.value = false }
@@ -926,7 +1012,9 @@ async function loadData() {
     const version = ++dataVersion
     const instanceId = props.selectedInstanceId
     const stationSchemeId = schemeId.value
-    document.value = null; routes.value = []; loadError.value = false
+    const scope = JSON.stringify([instanceId, stationSchemeId])
+    if (scope !== dataScope) { document.value = null; routes.value = []; dataScope = scope }
+    loadError.value = false
     if (!instanceId || !stationSchemeId) { loadingData.value = false; return }
     loadingData.value = true
     try {
@@ -946,9 +1034,23 @@ async function loadData() {
     } catch { if (version === dataVersion) loadError.value = true }
     finally { if (version === dataVersion) loadingData.value = false }
 }
-watch(() => props.selectedInstanceId, () => { flushWorkspaceSave(); cancelCalculation(true); workspaceDataVersion++; workspaceEpoch++; workspaceReady.value = false; projectTrains.value = null; selectedSetId.value = ''; selectedCaseId.value = ''; routeCases.value = []; routeResultsVisible.value = false; calculationSets.value = []; setsVisible.value = false; selectedRouteId.value = ''; continuationId.value = ''; void loadSchemes() }, { immediate: true })
-watch(schemeId, () => { flushWorkspaceSave(); cancelCalculation(true); workspaceDataVersion++; workspaceEpoch++; workspaceReady.value = false; selectedSetId.value = ''; selectedCaseId.value = ''; routeCases.value = []; routeResultsVisible.value = false; calculationSets.value = []; setsVisible.value = false; selectedRouteId.value = ''; continuationId.value = ''; void loadWorkspaceData() })
-watch(() => props.active, value => { if (value && schemes.value.length) void loadWorkspaceData(); else if (!value) flushWorkspaceSave() })
+function invalidateTractionReads() {
+    tabRefreshVersion++; schemeVersion++; dataVersion++; workspaceDataVersion++; workspaceEpoch++
+    loadingSchemes.value = false; loadingData.value = false; workspaceLoading.value = false
+}
+watch(() => props.selectedInstanceId, () => { flushWorkspaceSave(); cancelCalculation(true); invalidateTractionReads(); workspaceReady.value = false; workspaceSession = null; projectTrains.value = null; schemes.value = []; selectedSetId.value = ''; selectedCaseId.value = ''; routeCases.value = []; routeResultsVisible.value = false; calculationSets.value = []; setsVisible.value = false; selectedRouteId.value = ''; continuationId.value = ''; if (props.active !== false) void loadSchemes() }, { immediate: true })
+watch(schemeId, () => { flushWorkspaceSave(); cancelCalculation(true); invalidateTractionReads(); workspaceReady.value = false; workspaceSession = null; selectedSetId.value = ''; selectedCaseId.value = ''; routeCases.value = []; routeResultsVisible.value = false; calculationSets.value = []; setsVisible.value = false; selectedRouteId.value = ''; continuationId.value = ''; if (props.active !== false) void loadWorkspaceData() })
+watch(() => props.active, value => {
+    if (value) void refreshTabData()
+    else { invalidateTractionReads(); flushWorkspaceSave() }
+}, { flush: 'sync' })
+watch([savingWrites, saved, trainParametersVisible, lineParametersVisible, workspaceLoading, routeBusy], () => {
+    if (tabRefreshDeferred && props.active !== false && saved.value && !savingWrites.value && !pendingSave
+        && !trainParametersVisible.value && !lineParametersVisible.value && !workspaceLoading.value && !routeBusy.value) {
+        tabRefreshDeferred = false
+        void refreshTabData()
+    }
+})
 watch([trainCatalog, signal, run, metersPerUnit, distanceMode, defaultLimit, speedLimitPoints, overrides, selectedRouteId, continuationId], () => { saved.value = false; scheduleWorkspaceSave() }, { deep: true, flush: 'post' })
 // Edits cancel in-flight work but retain the last committed result; they never initiate calculation.
 watch([profile, train, signal, run, selectedRouteId, continuationId, workspaceReady, () => props.active], () => cancelCalculation(), { deep: true, flush: 'sync' })
@@ -960,6 +1062,7 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
         <header class="traction-toolbar" :inert="batchBusy">
             <div class="route-controls">
                 <label class="route-control"><span>{{ ui('车站', 'Station') }}</span><el-select v-model="schemeId" size="small" class="scheme-select" :aria-label="ui('站场方案', 'Station scheme')" :placeholder="ui('选择站场方案', 'Select scheme')" :disabled="loadingSchemes">
+                    <el-option v-if="schemeId && !schemes.some(item => item.id === schemeId)" :value="schemeId" :label="ui('当前站场方案已不存在，请重新选择', 'Current station scheme is unavailable. Select another.')" disabled />
                     <el-option v-for="scheme in schemes" :key="scheme.id" :value="scheme.id" :label="scheme.name" />
                 </el-select></label>
                 <label class="route-control calculation-set-control"><span>{{ ui('计算方案', 'Calculation set') }}</span><el-select :model-value="selectedSetId" size="small" class="calculation-set-select" :aria-label="ui('牵引计算方案', 'Traction calculation set')" :disabled="!calculationSets.length || setBusy || routeBusy || switchingSet || workspaceLoading || updatingOccupancy" @update:model-value="switchCalculationSet">
@@ -987,7 +1090,7 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
                 <template #dropdown><el-dropdown-menu><el-dropdown-item command="json">{{ ui('完整计算记录 · JSON', 'Full calculation · JSON') }}</el-dropdown-item><el-dropdown-item command="csv">{{ ui('速度曲线数据 · CSV', 'Speed profile · CSV') }}</el-dropdown-item></el-dropdown-menu></template>
             </el-dropdown>
         </header>
-        <div v-if="workspaceError" class="workspace-save-error" role="alert"><span>{{ workspaceError }}</span><el-button size="small" @click="workspaceConflict || !workspaceReady ? reloadWorkspace() : saveParameters()">{{ workspaceConflict || !workspaceReady ? ui('重新载入', 'Reload') : ui('重试保存', 'Retry save') }}</el-button></div>
+        <div v-if="workspaceError" class="workspace-save-error" role="alert"><span>{{ workspaceError }}</span><el-button size="small" @click="workspaceConflict || !workspaceReady ? reloadSavedWorkspace() : saveParameters()">{{ workspaceConflict || !workspaceReady ? ui('重新载入', 'Reload') : ui('重试保存', 'Retry save') }}</el-button></div>
         <div class="traction-body">
             <main class="plot-workspace" :aria-busy="calculationPending">
                 <TractionRunSummary :summary="runSummary" :route-length-m="profile?.lengthM" :pending-route-label="result && !resultMatchesInputs ? resultRouteLabel : undefined" />
@@ -1073,6 +1176,7 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
                 <label>{{ ui('计算参数集', 'Calculation parameter set') }}
                     <el-select v-model="parameterSetId" size="small" :aria-label="ui('计算参数集', 'Calculation parameter set')"
                         :loading="loadingParameterSets" :disabled="updatingOccupancy || loadingParameterSets">
+                        <el-option v-if="parameterSetId && !hasSelectedParameterSet" :value="parameterSetId" :label="parameterSetId + ' · ' + ui('参数集已不存在，请重新选择', 'Parameter set unavailable; select another')" disabled />
                         <el-option v-for="set in parameterSets" :key="set.id" :value="set.id" :label="set.name" />
                     </el-select>
                 </label>
@@ -1103,7 +1207,7 @@ onBeforeUnmount(() => { flushWorkspaceSave(); disposed = true; workspaceDataVers
             <template #footer>
                 <el-button @click="timingDetailsVisible = false" :disabled="updatingOccupancy">{{ ui('关闭', 'Close') }}</el-button>
                 <el-button type="primary" class="update-occupancy-button" :loading="updatingOccupancy"
-                    :disabled="!workspaceReady || workspaceConflict || routeBusy || !resultMatchesInputs || calculationPending || !parameterSetId || loadingParameterSets || !!parameterSetError" @click="updateCalculationParameters">{{ ui('更新计算参数', 'Update calculation parameters') }}</el-button>
+                    :disabled="!workspaceReady || workspaceConflict || routeBusy || !resultMatchesInputs || calculationPending || !hasSelectedParameterSet || loadingParameterSets || !!parameterSetError" @click="updateCalculationParameters">{{ ui('更新计算参数', 'Update calculation parameters') }}</el-button>
             </template>
         </el-dialog>
         <TractionRouteResultsDialog v-model="routeResultsVisible" :rows="routeCases" :selected-id="selectedCaseId" :set-name="selectedSetName" :routes="routes" :busy="routeBusy" :error="routeError" :batch-scope-key="batchScopeKey" :prepare-batch="prepareBatch"

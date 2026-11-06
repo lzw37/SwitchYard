@@ -6,6 +6,9 @@ namespace SwitchYard.Service.Utils
     /// </summary>
     public class SnowflakeIdGenerator
     {
+        /// <summary>One sequence for all default-node persistence paths in this process.</summary>
+        public static SnowflakeIdGenerator Shared { get; } = new();
+
         // 开始时间戳 (2024-01-01 00:00:00)
         private const long Twepoch = 1704067200000L;
 
@@ -122,7 +125,7 @@ namespace SwitchYard.Service.Utils
         /// <returns>唯一ID字符串</returns>
         public string NextIdString()
         {
-            return NextId().ToString();
+            return NextId().ToString(System.Globalization.CultureInfo.InvariantCulture);
         }
 
         /// <summary>

@@ -237,6 +237,7 @@ export const stationLayoutMessages = {
       placeholders: {
         selectInstance: "请先选择车站",
         selectStationScheme: "选择车站方案",
+        missingStationScheme: "当前站场方案已不存在，请重新选择",
         createStationScheme: "当前项目暂无车站方案，请先新建车站方案。",
       },
       schemeManager: {
@@ -634,6 +635,7 @@ export const stationLayoutMessages = {
       placeholders: {
         selectInstance: "Please select a station",
         selectStationScheme: "Select station scheme",
+        missingStationScheme: "Current station scheme is unavailable. Select another.",
         createStationScheme: "This project has no station schemes. Please create a station scheme first.",
       },
       schemeManager: {

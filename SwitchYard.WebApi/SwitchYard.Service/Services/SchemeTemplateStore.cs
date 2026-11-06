@@ -1,6 +1,5 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -43,7 +42,7 @@ public static class SchemeTemplateStore
         var reserved = rows.Select(row => row.TemplateID).ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var row in rows.Where(row => row.OperationPlanID != PlanKey))
         {
-            var id = ReserveID(row.TemplateID, row.OperationPlanID, 100, used, reserved);
+            var id = ReserveID(row.TemplateID, used, reserved);
             var document = JsonNode.Parse(row.Document)?.AsObject() ?? throw new InvalidOperationException("Stored process template is invalid.");
             document["operationPlanID"] = PlanKey;
             document["id"] = id;
@@ -75,14 +74,12 @@ public static class SchemeTemplateStore
     }
 
 
-    private static string ReserveID(string original, string? planID, int maxLength, HashSet<string> used, HashSet<string> reserved)
+    private static string ReserveID(string original, HashSet<string> used, HashSet<string> reserved)
     {
         if (used.Add(original)) return original;
-        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{planID}\n{original}")))[..10].ToLowerInvariant();
-        for (var index = 1; ; index++)
+        while (true)
         {
-            var suffix = $"~{hash}{(index == 1 ? "" : $"-{index}")}";
-            var candidate = original[..Math.Min(original.Length, maxLength - suffix.Length)] + suffix;
+            var candidate = SnowflakeIdGenerator.Shared.NextIdString();
             if (reserved.Add(candidate) && used.Add(candidate)) return candidate;
         }
     }

@@ -2,6 +2,7 @@ using System.Text.Json;
 using SwitchYard.Capacity;
 using SwitchYard.Service.Controllers;
 using SwitchYard.Service.Models;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -74,7 +75,15 @@ public sealed partial class SaturatedOperationPlanService
     {
         // A copied project remaps plan IDs. Prefer the last saved plan reference on the job.
         var generatedPlanId = $"sat-{jobId}"[..Math.Min(31, 4 + jobId.Length)];
-        var targetPlanId = previousRun?.Job.ResultOperationPlanId ?? generatedPlanId;
+        var targetPlanId = previousRun?.Job.ResultOperationPlanId;
+        if (string.IsNullOrEmpty(targetPlanId))
+        {
+            var legacy = db.Query<OperationPlanRow>(@"SELECT * FROM operationplan
+                WHERE InstanceID=@InstanceId AND StationSchemeID=@StationSchemeId AND OperationPlanID=@generatedPlanId",
+                new { context.InstanceId, context.StationSchemeId, generatedPlanId })?.SingleOrDefault();
+            targetPlanId = legacy is not null && HasLegacyJobMarker(legacy.Description, jobId, false)
+                ? generatedPlanId : SnowflakeIdGenerator.Shared.NextIdString();
+        }
         if (string.Equals(targetPlanId, context.SourceOperationPlanId, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("结果计划与源作业计划不能相同。");
         var lockSuffix = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? " FOR UPDATE" : "";
@@ -91,7 +100,7 @@ public sealed partial class SaturatedOperationPlanService
             if (!matches) throw new InvalidOperationException("求解结果计划 ID 已被其他计划占用。");
             if (existingPlan.SolveResultKey == null)
             {
-                existingPlan.SolveResultKey = Guid.NewGuid().ToString("N");
+                existingPlan.SolveResultKey = SnowflakeIdGenerator.Shared.NextIdString();
                 if (db.ExecuteNonQuery(@"UPDATE operationplan SET SolveResultKey=@SolveResultKey
                     WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID AND OperationPlanID=@OperationPlanID", existingPlan) != 1)
                     throw new InvalidOperationException("保存结果计划标识失败。");
@@ -131,7 +140,7 @@ public sealed partial class SaturatedOperationPlanService
             InstanceID = context.InstanceId,
             StationSchemeID = context.StationSchemeId,
             OperationPlanID = targetPlanId,
-            SolveResultKey = existingPlan?.SolveResultKey ?? Guid.NewGuid().ToString("N"),
+            SolveResultKey = existingPlan?.SolveResultKey ?? SnowflakeIdGenerator.Shared.NextIdString(),
             Name = Trim(string.IsNullOrWhiteSpace(taskName) ? $"{sourceName} - 饱和计划 {now:yyyyMMdd HHmm}" : taskName, 100),
             Description = Trim($"由作业计划“{sourceName}”的求解结果生成；任务 {jobId}。", 500),
             SortOrder = existingPlan == null ? GetNextSortOrder(db, context.InstanceId, context.StationSchemeId) : existingPlan.SortOrder,
@@ -150,9 +159,16 @@ public sealed partial class SaturatedOperationPlanService
                 WHERE InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID AND OperationPlanID=@OperationPlanID", targetPlan) != 1)
                 throw new InvalidOperationException("更新结果作业计划失败。");
         }
-        InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap);
+        var resultTrainIDs = result.Trains.ToDictionary(train => train.Id, _ => SnowflakeIdGenerator.Shared.NextIdString(), StringComparer.OrdinalIgnoreCase);
+        var resultMovementIDs = result.Trains.SelectMany(train => train.Movements.Select(movement => MovementKey(train.Id, movement.Id)))
+            .ToDictionary(key => key, _ => SnowflakeIdGenerator.Shared.NextIdString(), StringComparer.OrdinalIgnoreCase);
+        InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap, resultTrainIDs, resultMovementIDs);
         foreach (var snapshot in solvedSnapshots)
         {
+            var sourceTrainID = snapshot.TrainID;
+            snapshot.TrainID = resultTrainIDs[sourceTrainID];
+            snapshot.ActivityMovementMap = snapshot.ActivityMovementMap.ToDictionary(pair => pair.Key,
+                pair => resultMovementIDs[MovementKey(sourceTrainID, pair.Value)], StringComparer.Ordinal);
             snapshot.OperationPlanID = targetPlanId;
             snapshot.Process.OperationPlanID = targetPlanId;
             TrainProcessSnapshotStore.Insert(db, new ProcessScope
@@ -317,7 +333,9 @@ public sealed partial class SaturatedOperationPlanService
         string targetPlanId,
         StationCapacitySolveResult result,
         IReadOnlyDictionary<string, TrainRow> trainMap,
-        IReadOnlyDictionary<string, MovementRow> movementMap)
+        IReadOnlyDictionary<string, MovementRow> movementMap,
+        IReadOnlyDictionary<string, string> resultTrainIDs,
+        IReadOnlyDictionary<string, string> resultMovementIDs)
     {
         var occupations = new MovementCellOccupationStore(db, context.InstanceId, context.StationSchemeId, context.SourceOperationPlanId);
         foreach (var solvedTrain in result.Trains)
@@ -339,7 +357,7 @@ public sealed partial class SaturatedOperationPlanService
                     InstanceID = context.InstanceId,
                     StationSchemeID = context.StationSchemeId,
                     OperationPlanID = targetPlanId,
-                    ID = sourceTrain.ID,
+                    ID = resultTrainIDs[solvedTrain.Id],
                     TrainNumber = sourceTrain.TrainNumber,
                     Name = sourceTrain.Name,
                     TrainType = sourceTrain.TrainType,
@@ -387,6 +405,8 @@ public sealed partial class SaturatedOperationPlanService
                     else { cell.IsInterruptCell = cells[indexOfCell].IsInterruptCell; cells[indexOfCell] = cell; }
                 }
                 movement.CellOccupationsJson = MovementCellOccupations.Write(cells);
+                movement.TrainID = resultTrainIDs[solvedTrain.Id];
+                movement.MovementID = resultMovementIDs[MovementKey(solvedTrain.Id, solvedMovement.Id)];
                 var insertedMovement = db.ExecuteNonQuery(
                     $@"INSERT INTO {Quote("movement")} (
                            InstanceID, StationSchemeID, OperationPlanID, TrainID,

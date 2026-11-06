@@ -7,10 +7,10 @@ import axios from 'axios'
 import ActionButton from '@/components/ui/ActionButton.vue'
 import { useCalculationParameterSets, type CalculationParameterSet } from '../calculationParameterSets'
 
-const props = defineProps<{ instanceID: string; stationSchemeID: string; modelValue: string; disabled?: boolean }>()
+const props = defineProps<{ instanceID: string; stationSchemeID: string; modelValue: string; disabled?: boolean; active?: boolean; preserveSelection?: boolean }>()
 const emit = defineEmits<{ 'update:modelValue': [value: string]; change: [] }>()
 const { t } = useI18n()
-const { sets, loading, error, reload } = useCalculationParameterSets(() => props.instanceID, () => props.stationSchemeID)
+const { sets, loading, error, reload } = useCalculationParameterSets(() => props.instanceID, () => props.stationSchemeID, () => props.active)
 const saving = ref(false)
 const managerVisible = ref(false)
 const editorVisible = ref(false)
@@ -20,6 +20,9 @@ const editingSet = computed(() => sets.value.find(set => set.id === editingID.va
 const form = ref({ name: '', isDefault: false, copyFromID: '' })
 const blocked = computed(() => props.disabled || loading.value || saving.value || !props.instanceID || !props.stationSchemeID)
 watch(sets, () => {
+    // The selection is shared with other retained tabs, whose drafts are not
+    // visible here. Metadata refreshes must not silently switch their scope.
+    if (props.modelValue && !sets.value.some(set => set.id === props.modelValue)) return
     const id = sets.value.find(set => set.id === props.modelValue)?.id || sets.value.find(set => set.isDefault)?.id || ''
     emit('update:modelValue', id)
     emit('change')
@@ -67,7 +70,16 @@ async function remove(set: CalculationParameterSet) {
     catch { return }
     if (blocked.value || scope.instanceID !== props.instanceID || scope.stationSchemeID !== props.stationSchemeID) return
     saving.value = true
-    try { await axios.delete('/StationLayout/DeleteCalculationParameterSet', { params: scope }); await reload() }
+    try {
+        await axios.delete('/StationLayout/DeleteCalculationParameterSet', { params: scope })
+        if (scope.instanceID !== props.instanceID || scope.stationSchemeID !== props.stationSchemeID) return
+        if (props.modelValue === set.id && !props.preserveSelection) {
+            const fallback = sets.value.find(item => item.id !== set.id && item.isDefault) || sets.value.find(item => item.id !== set.id)
+            emit('update:modelValue', fallback?.id || '')
+            emit('change')
+        }
+        await reload()
+    }
     catch (reason) { fail(reason) } finally { saving.value = false }
 }
 </script>
@@ -77,6 +89,7 @@ async function remove(set: CalculationParameterSet) {
         <span class="parameter-set-manager__label">{{ t('calculationParameterSets.title') }}</span>
         <el-select :model-value="modelValue" :disabled="blocked" :loading="loading" size="small" class="parameter-set-manager__select" :aria-label="t('calculationParameterSets.title')"
             @update:model-value="emit('update:modelValue', $event); emit('change')">
+            <el-option v-if="modelValue && !sets.some(set => set.id === modelValue)" :value="modelValue" :label="t('calculationParameterSets.missing')" disabled />
             <el-option v-for="set in sets" :key="set.id" :value="set.id" :label="set.name + (set.isDefault ? ` (${t('calculationParameterSets.default')})` : '')" />
         </el-select>
         <ActionButton :icon="Setting" :label="t('calculationParameterSets.manage')" :disabled="blocked" @click="openManager" />

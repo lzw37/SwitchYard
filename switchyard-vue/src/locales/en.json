@@ -1598,7 +1598,7 @@
             "noJob": "No solve job submitted"
         },
         "hints": {
-            "editableJson": "Configure solver parameters in the form above; other request fields can be edited as JSON."
+            "editableJson": "Configure solver parameters above and other business parameters in JSON. IDs and references are managed by the system."
         },
         "manager": {
             "viewPlan": "View plan",
@@ -1646,6 +1646,8 @@
             "inputGenerated": "Solve request data generated",
             "generateInputFailed": "Failed to generate solve request data",
             "invalidJson": "Request data is not valid JSON",
+            "readonlyIds": "IDs and references cannot be edited manually. Choose objects on the corresponding page and regenerate the input.",
+            "inputChanged": "The request input has changed. Reopen the editor.",
             "jobSubmitted": "Solve job dispatched",
             "submitFailed": "Failed to dispatch solve job",
             "jobCompleted": "Model solving completed; the result is ready to download",
@@ -2180,6 +2182,7 @@
         "placeholders": {
             "selectInstance": "Please select a station",
             "selectStationScheme": "Select station scheme",
+            "missingStationScheme": "Current station scheme is unavailable. Select another.",
             "createStationScheme": "This project has no station schemes. Please create a station scheme first."
         },
         "schemeManager": {

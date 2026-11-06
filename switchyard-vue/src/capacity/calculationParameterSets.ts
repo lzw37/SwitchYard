@@ -8,13 +8,15 @@ export function normalizeCalculationParameterSet(value: any): CalculationParamet
         isDefault: Boolean(value.isDefault ?? value.IsDefault) }
 }
 
-export function useCalculationParameterSets(instanceID: () => string, stationSchemeID: () => string) {
+export function useCalculationParameterSets(instanceID: () => string, stationSchemeID: () => string, active?: () => boolean | undefined) {
     const sets = ref<CalculationParameterSet[]>([])
     const loading = ref(false)
     const error = ref('')
     let version = 0
-    onScopeDispose(() => { version++ })
+    let disposed = false
+    onScopeDispose(() => { disposed = true; version++ })
     async function reload() {
+        if (disposed) return
         const scope = { instanceID: instanceID(), stationSchemeID: stationSchemeID() }
         const current = ++version
         if (!scope.instanceID || !scope.stationSchemeID) { sets.value = []; loading.value = false; return }
@@ -25,9 +27,13 @@ export function useCalculationParameterSets(instanceID: () => string, stationSch
             if (current !== version || scope.instanceID !== instanceID() || scope.stationSchemeID !== stationSchemeID()) return
             sets.value = response.data.map(normalizeCalculationParameterSet)
         } catch (reason: any) {
-            if (current === version) { sets.value = []; error.value = String(reason.response?.data ?? reason.message) }
+            // A failed refresh must not erase the choices used by an in-progress draft.
+            if (current === version) error.value = String(reason.response?.data ?? reason.message)
         } finally { if (current === version) loading.value = false }
     }
     watch([instanceID, stationSchemeID], () => { sets.value = []; void reload() }, { immediate: true })
+    if (active) watch(active, (value, previous) => {
+        if (value && previous === false) void reload()
+    })
     return { sets, loading, error, reload }
 }

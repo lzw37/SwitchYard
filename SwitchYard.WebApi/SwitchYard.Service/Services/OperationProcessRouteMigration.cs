@@ -1,9 +1,8 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using SwitchYard.Capacity;
 using SwitchYard.Service.Models;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -59,8 +58,8 @@ public static class OperationProcessRouteMigration
                     if (link is null || link.FromNodeID == link.ToNodeID ||
                         !nodes.Any(n => n.ID == link.FromNodeID) || !nodes.Any(n => n.ID == link.ToNodeID))
                         throw new InvalidDataException($"{scope.InstanceID}/{scope.StationSchemeID}: 股道 {trackID} 无法映射到停留进路（缺少股道或有效端点）。");
-                    // Stable across dry runs, retries and concurrent startup attempts; this is a real station route.
-                    var id = "dw-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{scope.InstanceID}/{scope.StationSchemeID}/{trackID}")))[..32].ToLowerInvariant();
+                    // Existing routes are resolved by their track above; new persisted routes use server identities.
+                    var id = SnowflakeIdGenerator.Shared.NextIdString();
                     if (routes.Any(route => route.ID == id)) throw new InvalidDataException("Dwelling route identity collision: " + id);
                     var ends = new[] { link.FromNodeID, link.ToNodeID };
                     var route = new StationRouteRow {

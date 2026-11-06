@@ -13,6 +13,7 @@ import {
 } from "./switchyardStationLayoutGateway";
 
 const props = defineProps({
+    active: { type: Boolean, default: true },
     selectedInstanceId: {
         type: String,
         default: "",
@@ -48,6 +49,7 @@ const translate: StationLayoutTranslate = (key, parameters) => (
 
 <template>
     <SharedStationLayout
+        :active="props.active"
         :selected-instance-id="props.selectedInstanceId"
         :station-scheme-id="currentStationSchemeId"
         @update:station-scheme-id="updateStationScheme"

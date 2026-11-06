@@ -67,14 +67,14 @@ public static class TractionRouteSchemaMigration
                 var scope = new TractionScope(oldScope.InstanceID, oldScope.StationSchemeID, oldScope.CalculationSetID);
                 var workspace = store.ReadWorkspace(scope, legacyCatalog: true)!;
                 var calculation = store.ReadCalculation(scope);
-                var current = scope with { RouteCaseID = Guid.NewGuid().ToString("N") };
+                var current = scope with { RouteCaseID = SwitchYard.Service.Utils.SnowflakeIdGenerator.Shared.NextIdString() };
                 // Even a draft without a selected route remains recoverable.
                 InsertCase(db, current, workspace.Settings.SelectedRouteId, workspace.Settings.ContinuationId, true);
                 store.WriteWorkspace(current, workspace, legacyCatalog: true);
                 if (calculation is not null) {
                     var target = current;
                     if (calculation.SelectedRouteId != workspace.Settings.SelectedRouteId || calculation.ContinuationId != workspace.Settings.ContinuationId) {
-                        target = scope with { RouteCaseID = Guid.NewGuid().ToString("N") };
+                        target = scope with { RouteCaseID = SwitchYard.Service.Utils.SnowflakeIdGenerator.Shared.NextIdString() };
                         InsertCase(db, target, calculation.SelectedRouteId, calculation.ContinuationId, false);
                         var input = calculation.Request;
                         var snapshotWorkspace = workspace with {

@@ -211,61 +211,43 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
 
             EnsureRevisionRowLocked(database, new StationLayoutWriteRequest(
                 scopeId, sourceSchemeId, new StationLayoutDocument(), null, null));
+            EnsureScheme(database, scopeId, sourceSchemeId);
 
-            var source = (database.Query<SchemeRow>(
-                $"SELECT DisplayStyles, GridSettings, LayoutMetadata, LayoutExtensions FROM {Q("stationscheme")} " +
-                "WHERE InstanceID = @scopeId AND ID = @sourceSchemeId",
-                new { scopeId, sourceSchemeId }) ?? []).FirstOrDefault();
-            database.ExecuteNonQuery(
-                $"INSERT INTO {Q("stationscheme")} (InstanceID, ID, Name, DisplayStyles, GridSettings, LayoutMetadata, LayoutExtensions) " +
-                "VALUES (@scopeId, @targetSchemeId, @Name, @DisplayStyles, @GridSettings, @LayoutMetadata, @LayoutExtensions)",
-                new
-                {
-                    scopeId, targetSchemeId, targetScheme.Name,
-                    source?.DisplayStyles,
-                    GridSettings = source?.GridSettings ?? DefaultGridSettings,
-                    source?.LayoutMetadata, source?.LayoutExtensions
-                });
-
-            // Child identifiers are scoped by InstanceID and StationSchemeID, so retaining
-            // them preserves all route, track, template and plan references in the copy.
+            // Read the complete source snapshot before allocating identities so every SQL and JSON
+            // reference in the copied scheme uses the same server-generated replacement.
+            var snapshots = new List<(string Table, List<Dictionary<string, object?>> Rows)>();
             foreach (var table in CapacityDataLifecycle.SchemeTables.Reverse()
-                         .Where(table => table != "stationlayoutrevision"))
+                         .Where(table => table != "stationlayoutrevision").Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!CapacityDataLifecycle.TableExists(database, table)) continue;
-                var columns = (database.Query<ColumnRow>(
-                    DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
-                        ? "SELECT COLUMN_NAME AS Name FROM information_schema.columns " +
-                          "WHERE table_schema = DATABASE() AND table_name = @table ORDER BY ORDINAL_POSITION"
-                        : $"PRAGMA table_info({Q(table)})",
-                    new { table }) ?? []).Select(column => column.Name).ToArray();
-                var insertColumns = string.Join(", ", columns.Select(Q));
-                var selectColumns = string.Join(", ", columns.Select(column =>
-                    string.Equals(column, "StationSchemeID", StringComparison.OrdinalIgnoreCase)
-                        ? "@targetSchemeId" : Q(column)));
-                database.ExecuteNonQuery(
-                    $"INSERT INTO {Q(table)} ({insertColumns}) SELECT {selectColumns} FROM {Q(table)} " +
-                    "WHERE InstanceID = @scopeId AND StationSchemeID = @sourceSchemeId",
-                    new { scopeId, sourceSchemeId, targetSchemeId });
-
-                if (table is "operationprocesstemplate" or "trainprocesssnapshot")
-                {
-                    foreach (var row in database.Query<CopyDocumentRow>(
-                                 $"SELECT DISTINCT Document FROM {Q(table)} " +
-                                 "WHERE InstanceID = @scopeId AND StationSchemeID = @targetSchemeId",
-                                 new { scopeId, targetSchemeId }) ?? [])
-                    {
-                        var document = JsonNode.Parse(row.Document)
-                            ?? throw new InvalidDataException("Stored process document is empty.");
-                        RewriteSchemeScope(document, targetSchemeId);
-                        database.ExecuteNonQuery(
-                            $"UPDATE {Q(table)} SET Document = @document " +
-                            "WHERE InstanceID = @scopeId AND StationSchemeID = @targetSchemeId AND Document = @original",
-                            new { scopeId, targetSchemeId, document = document.ToJsonString(), original = row.Document });
-                    }
-                }
+                snapshots.Add((table, ReadCopyRows(database,
+                    $"SELECT * FROM {Q(table)} WHERE InstanceID=@scopeId AND StationSchemeID=@sourceSchemeId",
+                    new { scopeId, sourceSchemeId })));
             }
+            var source = ReadCopyRows(database,
+                $"SELECT * FROM {Q("stationscheme")} WHERE InstanceID=@scopeId AND ID=@sourceSchemeId",
+                new { scopeId, sourceSchemeId }).Single();
+            var mapper = new CapacityCopyIdentityMap(scopeId, scopeId, _idGenerator.NextId);
+            mapper.MapScheme(sourceSchemeId, targetSchemeId);
+            mapper.Reserve(snapshots.SelectMany(snapshot => snapshot.Rows).Append(source)
+                .SelectMany(row => row.Values).OfType<string>());
+            foreach (var snapshot in snapshots)
+                foreach (var row in snapshot.Rows) mapper.Register(snapshot.Table, row);
+            // Project-level presets are shared by schemes, not copied with one scheme.
+            if (CapacityDataLifecycle.TableExists(database, "tractionprojecttrainpreset"))
+                foreach (var row in ReadCopyRows(database,
+                    "SELECT * FROM tractionprojecttrainpreset WHERE InstanceID=@scopeId", new { scopeId }))
+                    mapper.PreserveProjectPreset(Convert.ToString(row.GetValueOrDefault("PresetID"), CultureInfo.InvariantCulture) ?? "");
+            var target = mapper.CopyRow("stationscheme", source);
+            target["Name"] = targetScheme.Name;
+            InsertCopyRow(database, "stationscheme", target);
+            foreach (var snapshot in snapshots)
+                foreach (var row in snapshot.Rows)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    InsertCopyRow(database, snapshot.Table, mapper.CopyRow(snapshot.Table, row));
+                }
             cancellationToken.ThrowIfCancellationRequested();
             CalculationParameterSets.EnsureDefault(database, scopeId, targetSchemeId);
             database.Commit();
@@ -278,27 +260,19 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
         }
     }
 
-    private static void RewriteSchemeScope(JsonNode node, string schemeId)
-    {
-        if (node is JsonObject obj)
-        {
-            foreach (var key in obj.Select(property => property.Key).ToArray())
-            {
-                if (string.Equals(key, "StationSchemeID", StringComparison.OrdinalIgnoreCase))
-                    obj[key] = schemeId;
-                else if (obj[key] is { } child)
-                    RewriteSchemeScope(child, schemeId);
-            }
-        }
-        else if (node is JsonArray array)
-        {
-            foreach (var child in array)
-                if (child is not null) RewriteSchemeScope(child, schemeId);
-        }
-    }
+    private static List<Dictionary<string, object?>> ReadCopyRows(DBConnector database, string sql, object parameters) =>
+        (database.Query<dynamic>(sql, parameters) ?? [])
+        .Select(row => new Dictionary<string, object?>((IDictionary<string, object?>)row, StringComparer.OrdinalIgnoreCase)).ToList();
 
-    private sealed class ColumnRow { public string Name { get; set; } = string.Empty; }
-    private sealed class CopyDocumentRow { public string Document { get; set; } = string.Empty; }
+    private static void InsertCopyRow(DBConnector database, string table, Dictionary<string, object?> row)
+    {
+        var columns = row.Keys.ToArray();
+        var parameters = new Dapper.DynamicParameters();
+        for (var index = 0; index < columns.Length; index++) parameters.Add($"p{index}", row[columns[index]]);
+        if (database.ExecuteNonQuery($"INSERT INTO {Q(table)} ({string.Join(",", columns.Select(Q))}) " +
+            $"VALUES ({string.Join(",", columns.Select((_, index) => $"@p{index}"))})", parameters) != 1)
+            throw new InvalidOperationException($"Incomplete station scheme copy in {table}.");
+    }
 
     public Task<bool> RenameSchemeAsync(
         string scopeId,

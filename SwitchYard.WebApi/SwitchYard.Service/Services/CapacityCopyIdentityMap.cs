@@ -17,6 +17,20 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
 
     public void Reserve(IEnumerable<string> ids) { foreach (var id in ids) used.Add(id); }
 
+    public void MapScheme(string sourceSchemeID, string targetSchemeID)
+    {
+        mappings[("scheme", "", sourceSchemeID)] = targetSchemeID;
+        used.Add(targetSchemeID);
+    }
+
+    public void PreserveProjectPreset(string id)
+    {
+        if (string.IsNullOrEmpty(id)) return;
+        projectPresets.Add(id);
+        mappings[("projectpreset", "", id)] = id;
+        used.Add(id);
+    }
+
     public void Register(string table, Dictionary<string, object?> row)
     {
         var scope = RowScope(table, row);
@@ -113,6 +127,7 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
         if (kind == "preset" && projectPresets.Contains(id)) return Map("projectpreset", scope, id);
         var key = (kind, group, id);
         if (mappings.TryGetValue(key, out var mapped)) return mapped;
+        if (planOnly && kind is not ("train" or "movement" or "category" or "subtable" or "row") && !kind.StartsWith("chart:", StringComparison.Ordinal)) return id;
         for (var attempt = 0; attempt < 100; attempt++)
         {
             var value = nextID();

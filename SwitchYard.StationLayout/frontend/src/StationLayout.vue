@@ -32,6 +32,7 @@ const MAX_GRID_SPACING = 500;
 const TEMP_CELL_ID_PREFIX = "TEMP_CELL_";
 const BOUND_EQUIPMENT_KINDS = ["signal", "switch", "insulationJoint", "bufferStop"];
 const props = defineProps({
+    active: { type: Boolean, default: true },
     selectedInstanceId: {
         type: String,
         default: "",
@@ -124,6 +125,11 @@ const extractingDwg = ref(false);
 const loadingData = ref(false);
 const importingData = ref(false);
 let layoutLoadVersion = 0;
+let schemeListLoadVersion = 0;
+let activationVersion = 0;
+let activationRefreshPending = false;
+let persistedLayout = null;
+let unloadedLayout = null;
 let pendingLoadedLayoutFit = false;
 let loadedLayoutResizeObserver = null;
 const savingData = ref(false);
@@ -131,6 +137,7 @@ const editToolbarDensity = ref("compact");
 const currentStationSchemeId = ref(props.stationSchemeId || "");
 const loadingStationSchemes = ref(false);
 const stationSchemeOptions = ref([]);
+const unavailableStationSchemeId = ref('');
 const stationSchemeManagerVisible = ref(false);
 const stationSchemeManagerSaving = ref(false);
 const stationSchemeDraft = ref(null);
@@ -1540,6 +1547,9 @@ function normalizeStationSchemeOption(item) {
 }
 
 function getStationSchemeRevision(stationSchemeId = currentStationSchemeId.value) {
+    if (persistedLayout?.instanceId === props.selectedInstanceId && persistedLayout?.stationSchemeId === stationSchemeId) {
+        return persistedLayout.revision;
+    }
     const option = stationSchemeOptions.value.find((item) => item.id === stationSchemeId);
     const revision = Number(option?.revision);
     return Number.isSafeInteger(revision) && revision >= 0 ? revision : undefined;
@@ -1577,8 +1587,10 @@ function setStationSchemeOptions(options, includeCurrent = true) {
     }
 
     stationSchemeOptions.value = Array.from(optionsById.values());
+    unavailableStationSchemeId.value = currentStationSchemeId.value && !optionsById.has(currentStationSchemeId.value)
+        ? currentStationSchemeId.value : '';
     if (includeCurrent) {
-        ensureCurrentStationSchemeOption();
+        ensureCurrentStationSchemeOption(previousOptionsById.get(currentStationSchemeId.value)?.name);
     }
 }
 
@@ -1608,6 +1620,7 @@ function formatStationSchemeLabel(option) {
 }
 
 function loadStationSchemes(options = {}) {
+    const version = ++schemeListLoadVersion;
     const includeCurrent = options?.includeCurrent !== false;
     const instanceId = props.selectedInstanceId;
     if (!instanceId) {
@@ -1620,7 +1633,7 @@ function loadStationSchemes(options = {}) {
     return props.gateway
         .getStationSchemes({ instanceId })
         .then((result) => {
-            if (props.selectedInstanceId !== instanceId) {
+            if (version !== schemeListLoadVersion || props.selectedInstanceId !== instanceId) {
                 return [];
             }
 
@@ -1631,7 +1644,7 @@ function loadStationSchemes(options = {}) {
             return options;
         })
         .catch((err) => {
-            if (props.selectedInstanceId !== instanceId) {
+            if (version !== schemeListLoadVersion || props.selectedInstanceId !== instanceId) {
                 return [];
             }
 
@@ -1640,7 +1653,7 @@ function loadStationSchemes(options = {}) {
             return stationSchemeOptions.value;
         })
         .finally(() => {
-            if (props.selectedInstanceId === instanceId) {
+            if (version === schemeListLoadVersion && props.selectedInstanceId === instanceId) {
                 loadingStationSchemes.value = false;
             }
         });
@@ -1837,6 +1850,67 @@ async function deleteStationScheme(row) {
     }
 }
 
+// Compare the editable document, not undo history (which also contains view operations).
+function layoutDraftFingerprint() {
+    const raw = stationLayoutEditorRef.value?.buildJsonData();
+    if (!raw) return null;
+    try {
+        const document = JSON.parse(raw);
+        if (document.metadata) delete document.metadata.revision;
+        return JSON.stringify([document, cells.value, layoutDisplayStyles.value, showGrid.value, gridSpacing.value]);
+    } catch { return null; }
+}
+function hasPendingLayoutForms() {
+    const selected = cells.value.find(cell => cell.id === selectedCellId.value);
+    return (selected && JSON.stringify(cellForm.value) !== JSON.stringify(buildCellForm(selected)))
+        || JSON.stringify(equipmentForm.value) !== JSON.stringify(equipmentFormBaseline.value)
+        || stationLayoutEditorRef.value?.hasPendingEdits?.()
+        || cellLinkPickMode.value || bindingCorrectionDialogVisible.value || extractingDwg.value;
+}
+function hasUnsavedLayout() {
+    const baseline = persistedLayout?.instanceId === props.selectedInstanceId
+        && persistedLayout.stationSchemeId === currentStationSchemeId.value ? persistedLayout : unloadedLayout;
+    return !baseline || baseline.instanceId !== props.selectedInstanceId
+        || baseline.stationSchemeId !== currentStationSchemeId.value
+        || layoutDraftFingerprint() !== baseline.fingerprint || hasPendingLayoutForms();
+}
+function rememberPersistedLayout(revisionValue, unchanged = true) {
+    const revision = Number(revisionValue);
+    persistedLayout = {
+        instanceId: props.selectedInstanceId, stationSchemeId: currentStationSchemeId.value,
+        revision: Number.isSafeInteger(revision) && revision >= 0 ? revision : getStationSchemeRevision(),
+        // A save acknowledged an older snapshot while editing continued. Neither
+        // the current editor nor its previous baseline represents that saved document.
+        fingerprint: unchanged ? layoutDraftFingerprint() : null,
+    };
+}
+async function refreshOnActivation() {
+    activationRefreshPending = false;
+    const version = ++activationVersion;
+    const instanceId = props.selectedInstanceId;
+    const stationSchemeId = currentStationSchemeId.value;
+    await loadStationSchemes({ includeCurrent: false });
+    if (version !== activationVersion || !props.active || props.selectedInstanceId !== instanceId
+        || currentStationSchemeId.value !== stationSchemeId) return;
+    if (loadingData.value || savingData.value || importingData.value || hasUnsavedLayout()) {
+        activationRefreshPending = loadingData.value || savingData.value || importingData.value;
+        // Keep the draft's identity and revision even if another client deleted the scheme.
+        ensureCurrentStationSchemeOption();
+        return;
+    }
+    // Shared selection changes can clear drafts in other retained tabs. A
+    // missing nonempty selection is reconciled only by an explicit user choice.
+    if (stationSchemeId && !stationSchemeOptions.value.some(item => item.id === stationSchemeId)) {
+        ensureCurrentStationSchemeOption();
+        return;
+    }
+    const chosen = stationSchemeId || stationSchemeOptions.value[0]?.id || '';
+    if (chosen !== stationSchemeId) {
+        currentStationSchemeId.value = chosen;
+        await getData({ stationSchemeId: chosen });
+    } else await getData({ stationSchemeId: chosen, preserveDraft: true, activationVersion: version });
+}
+
 function saveData(options = {}) {
     const silent = options?.silent === true;
     if (loadingData.value || savingData.value || importingData.value) return Promise.resolve(false);
@@ -1924,6 +1998,7 @@ function saveData(options = {}) {
             currentStationSchemeId.value = savedStationSchemeId;
             ensureCurrentStationSchemeOption(undefined, result?.revision ?? result?.Revision);
             updateStationSchemeRevision(savedStationSchemeId, result?.revision ?? result?.Revision);
+            rememberPersistedLayout(result?.revision ?? result?.Revision, unchanged);
             void loadStationSchemes();
             if (repairCount > 0) {
                 notifyLayoutRepair(repairCount, true);
@@ -1952,9 +2027,21 @@ function saveData(options = {}) {
         });
 }
 function getData(options = {}) {
+    const preserveDraft = options?.preserveDraft === true;
+    if (!preserveDraft && (persistedLayout?.instanceId !== props.selectedInstanceId
+        || persistedLayout?.stationSchemeId !== currentStationSchemeId.value)) {
+        // A failed initial load has no saved baseline, but an untouched canvas
+        // must still be retryable on the next visit.
+        unloadedLayout = { instanceId: props.selectedInstanceId, stationSchemeId: currentStationSchemeId.value,
+            fingerprint: layoutDraftFingerprint() };
+    }
+    if (preserveDraft && (savingData.value || importingData.value || hasUnsavedLayout())) return Promise.resolve();
+    const fingerprint = layoutDraftFingerprint();
     const loadVersion = ++layoutLoadVersion;
-    focusedCoordinateNodeId.value = "";
-    actualCoordinatePreview.value = false;
+    if (!preserveDraft) {
+        focusedCoordinateNodeId.value = "";
+        actualCoordinatePreview.value = false;
+    }
     cancelLoadedLayoutFit();
     if (!props.selectedInstanceId) {
         loadingData.value = false;
@@ -1975,34 +2062,34 @@ function getData(options = {}) {
     let expectedSelection = currentStationSchemeId.value;
     const isCurrentRequest = () => loadVersion === layoutLoadVersion && props.selectedInstanceId === instanceId
         && currentStationSchemeId.value === expectedSelection
-        && (props.stationSchemeId === undefined || props.stationSchemeId === expectedSelection);
+        && (props.stationSchemeId === undefined || props.stationSchemeId === expectedSelection)
+        && (!preserveDraft || (props.active && options.activationVersion === activationVersion));
+    const mayReplaceDraft = () => !preserveDraft || (!hasUnsavedLayout() && layoutDraftFingerprint() === fingerprint);
     loadingData.value = true;
-    props.gateway
+    return props.gateway
         .getJson({
             instanceId,
             stationSchemeId: requestedStationSchemeId,
         })
         .then(async (layout) => {
-            if (!isCurrentRequest()) {
+            if (!isCurrentRequest() || !mayReplaceDraft()) {
                 return;
             }
 
             const prepared = props.gateway.repairJson
                 ? await prepareLayoutInput(JSON.stringify(layout), instanceId, requestedStationSchemeId)
                 : { document: layout, repairCount: 0 };
-            if (!isCurrentRequest()) return;
+            if (!isCurrentRequest() || !mayReplaceDraft()) return;
             layout = prepared.document;
+
+            await nextTick();
+            if (!isCurrentRequest() || !mayReplaceDraft()) return;
 
             currentStationSchemeId.value = layout?.metadata?.stationSchemeID || requestedStationSchemeId || "";
             expectedSelection = currentStationSchemeId.value;
             applyLayoutDisplayStyles(layout?.metadata?.displayStyles);
             applyLayoutGridSettings(layout?.metadata?.gridSettings);
             ensureCurrentStationSchemeOption(undefined, layout?.metadata?.revision ?? layout?.metadata?.Revision);
-            await nextTick();
-            if (!isCurrentRequest()) {
-                return;
-            }
-
             stationLayoutEditorRef.value?.loadDataFromJson(layout, {
                 preserveDocument: isStationLayoutArchive(layout), resetHistory: true,
             });
@@ -2013,7 +2100,10 @@ function getData(options = {}) {
             clearRouteSearchResult();
             // Fit only after the loaded geometry and surrounding panels render.
             await nextTick();
-            if (isCurrentRequest()) scheduleLoadedLayoutFit();
+            if (isCurrentRequest()) {
+                rememberPersistedLayout(layout?.metadata?.revision ?? layout?.metadata?.Revision);
+                if (!preserveDraft) scheduleLoadedLayoutFit();
+            }
         })
         .catch((err) => {
             if (!isCurrentRequest()) {
@@ -2024,8 +2114,9 @@ function getData(options = {}) {
             ElMessage.error(t('stationLayout.messages.loadFailed') + serverMsg);
         })
         .finally(() => {
-            if (isCurrentRequest()) {
+            if (loadVersion === layoutLoadVersion) {
                 loadingData.value = false;
+                if (activationRefreshPending && props.active) void refreshOnActivation();
             }
         });
 }
@@ -2870,10 +2961,20 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     layoutLoadVersion += 1;
+    schemeListLoadVersion++;
+    activationVersion++;
     cancelLoadedLayoutFit();
     document.removeEventListener("keydown", handleStationLayoutKeydown);
     document.removeEventListener("keyup", handleStationLayoutKeyup);
     window.removeEventListener("blur", restoreF4HoldEditMode);
+});
+
+watch(() => props.active, active => {
+    if (active) void refreshOnActivation();
+    else activationVersion++;
+});
+watch([savingData, importingData], ([saving, importing]) => {
+    if (!saving && !importing && activationRefreshPending && props.active) void refreshOnActivation();
 });
 
 watch(
@@ -2948,7 +3049,8 @@ defineExpose({ exportJson, importJson });
                         :placeholder="t('stationLayout.placeholders.selectStationScheme')"
                         @change="handleStationSchemeChange">
                         <el-option v-for="option in stationSchemeOptions" :key="option.id"
-                            :label="formatStationSchemeLabel(option)" :value="option.id" />
+                            :label="option.id === unavailableStationSchemeId ? t('stationLayout.placeholders.missingStationScheme') : formatStationSchemeLabel(option)"
+                            :value="option.id" :disabled="option.id === unavailableStationSchemeId" />
                     </el-select>
                     <el-button size="small" :icon="Grid"
                         :disabled="!props.selectedInstanceId || loadingStationSchemes || loadingData || savingData"
@@ -3639,8 +3741,11 @@ defineExpose({ exportJson, importJson });
                                     <el-input v-model="cellForm.name" />
                                 </el-form-item>
                                 <el-form-item :label="t('stationLayout.editor.cells.links')">
-                                    <el-input v-model="cellForm.linkIDList" type="textarea" :rows="2"
-                                        @change="setCellFormLinkIds(parseLinkIdList(cellForm.linkIDList))" />
+                                    <el-select :model-value="cellFormLinkIds" multiple filterable
+                                        @update:model-value="setCellFormLinkIds">
+                                        <el-option v-for="link in currentLayoutLinks" :key="String(link.id)"
+                                            :label="getLinkLabel(String(link.id))" :value="String(link.id)" />
+                                    </el-select>
                                 </el-form-item>
                             </el-form>
 
@@ -3756,13 +3861,12 @@ defineExpose({ exportJson, importJson });
                         </el-form-item>
                         <el-form-item v-if="['signal', 'switch', 'insulationJoint', 'bufferStop'].includes(equipmentForm.kind)"
                             :label="t('stationLayout.equipment.fields.bindingNodeID')">
-                            <el-select v-if="isEquipmentNodePositionLocked" v-model="equipmentForm.bindingNodeID"
+                            <el-select v-model="equipmentForm.bindingNodeID"
                                 filterable @change="syncEquipmentFormPositionToBindingNode(equipmentForm)"
                                 @visible-change="handleEquipmentBindingDropdownVisible">
                                 <el-option v-for="option in equipmentBindingNodeOptions" :key="option.value"
                                     :label="option.label" :value="option.value" />
                             </el-select>
-                            <el-input v-else v-model="equipmentForm.bindingNodeID" />
                         </el-form-item>
                         <div v-if="['signal', 'switch', 'insulationJoint', 'bufferStop'].includes(equipmentForm.kind)"
                             class="equipment-form-grid">
@@ -3806,15 +3910,21 @@ defineExpose({ exportJson, importJson });
                             </el-form-item>
                         </div>
                         <el-form-item v-if="equipmentForm.kind === 'link'" :label="t('stationLayout.equipment.fields.fromNodeID')">
-                            <el-input v-model="equipmentForm.fromNodeID" />
+                            <el-select v-model="equipmentForm.fromNodeID" filterable>
+                                <el-option v-for="option in equipmentBindingNodeOptions" :key="option.value"
+                                    :label="option.label" :value="option.value" />
+                            </el-select>
                         </el-form-item>
                         <el-form-item v-if="equipmentForm.kind === 'link'" :label="t('stationLayout.equipment.fields.toNodeID')">
-                            <el-input v-model="equipmentForm.toNodeID" />
+                            <el-select v-model="equipmentForm.toNodeID" filterable>
+                                <el-option v-for="option in equipmentBindingNodeOptions" :key="option.value"
+                                    :label="option.label" :value="option.value" />
+                            </el-select>
                         </el-form-item>
                         <el-collapse v-if="equipmentForm.kind === 'switch'"
                             :key="selectedEquipment.ids?.join(',') || selectedEquipment.id">
                             <el-collapse-item :title="t('stationLayout.equipment.fields.branchVectorList')" name="branchVectorList">
-                                <el-input v-model="equipmentForm.branchVectorListText" type="textarea" :rows="8"
+                                <el-input :model-value="equipmentForm.branchVectorListText" type="textarea" :rows="8" readonly
                                     :aria-label="t('stationLayout.equipment.fields.branchVectorList')" />
                             </el-collapse-item>
                         </el-collapse>
@@ -3842,7 +3952,10 @@ defineExpose({ exportJson, importJson });
                     <div class="route-search-form">
                         <label class="route-search-label">{{ t('stationLayout.editor.routes.start') }}</label>
                         <div class="route-search-input-row">
-                            <el-input v-model="routeSearchForm.startNodeId" size="small" clearable />
+                            <el-select v-model="routeSearchForm.startNodeId" size="small" filterable clearable>
+                                <el-option v-for="option in equipmentBindingNodeOptions" :key="option.value"
+                                    :label="option.label" :value="option.value" />
+                            </el-select>
                             <el-button size="small" :type="routeNodePickTarget === 'start' ? 'primary' : 'default'"
                                 @click="setRouteNodePickTarget('start')">
                                 {{ t('stationLayout.editor.routes.pick') }}
@@ -3850,7 +3963,10 @@ defineExpose({ exportJson, importJson });
                         </div>
                         <label class="route-search-label">{{ t('stationLayout.editor.routes.end') }}</label>
                         <div class="route-search-input-row">
-                            <el-input v-model="routeSearchForm.endNodeId" size="small" clearable />
+                            <el-select v-model="routeSearchForm.endNodeId" size="small" filterable clearable>
+                                <el-option v-for="option in equipmentBindingNodeOptions" :key="option.value"
+                                    :label="option.label" :value="option.value" />
+                            </el-select>
                             <el-button size="small" :type="routeNodePickTarget === 'end' ? 'primary' : 'default'"
                                 @click="setRouteNodePickTarget('end')">
                                 {{ t('stationLayout.editor.routes.pick') }}

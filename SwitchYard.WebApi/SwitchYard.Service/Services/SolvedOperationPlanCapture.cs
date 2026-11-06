@@ -49,6 +49,15 @@ public sealed partial class SaturatedOperationPlanService
             }
             var definition = input.OperationProcesses.SingleOrDefault(process => process.Id == train.OperationProcessId)
                 ?? throw new InvalidOperationException($"输入缺少作业过程 {train.OperationProcessId} 的定义。");
+            var savedProcess = SwitchYard.Service.Controllers.OperationProcessController.FindTemplate(db,
+                new ProcessScope { InstanceID = context.InstanceId, StationSchemeID = context.StationSchemeId }, snapshot.SourceTemplateID)
+                ?? throw new InvalidOperationException($"列车 {train.Id} 的已保存作业过程不存在。");
+            if (definition.Id != savedProcess.Id ||
+                !SameIDs(definition.Activities.Select(item => item.Id), savedProcess.Activities.Select(item => item.Id)) ||
+                !SameIDs(definition.Events.Select(item => item.Id), savedProcess.Events.Select(item => item.Id)) ||
+                !SameIDs(definition.Anchors.Select(item => item.Id), savedProcess.Anchors.Select(item => item.Id)) ||
+                !SameIDs(definition.Precedences.Select(item => item.Id), savedProcess.Precedences.Select(item => item.Id)))
+                throw new InvalidOperationException($"列车 {train.Id} 的作业过程 ID 必须与已保存模板一致；请刷新求解输入。");
             snapshot.Process = JsonSerializer.Deserialize<OperationProcessTemplate>(JsonSerializer.Serialize(definition, JsonOptions), JsonOptions)!;
             snapshot.Process.InstanceID = context.InstanceId; snapshot.Process.StationSchemeID = context.StationSchemeId;
             snapshot.Process.OperationPlanID = context.SourceOperationPlanId;
@@ -66,6 +75,9 @@ public sealed partial class SaturatedOperationPlanService
             PresetId = context.PresetId, PresetName = context.PresetName, SourceSnapshot = source
         };
     }
+
+    private static bool SameIDs(IEnumerable<string> requested, IEnumerable<string> stored) =>
+        requested.OrderBy(id => id, StringComparer.Ordinal).SequenceEqual(stored.OrderBy(id => id, StringComparer.Ordinal), StringComparer.Ordinal);
 
     private static void ValidateResultIdentity(StationCapacitySolveResult result, SolveSourcePlanSnapshot source, JsonElement? inputElement)
     {

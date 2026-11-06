@@ -262,9 +262,7 @@ public sealed class StationLayoutService : IStationLayoutService
                        available.FirstOrDefault()?.SchemeId;
         }
 
-        schemeId ??= RequireId(_options.DefaultSchemeId, "default stationSchemeID");
-        schemeId = RequireId(schemeId, "stationSchemeID");
-        if (!await _repository.SchemeExistsAsync(scopeId, schemeId, cancellationToken))
+        if (schemeId is null || !await _repository.SchemeExistsAsync(scopeId, schemeId, cancellationToken))
         {
             if (!_options.LegacyV1Compatibility)
             {
@@ -272,6 +270,7 @@ public sealed class StationLayoutService : IStationLayoutService
                     $"Station scheme '{schemeId}' was not found.");
             }
 
+            schemeId = RequireId(_idGenerator.NextId(), "generated stationSchemeID");
             var defaultName = NormalizeName(_options.DefaultSchemeName, schemeId);
             var created = await _repository.TryCreateSchemeAsync(
                 new StationSchemeRecord(scopeId, schemeId, defaultName, IsDefault: true),

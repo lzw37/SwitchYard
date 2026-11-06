@@ -41,3 +41,50 @@ test('late parameter lists cannot replace the newly selected station scheme', as
     assert.equal(state.loading.value, false)
     scope.stop()
 })
+
+test('tab reentry reloads parameter names and choices without clearing the previous list while loading', async context => {
+    const requests = []
+    context.mock.method(axios, 'get', () => new Promise((resolve, reject) => requests.push({ resolve, reject })))
+    const scope = effectScope()
+    context.after(() => scope.stop())
+    const active = ref(true)
+    const state = scope.run(() => useCalculationParameterSets(() => 'i', () => 's', () => active.value))
+    requests[0].resolve({ data: [{ id: 'a', name: 'Before', isDefault: true }] })
+    await new Promise(resolve => setImmediate(resolve))
+    active.value = false
+    await nextTick()
+    assert.equal(requests.length, 1)
+    active.value = true
+    await nextTick()
+    assert.equal(requests.length, 2)
+    assert.equal(state.sets.value[0].name, 'Before')
+    requests[1].resolve({ data: [{ id: 'a', name: 'Renamed', isDefault: false }, { id: 'b', name: 'New', isDefault: true }] })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(state.sets.value.map(set => set.name), ['Renamed', 'New'])
+    active.value = false
+    await nextTick()
+    active.value = true
+    await nextTick()
+    requests[2].reject(new Error('offline'))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(state.error.value, 'offline')
+    assert.deepEqual(state.sets.value.map(set => set.name), ['Renamed', 'New'])
+})
+
+test('rapid tab reentry ignores the earlier refresh response', async context => {
+    const requests = []
+    context.mock.method(axios, 'get', () => new Promise(resolve => requests.push(resolve)))
+    const scope = effectScope()
+    context.after(() => scope.stop())
+    const active = ref(true)
+    const state = scope.run(() => useCalculationParameterSets(() => 'i', () => 's', () => active.value))
+    for (let index = 0; index < 2; index++) {
+        active.value = false; await nextTick()
+        active.value = true; await nextTick()
+    }
+    requests[2]({ data: [{ id: 'new', name: 'Latest', isDefault: true }] })
+    requests[1]({ data: [{ id: 'old', name: 'Old', isDefault: true }] })
+    requests[0]({ data: [] })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(state.sets.value[0].id, 'new')
+})

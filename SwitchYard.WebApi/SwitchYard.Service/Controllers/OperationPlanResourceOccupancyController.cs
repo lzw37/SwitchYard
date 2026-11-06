@@ -50,6 +50,10 @@ public partial class OperationPlanController
             EnsureDefaultOperationPlan(db, scope.InstanceID!, scope.StationSchemeID!);
             if (!OperationPlanExists(db, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!)) return NotFound("Operation plan not found.");
 
+            var existingIDs = LoadResourceOccupancyCharts(db, scope.InstanceID!, scope.StationSchemeID!, scope.OperationPlanID!).Charts
+                .Select(chart => chart.ChartID).ToHashSet(StringComparer.Ordinal);
+            foreach (var chart in charts)
+                if (!existingIDs.Contains(chart.ChartID)) chart.ChartID = _snowflakeIdGenerator.NextIdString();
             var parameters = new
             {
                 instanceID = scope.InstanceID, stationSchemeID = scope.StationSchemeID, operationPlanID = scope.OperationPlanID,

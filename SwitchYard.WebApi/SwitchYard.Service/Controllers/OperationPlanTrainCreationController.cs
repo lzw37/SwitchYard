@@ -44,6 +44,12 @@ public partial class OperationPlanController
                 movements.Add(movement);
             }
 
+            train.ID = _snowflakeIdGenerator.NextIdString();
+            foreach (var movement in movements)
+            {
+                movement.TrainID = train.ID;
+                movement.MovementID = _snowflakeIdGenerator.NextIdString();
+            }
             db = GetCapacityDbConnector();
             var auth = ValidateCapacityInstanceOwnershipOrFail(db, train.InstanceID!);
             if (auth is not null) return auth;

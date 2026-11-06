@@ -31,6 +31,11 @@ const scheme = computed(() => schemes.value.find(item => item.id === stationSche
 const plan = computed(() => plansSchemeId.value === scheme.value?.id ? plans.value.find(item => item.operationPlanID === planId.value) : undefined)
 const report = shallowRef<AnalysisReport | null>(null)
 const comparedPlans = ref<AnalysisPlan[]>([])
+const comparisonLabels = ref<Record<string, { stationSchemeName: string; operationPlanName: string }>>({})
+const comparisonKey = (item: AnalysisPlan) => JSON.stringify([item.stationSchemeId, item.operationPlanId])
+const labeledComparedPlans = computed(() => comparedPlans.value.map(item => ({ ...item, ...comparisonLabels.value[comparisonKey(item)],
+    stationSchemeName: schemes.value.find(scheme => scheme.id === item.stationSchemeId)?.name || comparisonLabels.value[comparisonKey(item)]?.stationSchemeName || item.stationSchemeName,
+})))
 const comparison = shallowRef<AnalysisComparison[]>([])
 const busySchemes = ref(false), busyPlans = ref(false), busyReport = ref(false), busyComparison = ref(false)
 const schemeError = ref(''), planError = ref(''), reportError = ref(''), compareError = ref('')
@@ -68,11 +73,35 @@ watch([() => props.active, () => props.selectedInstanceId, refreshIndex], async 
         const { data } = await axios.get<typeof schemes.value>('/StationLayout/GetStationSchemes', { params: { instanceID }, signal: controller.signal })
         if (controller.signal.aborted) return
         schemes.value = data
-        if (data.length && !data.some(item => item.id === stationSchemeId.value)) stationSchemeId.value = data[0]!.id
+        if (data.length && !stationSchemeId.value) stationSchemeId.value = data[0]!.id
     } catch (error) {
         if (!controller.signal.aborted) schemeError.value = errorText(error, 'schemeListError')
     } finally { if (!controller.signal.aborted) busySchemes.value = false }
 }, { immediate: true })
+
+// Names are reference data; refreshing them must not replace the user's comparison selection.
+watch([() => props.active, () => props.selectedInstanceId, () => comparedPlans.value.map(comparisonKey).join('|'), refreshIndex, planRevision],
+    async ([active, instanceID], _, onCleanup) => {
+        if (!active || !instanceID || !comparedPlans.value.length) return
+        const selected = comparedPlans.value.slice()
+        const controller = new AbortController()
+        onCleanup(() => controller.abort())
+        const labels: typeof comparisonLabels.value = {}
+        await Promise.all([...new Set(selected.map(item => item.stationSchemeId))].map(async stationSchemeID => {
+            try {
+                const { data } = await axios.get<typeof plans.value>('/OperationPlan/GetOperationPlans', {
+                    params: { instanceID, stationSchemeID }, signal: controller.signal,
+                })
+                for (const item of selected.filter(item => item.stationSchemeId === stationSchemeID)) {
+                    labels[comparisonKey(item)] = {
+                        stationSchemeName: schemes.value.find(scheme => scheme.id === stationSchemeID)?.name || item.stationSchemeName,
+                        operationPlanName: data.find(plan => plan.operationPlanID === item.operationPlanId)?.name || item.operationPlanName,
+                    }
+                }
+            } catch { /* Keep existing labels on a transient failure or a removed plan. */ }
+        }))
+        if (!controller.signal.aborted) comparisonLabels.value = { ...comparisonLabels.value, ...labels }
+    }, { immediate: true })
 
 watch([() => props.active, () => props.selectedInstanceId, () => scheme.value?.id, planRevision], async ([active, instanceID, stationSchemeID], _, onCleanup) => {
     plans.value = []; plansSchemeId.value = ''; planError.value = ''; busyPlans.value = false
@@ -179,6 +208,7 @@ const filteredRoutes = computed(() => {
                     <label class="select-field"><span>{{ text('scheme') }}</span>
                         <el-select v-model="stationSchemeId" :aria-label="text('scheme')" filterable :loading="busySchemes" :disabled="!schemes.length">
                             <el-option v-for="item in schemes" :key="item.id" :value="item.id" :label="item.name || item.id" />
+                            <el-option v-if="stationSchemeId && !schemes.some(item => item.id === stationSchemeId)" :value="stationSchemeId" :label="t('stationLayout.placeholders.missingStationScheme')" disabled />
                         </el-select>
                     </label>
                     <label class="select-field"><span>{{ text('plan') }}</span>
@@ -198,7 +228,7 @@ const filteredRoutes = computed(() => {
                     <div class="heading"><h3>{{ text('selectedPlans') }} <small>{{ comparedPlans.length }} / 12</small></h3>
                         <el-button :icon="Plus" type="primary" plain size="small" :disabled="!plan || isSelected || comparedPlans.length >= 12" @click="addPlan">
                             {{ text(isSelected ? 'inComparison' : 'addPlan') }}</el-button></div>
-                    <div class="plan-chips"><el-tag v-for="item in comparedPlans" :key="JSON.stringify([item.stationSchemeId, item.operationPlanId])" closable
+                    <div class="plan-chips"><el-tag v-for="item in labeledComparedPlans" :key="JSON.stringify([item.stationSchemeId, item.operationPlanId])" closable
                         @close="removePlan(item)">{{ item.stationSchemeName || item.stationSchemeId }} / {{ item.operationPlanName || item.operationPlanId }}</el-tag></div>
                 </section>
                 <section class="analysis-card data-panel comparison-panel">

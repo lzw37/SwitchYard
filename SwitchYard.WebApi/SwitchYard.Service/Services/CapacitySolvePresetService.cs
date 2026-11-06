@@ -1,5 +1,6 @@
 using System.Text.Json;
 using SwitchYard.Capacity;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -66,13 +67,10 @@ public sealed class CapacitySolvePresetService
             throw new ArgumentException("CapacityAgent 和模型不能为空。", nameof(request));
         }
 
-        var requestedPresetId = string.IsNullOrWhiteSpace(routePresetId) ? request.PresetId : routePresetId;
-        var presetId = Trim(requestedPresetId ?? string.Empty, 50);
-        var isCreate = presetId.Length == 0;
-        if (isCreate)
-        {
-            presetId = Guid.NewGuid().ToString("N");
-        }
+        var isCreate = string.IsNullOrWhiteSpace(routePresetId);
+        var presetId = isCreate ? SnowflakeIdGenerator.Shared.NextIdString() : routePresetId!.Trim();
+        if (!isCreate && !string.IsNullOrWhiteSpace(request.PresetId) && request.PresetId.Trim() != presetId)
+            throw new ArgumentException("求解预设 ID 不允许修改。", nameof(request));
 
         var settings = NormalizeSettings(request.Settings);
         var now = DateTime.Now;

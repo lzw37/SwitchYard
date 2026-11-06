@@ -173,6 +173,8 @@ import ProcessDiagram from './ProcessDiagram.vue'
 import { processTypeColors as typeColors } from './processDiagram'
 import { useI18n } from 'vue-i18n'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useDeferredTabRefresh } from '../useDeferredTabRefresh'
+import { mergeProcessTemplateRefresh } from '../processTemplateRefresh'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Refresh, CirclePlus, Check, Close, Connection, Delete, DocumentCopy, List, Location, Plus, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import { activityLabels, activityTypes, anchorConnectsNodes, api, createEmptyTemplate, createExampleTemplate, createDemoCatalog, deriveEventNodeLists, getPrecedenceEndCandidates, getPrecedenceStartCandidates, makeID, removeActivity, removeAnchor, removeEvent, renameActivity, syncDwellingAnchors, syncEventNodeLists, validateTemplate, type ActivityType, type PrecedenceEndpoint, type ProcessActivity, type ProcessCatalog, type ProcessEvent, type ProcessScope, type ProcessTemplate, type ProcessTranslate } from '../operationProcess'
@@ -234,7 +236,7 @@ function translateValidation(message: string) {
     return message
 }
 
-const props = withDefaults(defineProps<{ instanceID: string; stationSchemeID: string; preview?: boolean }>(), { preview: false })
+const props = withDefaults(defineProps<{ instanceID: string; stationSchemeID: string; preview?: boolean; active?: boolean }>(), { preview: false, active: true })
 type ObjectKind = 'activity' | 'event' | 'precedence' | 'anchor'
 type Selection = { kind: ObjectKind | 'template'; id: string }
 type ListRow = { id: string; name: string; summary: string; detail: string }
@@ -339,16 +341,43 @@ async function loadScope() {
         const [loadedCatalog, loadedTemplates] = await Promise.all([api.catalog(capturedScope), api.list(capturedScope)])
         if (epoch !== requestEpoch || capturedKey !== activeScopeKey) return
         catalog.value = loadedCatalog
-        const localDrafts = templates.value.filter(item => isUnsaved(item))
         const desiredID = current.value?.id
-        saved.value = new Map(loadedTemplates.map(item => [item.id, JSON.stringify(item)]))
-        const draftIDs = new Set(localDrafts.map(item => item.id))
-        templates.value = [...loadedTemplates.filter(item => !draftIDs.has(item.id)), ...localDrafts]
+        const merged = mergeProcessTemplateRefresh(loadedTemplates, templates.value, saved.value)
+        saved.value = merged.saved
+        templates.value = merged.templates
         current.value = templates.value.find(item => item.id === desiredID) || templates.value[0] || null
         selection.value = current.value ? { kind: 'template', id: current.value.id } : null
     } catch (error) { if (epoch === requestEpoch) loadError.value = errorMessage(error, ui('加载作业编排模板失败，请稍后重试。', 'Could not load operation templates. Try again.')) }
     finally { if (epoch === requestEpoch) loading.value = false }
 }
+useDeferredTabRefresh({
+    active: () => props.active,
+    scope: () => scopeKey.value,
+    blocked: () => saving.value || connecting.value,
+    refresh: async isCurrent => {
+        if (!hasScope.value || props.preview) return
+        const epoch = ++requestEpoch, capturedKey = scopeKey.value, capturedScope = { ...scope.value }
+        loading.value = true
+        try {
+            const [loadedCatalog, loadedTemplates] = await Promise.all([api.catalog(capturedScope), api.list(capturedScope)])
+            if (!isCurrent() || epoch !== requestEpoch || capturedKey !== scopeKey.value) return
+            const desiredID = current.value?.id
+            const merged = mergeProcessTemplateRefresh(loadedTemplates, templates.value, saved.value)
+            catalog.value = loadedCatalog
+            saved.value = merged.saved
+            templates.value = merged.templates
+            current.value = templates.value.find(item => item.id === desiredID) || templates.value[0] || null
+            if (!current.value) selection.value = null
+            else if (current.value.id !== desiredID || !selection.value || (selection.value.kind !== 'template' &&
+                !current.value[({ activity: 'activities', event: 'events', precedence: 'precedences', anchor: 'anchors' } as const)[selection.value.kind]].some(item => item.id === selection.value!.id))) {
+                selection.value = { kind: 'template', id: current.value.id }
+            }
+            loadError.value = ''
+        } catch (error) {
+            if (isCurrent() && epoch === requestEpoch) loadError.value = errorMessage(error, ui('加载作业编排模板失败，请稍后重试。', 'Could not load operation templates. Try again.'))
+        } finally { if (epoch === requestEpoch) loading.value = false }
+    },
+})
 function newTemplate() { if (busy.value) return; const item = createEmptyTemplate(scope.value, translateProcess); templates.value.push(item); selectTemplate(item.id) }
 function loadExample() { if (busy.value) return; const item = createExampleTemplate(scope.value, catalog.value, translateProcess); item.name = `${item.name} ${templates.value.filter(template => template.name.startsWith(item.name)).length + 1}`; templates.value.push(item); selectTemplate(item.id); ElMessage.success(ui('测试案例已载入为新草稿，可点击图形查看或修改。', 'Example loaded as a new draft.')) }
 function errorMessage(error: unknown, fallback: string) {
@@ -371,11 +400,22 @@ async function saveTemplate() {
             const index = templates.value.findIndex(item => item.id === snapshot.id)
             if (index >= 0) templates.value.splice(index, 1, result)
             else templates.value.push(result)
+            saved.value.delete(snapshot.id)
             saved.value.set(result.id, JSON.stringify(result))
+            if (selection.value) {
+                const kind = selection.value.kind
+                if (kind === 'template') selection.value = { kind, id: result.id }
+                else {
+                    const collection = { activity: 'activities', event: 'events', precedence: 'precedences', anchor: 'anchors' } as const
+                    const index = snapshot[collection[kind]].findIndex(item => item.id === selection.value?.id)
+                    const id = result[collection[kind]][index]?.id
+                    selection.value = id ? { kind, id } : { kind: 'template', id: result.id }
+                }
+            }
             current.value = templates.value.find(item => item.id === result.id) || null
         } else {
             const state = drafts.get(capturedKey)
-            if (state) { const index = state.templates.findIndex(item => item.id === snapshot.id); if (index >= 0) state.templates.splice(index, 1, result); state.saved.set(result.id, JSON.stringify(result)); state.selectedID = result.id }
+            if (state) { const index = state.templates.findIndex(item => item.id === snapshot.id); if (index >= 0) state.templates.splice(index, 1, result); state.saved.delete(snapshot.id); state.saved.set(result.id, JSON.stringify(result)); state.selectedID = result.id }
         }
         conflictMessage.value = ''
         ElMessage.success(props.preview ? ui('模板已保存到本次演示。', 'Template saved for this demo session.') : ui('作业过程模板已保存。', 'Operation process template saved.'))

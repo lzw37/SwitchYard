@@ -30,6 +30,7 @@
                             :key="option.id"
                             :label="formatStationSchemeLabel(option)"
                             :value="option.id"
+                            :disabled="option.unavailable"
                         />
                     </el-select>
                 </div>
@@ -234,7 +235,7 @@
                                 :label="t('routeDesign.stationRoute.actions.refresh')"
                                 :icon="Refresh"
                                 :disabled="!canLoadRoutes"
-                                @click="loadStationRoutes"
+                                @click="loadStationRoutes()"
                             />
                             <ActionButton
                                 :label="t('routeDesign.stationRoute.actions.add')"
@@ -792,7 +793,7 @@
                                 :label="t('routeDesign.routeEnd.actions.refresh')"
                                 :icon="Refresh"
                                 :disabled="!canLoadRouteEnds"
-                                @click="loadRouteEnds"
+                                @click="loadRouteEnds()"
                             />
                             <ActionButton
                                 :label="t('routeDesign.routeEnd.actions.add')"
@@ -964,7 +965,6 @@ import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Aim, Check, Close, Delete, Filter, Guide, Location, MagicStick, Plus, Refresh } from '@element-plus/icons-vue'
 import axios from '@/utils/axios'
-import { useCapacityStore } from '@/stores/capacity'
 import { useStationSchemeSelection } from './useStationSchemeSelection'
 import StationLayoutEditor from './components/StationLayoutEditor.vue'
 import StationLayoutViewToolbar from './components/StationLayoutViewToolbar.vue'
@@ -975,6 +975,7 @@ import { allowedRouteTrainTypes, readRouteTrainTypes, changeRouteTrainTypes, inf
 interface StationSchemeOption {
     id: string
     name: string
+    unavailable?: boolean
 }
 
 interface StationRouteEnd {
@@ -1094,8 +1095,10 @@ type AutoRouteNodePickStage = 'none' | 'start' | 'end'
 
 const props = withDefaults(defineProps<{
     selectedInstanceId?: string | null
+    active?: boolean
 }>(), {
     selectedInstanceId: '',
+    active: true,
 })
 
 const { t } = useI18n()
@@ -1106,7 +1109,6 @@ const layoutViewportRef = ref<HTMLElement | null>(null)
 const stationRouteContentRef = ref<HTMLElement | null>(null)
 const routeEndContentRef = ref<HTMLElement | null>(null)
 const routeEndTableRef = ref<any>(null)
-const capacityStore = useCapacityStore()
 const currentStationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId)
 const loadingStationSchemes = ref(false)
 const loadingData = ref(false)
@@ -1688,7 +1690,24 @@ let disposed = false
 let layoutLoadVersion = 0
 let routeLoadVersion = 0
 let routeEndLoadVersion = 0
+let activationVersion = 0
+let routeFormBaseline = ''
+let routeEndFormBaseline = ''
+let refreshingLayoutReferences = false
 let resizeObserver: ResizeObserver | null = null
+
+function hasRouteDraft() {
+    return routeEditMode.value === 'create' || savingRoute.value
+        || routeNodePickStage.value !== 'none' || routeSearchLoading.value
+        || routeSearchDialogVisible.value || routeSearchCandidates.value.length > 0
+        || routeEditMode.value === 'edit' && JSON.stringify(routeForm.value) !== routeFormBaseline
+}
+
+function hasRouteEndDraft() {
+    return routeEndEditMode.value === 'create' || savingRouteEnd.value
+        || routeEndPickingNode.value
+        || routeEndEditMode.value === 'edit' && JSON.stringify(routeEndForm.value) !== routeEndFormBaseline
+}
 
 function readString(source: any, ...keys: string[]): string {
     if (!source || typeof source !== 'object') return ''
@@ -1915,11 +1934,13 @@ function ensureCurrentStationSchemeOption(name?: string) {
         {
             id,
             name: name || id,
+            unavailable: true,
         },
     ]
 }
 
 function formatStationSchemeLabel(option: StationSchemeOption): string {
+    if (option.unavailable) return `${option.id} · ${t('stationLayout.placeholders.missingStationScheme')}`
     return option.name || option.id
 }
 
@@ -2375,6 +2396,7 @@ function selectStationRoute(row: StationRoute) {
     clearRouteSearchCandidates()
     routeForm.value = cloneStationRoute(row)
     syncStationRouteFormScope()
+    routeFormBaseline = JSON.stringify(routeForm.value)
     resetRouteFormScroll('station-route')
 }
 
@@ -2457,6 +2479,7 @@ function selectRouteEnd(row: StationRouteEnd) {
     routeEndPickingNode.value = false
     routeEndForm.value = cloneRouteEnd(row)
     syncRouteEndFormScope()
+    routeEndFormBaseline = JSON.stringify(routeEndForm.value)
     resetRouteFormScroll('route-end')
 }
 
@@ -2539,8 +2562,9 @@ function getHttpErrorMessage(error: any, fallback: string): string {
     return error?.message || fallback
 }
 
-async function loadStationSchemes(options: { includeCurrent?: boolean } = {}) {
+async function loadStationSchemes(options: { includeCurrent?: boolean; preserveDraft?: boolean } = {}) {
     const includeCurrent = options.includeCurrent !== false
+    const preserveDraft = options.preserveDraft === true
     const instanceID = selectedInstanceId.value
     const requestedSchemeId = currentStationSchemeId.value
     if (!instanceID) {
@@ -2561,17 +2585,16 @@ async function loadStationSchemes(options: { includeCurrent?: boolean } = {}) {
         const options = (Array.isArray(response.data) ? response.data : [])
             .map((item: any) => normalizeStationSchemeOption(item))
             .filter((item: StationSchemeOption | null): item is StationSchemeOption => item !== null)
-        if (currentStationSchemeId.value === requestedSchemeId && !options.some((option: StationSchemeOption) => option.id === requestedSchemeId)) {
-            if (options[0]) currentStationSchemeId.value = options[0].id
-            else capacityStore.clearStationScheme(instanceID)
-        }
+        // This selection is shared with hidden editors. A missing existing scheme
+        // must not switch their scope and discard drafts in another tab.
+        if (!requestedSchemeId && currentStationSchemeId.value === requestedSchemeId && options[0]) currentStationSchemeId.value = options[0].id
         setStationSchemeOptions(options, includeCurrent)
         return options
     } catch (error) {
         if (loadVersion !== stationSchemeLoadVersion || instanceID !== selectedInstanceId.value) return []
 
         console.error('Failed to load route design station schemes:', error)
-        stationSchemeOptions.value = []
+        if (!preserveDraft) stationSchemeOptions.value = []
         ElMessage.error(t('stationLayout.messages.loadSchemesFailed'))
         return []
     } finally {
@@ -2581,7 +2604,7 @@ async function loadStationSchemes(options: { includeCurrent?: boolean } = {}) {
     }
 }
 
-async function loadStationRoutes() {
+async function loadStationRoutes(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -2609,7 +2632,9 @@ async function loadStationRoutes() {
             .filter((item: StationRoute | null): item is StationRoute => item !== null)
         const routeIdSet = new Set(stationRoutes.value.map((route) => route.id))
         selectedRouteSelectionIds.value = selectedRouteSelectionIds.value.filter((id) => routeIdSet.has(id))
-        selectStationRouteById(previousSelectedId)
+        if (!options.preserveDraft || !hasRouteDraft()) {
+            selectStationRouteById(options.preserveDraft ? selectedRouteId.value : previousSelectedId)
+        }
         return stationRoutes.value
     } catch (error) {
         if (
@@ -2621,8 +2646,10 @@ async function loadStationRoutes() {
         }
 
         console.error('Failed to load station routes:', error)
-        stationRoutes.value = []
-        selectStationRouteById('')
+        if (!options.preserveDraft) {
+            stationRoutes.value = []
+            selectStationRouteById('')
+        }
         ElMessage.error(t('routeDesign.stationRoute.messages.loadFailed'))
         return []
     } finally {
@@ -2636,7 +2663,7 @@ async function loadStationRoutes() {
     }
 }
 
-async function loadRouteEnds() {
+async function loadRouteEnds(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -2664,7 +2691,9 @@ async function loadRouteEnds() {
             .filter((item: StationRouteEnd | null): item is StationRouteEnd => item !== null)
         const routeEndIdSet = new Set(routeEnds.value.map((routeEnd) => routeEnd.id))
         selectedRouteEndSelectionIds.value = selectedRouteEndSelectionIds.value.filter((id) => routeEndIdSet.has(id))
-        selectRouteEndById(previousSelectedId)
+        if (!options.preserveDraft || !hasRouteEndDraft()) {
+            selectRouteEndById(options.preserveDraft ? selectedRouteEndId.value : previousSelectedId)
+        }
         return routeEnds.value
     } catch (error) {
         if (
@@ -2676,8 +2705,10 @@ async function loadRouteEnds() {
         }
 
         console.error('Failed to load station route ends:', error)
-        routeEnds.value = []
-        selectRouteEndById('')
+        if (!options.preserveDraft) {
+            routeEnds.value = []
+            selectRouteEndById('')
+        }
         ElMessage.error(t('routeDesign.routeEnd.messages.loadFailed'))
         return []
     } finally {
@@ -3707,7 +3738,7 @@ function fitFullLayout() {
     }) ?? false
 }
 
-async function loadLayout() {
+async function loadLayout(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
 
@@ -3738,6 +3769,7 @@ async function loadLayout() {
         layoutDisplayStyles.value = getLayoutDisplayStyles(response.data)
         layoutCells.value = getLayoutCells(response.data)
         const tracks = Array.isArray(response.data?.tracks) ? response.data.tracks : response.data?.links
+        refreshingLayoutReferences = !!options.preserveDraft
         layoutTracks.value = (Array.isArray(tracks) ? tracks : []).map((track: any) => ({
             id: readString(track, 'id', 'ID').trim(),
             name: readString(track, 'name', 'Name').trim(),
@@ -3745,6 +3777,7 @@ async function loadLayout() {
             fromNodeID: readString(track, 'fromNodeID', 'FromNodeID').trim(),
             toNodeID: readString(track, 'toNodeID', 'ToNodeID').trim(),
         }))
+        refreshingLayoutReferences = false
         layoutSignals.value = getLayoutRouteEndAutoSources(response.data, 'signals')
         layoutBufferStops.value = getLayoutRouteEndAutoSources(response.data, 'bufferStops')
         layoutGridSpacing.value = getLayoutGridSpacing(response.data)
@@ -3757,7 +3790,7 @@ async function loadLayout() {
         if (loadVersion !== layoutLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
 
         console.error('Failed to load route design layout:', error)
-        clearLayout()
+        if (!options.preserveDraft) clearLayout()
         ElMessage.error(t('routeDesign.messages.loadFailed'))
     } finally {
         if (loadVersion === layoutLoadVersion && instanceID === selectedInstanceId.value && stationSchemeID === currentStationSchemeId.value) {
@@ -3767,13 +3800,15 @@ async function loadLayout() {
 }
 
 async function refreshForInstance() {
+    const version = activationVersion
     const instanceID = selectedInstanceId.value
     await loadStationSchemes()
-    if (disposed || instanceID !== selectedInstanceId.value) return
+    if (disposed || version !== activationVersion || instanceID !== selectedInstanceId.value) return
     await handleStationSchemeChange()
 }
 
 async function handleStationSchemeChange() {
+    const version = activationVersion
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value
     routeNodePickStage.value = 'none'
@@ -3783,11 +3818,37 @@ async function handleStationSchemeChange() {
     clearRouteFilters()
     clearStationRoutes()
     clearRouteEnds()
+    if (!props.active) { clearLayout(); return }
     await loadLayout()
-    if (disposed || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
+    if (disposed || version !== activationVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
     await loadStationRoutes()
-    if (disposed || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
+    if (disposed || version !== activationVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
     await loadRouteEnds()
+}
+
+async function refreshOnActivation() {
+    const version = ++activationVersion
+    const instanceID = selectedInstanceId.value
+    const stationSchemeID = currentStationSchemeId.value
+    await loadStationSchemes({ preserveDraft: true })
+    if (disposed || !props.active || version !== activationVersion || instanceID !== selectedInstanceId.value) return
+    if (stationSchemeID !== currentStationSchemeId.value) {
+        await handleStationSchemeChange()
+        return
+    }
+    await Promise.all([loadLayout({ preserveDraft: true }), loadStationRoutes({ preserveDraft: true }), loadRouteEnds({ preserveDraft: true })])
+}
+
+function invalidatePageLoads() {
+    activationVersion++
+    stationSchemeLoadVersion++
+    layoutLoadVersion++
+    routeLoadVersion++
+    routeEndLoadVersion++
+    loadingStationSchemes.value = false
+    loadingData.value = false
+    loadingRoutes.value = false
+    loadingRouteEnds.value = false
 }
 
 function getPaneLimits(containerWidth: number) {
@@ -3868,6 +3929,8 @@ watch([
     () => routeForm.value.startNodeID,
     layoutTracks,
 ], () => {
+    // A reference-data refresh must not rewrite an unsaved train-type selection.
+    if (refreshingLayoutReferences) return
     const inferred = inferRouteTrainTypes(
         routeForm.value.type,
         parseRouteIdText(routeForm.value.linkList),
@@ -3875,13 +3938,20 @@ watch([
         layoutTracks.value,
     )
     if (inferred !== null) routeForm.value.trainTypes = inferred
-})
+}, { flush: 'sync' })
+
+watch(() => props.active, active => {
+    invalidatePageLoads()
+    if (active) void refreshOnActivation()
+}, { flush: 'sync' })
 
 watch(selectedInstanceId, () => {
+    invalidatePageLoads()
     stationSchemeOptions.value = []
     clearStationRoutes()
     clearRouteEnds()
-    void refreshForInstance()
+    if (props.active) void refreshForInstance()
+    else clearLayout()
 }, { immediate: true })
 
 watch([selectedInstanceId, currentStationSchemeId], ([instanceID, schemeID], [previousInstanceID, previousSchemeID]) => {

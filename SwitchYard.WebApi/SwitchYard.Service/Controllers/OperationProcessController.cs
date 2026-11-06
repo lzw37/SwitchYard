@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using SwitchYard.Capacity;
 using SwitchYard.Service.Models;
 using SwitchYard.Service.Services;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Controllers;
 
@@ -48,11 +49,12 @@ public sealed class OperationProcessController : ControllerBase
         return Execute(request, (db, scope) =>
         {
             SetScope(request, scope);
-            if (string.IsNullOrWhiteSpace(request.Id)) request.Id = Guid.NewGuid().ToString("N");
+            request.Id = SnowflakeIdGenerator.Shared.NextIdString();
             if (request.Revision != 0) throw new ProcessRequestException(400, "新建模板 revision 必须为 0。");
             ValidateForStorage(request);
             OperationProcessDwellingAnchors.Refresh(request);
             ValidateForStorage(request);
+            OperationProcessIdentity.Assign(request, null, SnowflakeIdGenerator.Shared.NextIdString);
             OperationProcessEventNodes.Refresh(request, LoadCatalog(db, scope));
             if (FindTemplate(db, scope, request.Id) is not null) throw new ProcessRequestException(409, "此范围内已存在相同 id 的模板。");
             request.Revision = 1;
@@ -236,6 +238,7 @@ public sealed class OperationProcessController : ControllerBase
         ValidateForStorage(template);
         OperationProcessDwellingAnchors.Refresh(template, original);
         ValidateForStorage(template);
+        OperationProcessIdentity.Assign(template, original, SnowflakeIdGenerator.Shared.NextIdString);
         OperationProcessEventNodes.Refresh(template, catalog);
         var originalActivities = original.Activities.ToDictionary(activity => activity.Id, StringComparer.Ordinal);
         var originalEventIDs = original.Events.Select(ev => ev.Id).ToHashSet(StringComparer.Ordinal);

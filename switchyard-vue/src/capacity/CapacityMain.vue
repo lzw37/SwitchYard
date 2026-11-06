@@ -12,6 +12,7 @@
                     class="instance-select"
                 >
                     <el-option v-for="inst in activeInstances" :key="inst.id" :label="inst.name" :value="inst.id" />
+                    <el-option v-if="unavailableInstance" :label="unavailableInstance.name" :value="unavailableInstance.id" disabled />
                 </el-select>
             </div>
             <div class="right-controls">
@@ -41,13 +42,13 @@
             <el-tabs v-model="activeTab" class="capacity-tabs">
                 <el-tab-pane :label="t('capacityMain.tabs.stationLayout')" name="stationLayout">
                     <div v-if="hasSelectedInstance" class="station-layout-pane">
-                        <StationLayout :selected-instance-id="selectedInstance || ''" />
+                        <StationLayout :selected-instance-id="selectedInstance || ''" :active="activeTab === 'stationLayout'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.routeDesign')" name="routeDesign" lazy>
                     <div v-if="hasSelectedInstance" class="route-design-pane">
-                        <RouteDesign :selected-instance-id="selectedInstance || ''" />
+                        <RouteDesign :selected-instance-id="selectedInstance || ''" :active="activeTab === 'routeDesign'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
@@ -59,7 +60,7 @@
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.calcParams')" name="calcParams" lazy>
                     <div v-if="hasSelectedInstance" class="calculation-parameters-pane">
-                        <CalculationParameters :selected-instance-id="selectedInstance || ''" />
+                        <CalculationParameters :selected-instance-id="selectedInstance || ''" :active="activeTab === 'calcParams'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
@@ -71,7 +72,7 @@
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.modelSolving')" name="modelSolving" lazy>
                     <div class="model-solving-pane">
-                        <ModelSolving :selected-instance-id="selectedInstance || ''" :new-task-request="newSolveTaskRequest" @new-task-request-handled="finishNewTaskRequest" @view-plan="openResultPlan" />
+                        <ModelSolving :selected-instance-id="selectedInstance || ''" :active="activeTab === 'modelSolving'" :new-task-request="newSolveTaskRequest" @new-task-request-handled="finishNewTaskRequest" @view-plan="openResultPlan" />
                     </div>
                 </el-tab-pane>
                 <el-tab-pane :label="t('capacityMain.tabs.resultAnalysis')" name="resultAnalysis" lazy>
@@ -93,7 +94,7 @@
 
         <el-dialog v-model="showInstanceManager" :title="t('capacityMain.dialogs.instanceManagerTitle')" width="90%"
             :close-on-click-modal="false" :before-close="handleCloseInstanceManager">
-            <CapacityInstanceManager @instances-changed="loadInstances" />
+            <CapacityInstanceManager :active="showInstanceManager" @instances-changed="loadInstances" />
         </el-dialog>
         <el-dialog
             v-model="showUserManagement"
@@ -107,7 +108,7 @@
 </template>
 
 <script lang="ts" setup>
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, onBeforeUnmount, onMounted, computed, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
@@ -170,6 +171,8 @@ function finishViewPlanRequest(requestId: number) {
 watch(selectedInstance, () => { newSolveTaskRequest.value = null; viewPlanRequest.value = null }, { flush: 'sync' })
 
 const instances = ref<CapacityInstance[]>([])
+const unavailableInstance = ref<CapacityInstance | null>(null)
+watch(selectedInstance, () => { unavailableInstance.value = null })
 const showInstanceManager = ref(false)
 const showUserManagement = ref(false)
 const loadingInstances = ref(false)
@@ -215,27 +218,35 @@ const handleUserMenuCommand = (command: string) => {
 }
 
 // 加载实例列表
-const loadInstances = async () => {
+let instanceLoadVersion = 0
+const loadInstances = async (options?: { preserveSelection?: boolean }) => {
+    const version = ++instanceLoadVersion
     loadingInstances.value = true
     try {
         const response = await axios.get<CapacityInstance[]>('/Capacity/GetInstances')
+        if (version !== instanceLoadVersion) return
+        const previousSelection = instances.value.find(item => item.id === selectedInstance.value) || unavailableInstance.value
         instances.value = (response.data || []).map((item) => ({
             ...item,
             isActive: Number(item.isActive ?? 1),
         }))
 
         if (!activeInstances.value.some((item) => item.id === selectedInstance.value)) {
-            selectedInstance.value = activeInstances.value[0]?.id || null
-        }
+            // A background refresh must not unmount pages containing unsaved drafts.
+            if (options?.preserveSelection && selectedInstance.value) {
+                unavailableInstance.value = previousSelection || { id: selectedInstance.value, name: selectedInstance.value, owner: '', createdDate: '', isActive: 0 }
+            } else selectedInstance.value = activeInstances.value[0]?.id || null
+        } else unavailableInstance.value = null
     } catch (error: any) {
+        if (version !== instanceLoadVersion) return
         console.error('Failed to load capacity instances:', error)
         ElMessage.error(t('capacityMain.messages.loadInstancesError'))
-        instances.value = []
-        selectedInstance.value = null
     } finally {
-        loadingInstances.value = false
+        if (version === instanceLoadVersion) loadingInstances.value = false
     }
 }
+watch(activeTab, () => { void loadInstances({ preserveSelection: true }) })
+onBeforeUnmount(() => { instanceLoadVersion++ })
 
 // 关闭实例管理对话框
 const handleCloseInstanceManager = (done: () => void) => {

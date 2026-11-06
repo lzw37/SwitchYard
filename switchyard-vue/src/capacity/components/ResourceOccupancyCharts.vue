@@ -5,6 +5,7 @@ import { useI18n } from 'vue-i18n'
 import ActionButton from '@/components/ui/ActionButton.vue'
 import axios from '@/utils/axios'
 import { createClientId } from '@/utils/clientId'
+import { savedSelectionID } from '../persistedIdentity'
 
 interface ChartScope { instanceID: string; stationSchemeID: string; operationPlanID: string }
 interface Chart { chartID: string; chartName: string; cellIDs: string[] | null }
@@ -161,8 +162,8 @@ async function persistCharts(request: SaveRequest) {
         const result = parseResponse(response.data)
         if (!result.isConfigured) throw new Error('Chart configuration was not saved')
         charts.value = result.charts
-        activeChartID.value = result.charts.some(chart => chart.chartID === request.selectedID)
-            ? request.selectedID : result.charts[0]!.chartID
+        activeChartID.value = savedSelectionID(request.charts.map(chart => chart.chartID),
+            result.charts.map(chart => chart.chartID), request.selectedID) || result.charts[0]!.chartID
         pendingSave = null
         if (request.closeDialog) dialogVisible.value = false
     } catch {

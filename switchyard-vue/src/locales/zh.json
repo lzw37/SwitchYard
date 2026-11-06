@@ -1598,7 +1598,7 @@
             "noJob": "尚未提交求解任务"
         },
         "hints": {
-            "editableJson": "求解参数在上方表单配置，其他请求数据可在 JSON 中调整。"
+            "editableJson": "求解参数在上方表单配置，其他业务参数可在 JSON 中调整；ID 及其关联由系统维护。"
         },
         "manager": {
             "viewPlan": "查看计划",
@@ -1646,6 +1646,8 @@
             "inputGenerated": "求解请求数据已生成",
             "generateInputFailed": "生成求解请求数据失败",
             "invalidJson": "请求数据不是有效的 JSON",
+            "readonlyIds": "ID 及其关联不能手动修改，请在对应页面选择对象后重新生成输入。",
+            "inputChanged": "请求输入已更新，请重新打开编辑器。",
             "jobSubmitted": "求解任务已发送",
             "submitFailed": "发送求解任务失败",
             "jobCompleted": "模型求解完成，可以下载结果",
@@ -2180,6 +2182,7 @@
         "placeholders": {
             "selectInstance": "请先选择车站",
             "selectStationScheme": "选择车站方案",
+            "missingStationScheme": "当前站场方案已不存在，请重新选择",
             "createStationScheme": "当前项目暂无车站方案，请先新建车站方案。"
         },
         "schemeManager": {

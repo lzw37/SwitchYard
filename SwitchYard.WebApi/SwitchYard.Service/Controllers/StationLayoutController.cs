@@ -466,10 +466,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("Station scheme not found.");
                 }
 
-                if (string.IsNullOrWhiteSpace(route.ID))
-                {
-                    route.ID = GenerateStationRouteID(dbConnector, route.InstanceID!, route.StationSchemeID!);
-                }
+                route.ID = GenerateStationRouteID(dbConnector, route.InstanceID!, route.StationSchemeID!);
 
                 if (!StationNodeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.StartNodeID!) ||
                     !StationNodeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.EndNodeID!))
@@ -872,17 +869,15 @@ namespace SwitchYard.Service.Controllers
 
                 EnsureStationRouteDescription(dbConnector, route);
 
-                if (!string.Equals(originalID, route.ID, StringComparison.OrdinalIgnoreCase) &&
-                    StationRouteIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.ID!))
+                if (!string.Equals(originalID, route.ID, StringComparison.Ordinal))
                 {
-                    return BadRequest("Station route ID already exists in the selected station scheme.");
+                    return BadRequest("Station route ID cannot be changed.");
                 }
 
                 var tableName = QuoteIdentifier("stationroute");
                 dbConnector.ExecuteNonQuery(
                     $@"UPDATE {tableName}
-                       SET ID = @ID,
-                           {QuoteIdentifier("Type")} = @Type,
+                       SET {QuoteIdentifier("Type")} = @Type,
                            Description = @Description,
                            NodeList = @NodeList,
                            LinkList = @LinkList,
@@ -1097,10 +1092,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("Station scheme not found.");
                 }
 
-                if (string.IsNullOrWhiteSpace(routeEnd.ID))
-                {
-                    routeEnd.ID = GenerateStationRouteEndID(dbConnector, routeEnd.InstanceID!, routeEnd.StationSchemeID!);
-                }
+                routeEnd.ID = GenerateStationRouteEndID(dbConnector, routeEnd.InstanceID!, routeEnd.StationSchemeID!);
 
                 if (!StationRouteEndBindingNodeExists(
                     dbConnector,
@@ -1178,17 +1170,15 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("BindingNodeID must reference an existing node in the selected station scheme.");
                 }
 
-                if (!string.Equals(originalID, routeEnd.ID, StringComparison.OrdinalIgnoreCase) &&
-                    StationRouteEndIDExists(dbConnector, routeEnd.InstanceID!, routeEnd.StationSchemeID!, routeEnd.ID!))
+                if (!string.Equals(originalID, routeEnd.ID, StringComparison.Ordinal))
                 {
-                    return BadRequest("Station route end ID already exists in the selected station scheme.");
+                    return BadRequest("Station route end ID cannot be changed.");
                 }
 
                 var tableName = QuoteIdentifier("stationrouteend");
                 dbConnector.ExecuteNonQuery(
                     $@"UPDATE {tableName}
-                       SET ID = @ID,
-                           BindingNodeID = @BindingNodeID,
+                       SET BindingNodeID = @BindingNodeID,
                            {QuoteIdentifier("Type")} = @Type,
                            SegmentTag = @SegmentTag,
                            SidingTag = @SidingTag
@@ -1294,6 +1284,7 @@ namespace SwitchYard.Service.Controllers
         [HttpPost(Name = "CreateStationScheme")]
         public IActionResult CreateStationScheme([FromBody] StationSchemeRequest? request)
         {
+            DBConnector? dbConnector = null;
             try
             {
                 var normalizedInstanceID = request?.InstanceID?.Trim();
@@ -1302,7 +1293,7 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("instanceID is required when creating a station scheme.");
                 }
 
-                var dbConnector = GetCapacityDbConnector();
+                dbConnector = GetCapacityDbConnector();
                 var authResult = ValidateCapacityInstanceOwnershipOrFail(dbConnector, normalizedInstanceID);
                 if (authResult != null)
                 {
@@ -1312,6 +1303,7 @@ namespace SwitchYard.Service.Controllers
                 var normalizedID = GenerateStationSchemeID(dbConnector, normalizedInstanceID);
                 var normalizedName = NormalizeStationSchemeName(request?.Name, normalizedID);
 
+                dbConnector.BeginTransaction();
                 var stationSchemeTable = QuoteIdentifier("stationscheme");
                 var result = dbConnector.ExecuteNonQuery(
                     $@"INSERT INTO {stationSchemeTable} (InstanceID, ID, Name, {QuoteIdentifier("GridSettings")})
@@ -1325,13 +1317,17 @@ namespace SwitchYard.Service.Controllers
                     });
                 if (result <= 0)
                 {
+                    dbConnector.Rollback();
                     return StatusCode(500, "Failed to create station scheme.");
                 }
 
+                CalculationParameterSets.EnsureDefault(dbConnector, normalizedInstanceID, normalizedID);
+                dbConnector.Commit();
                 return Ok(new StationSchemeLookupRow { ID = normalizedID, Name = normalizedName });
             }
             catch (Exception ex)
             {
+                dbConnector?.Rollback();
                 _logger.LogError(ex, "Failed to create station scheme.");
                 return StatusCode(500, "Failed to create station scheme.");
             }
