@@ -111,7 +111,11 @@ function handleResize({ width }: { width: number; height: number }) {
 }
 
 function getRowClass({ rowData }: { rowData: MovementRow }) {
-    return props.rowClassName({ row: rowData })
+    return [
+        'simulation-movement-row',
+        `simulation-${props.getPhase(rowData.index)}-row`,
+        props.rowClassName({ row: rowData }),
+    ].filter(Boolean).join(' ')
 }
 
 function getRowProps({ rowData }: { rowData: MovementRow }) {
@@ -176,12 +180,29 @@ defineExpose({ scrollToRow })
     white-space: nowrap;
 }
 
-.simulation-movement-table :deep(.simulation-current-row) {
-    background-color: #f8fbff;
+.simulation-movement-table :deep(.simulation-movement-row) {
+    --el-table-row-hover-bg-color: var(--simulation-movement-row-bg);
+    background-color: var(--simulation-movement-row-bg);
+}
+
+.simulation-movement-table :deep(.simulation-waiting-row) {
+    --simulation-movement-row-bg: #f5f7fa;
+}
+
+.simulation-movement-table :deep(.simulation-locking-row) {
+    --simulation-movement-row-bg: #fdf6ec;
+}
+
+.simulation-movement-table :deep(.simulation-moving-row),
+.simulation-movement-table :deep(.simulation-dwelling-row) {
+    --simulation-movement-row-bg: #ecf5ff;
+}
+
+.simulation-movement-table :deep(.simulation-finished-row) {
+    --simulation-movement-row-bg: #f0f9eb;
 }
 
 .simulation-movement-table :deep(.simulation-active-row) {
-    background-color: #dbeafe;
     color: #1d4ed8;
     font-weight: 600;
 }
