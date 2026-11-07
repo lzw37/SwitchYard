@@ -91,8 +91,9 @@ async def run_agent(server, username, password, options, transport):
         except NotImplementedError:
             previous[sig] = signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
     try:
-        logging.info("Agent 名称：%s (%s)，并发上限 %d，每任务 CPU %d 核、内存 %d MB",
-                     name, agent_id, options.max_concurrent_jobs, options.cpu_cores_per_job, options.memory_limit_mb_per_job)
+        logging.info("Agent 名称：%s (%s)，求解器 %s，并发上限 %d，每任务 CPU %d 核、内存 %d MB",
+                     name, agent_id, options.solver_backend, options.max_concurrent_jobs,
+                     options.cpu_cores_per_job, options.memory_limit_mb_per_job)
         await CapacityAgentClient(server, username, password, agent_id, name, options, transport=transport).run(stop)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -126,7 +127,8 @@ def main(argv=None) -> int:
             from .solver import solve
             from .storage import atomic_write
             result = solve(json.loads(args.solve_input.read_text(encoding="utf-8-sig")), options.task_resources(None),
-                           lambda percent, message: logging.info("%d%%：%s", percent, message), logging.info)
+                           lambda percent, message: logging.info("%d%%：%s", percent, message), logging.info,
+                           solver_backend=options.solver_backend)
             output = args.output or Path.cwd() / "output.json"
             atomic_write(output, result)
             logging.info("求解结果：%s (%s)", output.resolve(), result["status"])

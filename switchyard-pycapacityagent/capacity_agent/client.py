@@ -38,7 +38,7 @@ class CapacityAgentClient:
         self.password_hash = hashlib.sha256(password.encode()).hexdigest()
         self.agent_id, self.name, self.options = agent_id, name, options
         self.resources = ResourceSampler()
-        self.executor = executor or SolverExecutor(self.resources)
+        self.executor = executor or SolverExecutor(self.resources, options.solver_backend)
         root = Path(options.state_directory).expanduser().resolve() if options.state_directory.strip() else Path.cwd() / "data"
         self.result_store = ResultStore(root, self.server, agent_id)
         self.history = JsonHistory(root, self.server, agent_id)

@@ -11,6 +11,16 @@ from urllib.parse import urlsplit, urlunsplit
 MIB = 1024 * 1024
 
 
+def normalize_solver_backend(value: str) -> str:
+    if isinstance(value, str):
+        name = value.strip().upper().replace("_", "-")
+        if name in ("SAT", "CPSAT"):
+            name = "CP-SAT"
+        if name in ("SCIP", "CBC", "CP-SAT"):
+            return name
+    raise ValueError("solverBackend 必须为 SCIP、CBC 或 CP-SAT。")
+
+
 def normalize_server_url(value: str) -> str:
     parts = urlsplit(value.strip())
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
@@ -42,6 +52,7 @@ def loads_jsonc(text: str):
 class AgentOptions:
     agent_name: str = ""
     state_directory: str = ""
+    solver_backend: str = "SCIP"
     max_concurrent_jobs: int = 2
     cpu_cores_per_job: int = 2
     memory_limit_mb_per_job: int = 2048
@@ -64,6 +75,7 @@ class AgentOptions:
         return options
 
     def validate(self) -> None:
+        self.solver_backend = normalize_solver_backend(self.solver_backend)
         for name, low, high in (("max_concurrent_jobs", 1, 128), ("cpu_cores_per_job", 1, 128),
                                 ("memory_limit_mb_per_job", 256, 1_048_576),
                                 ("status_report_interval_seconds", 1, 60)):

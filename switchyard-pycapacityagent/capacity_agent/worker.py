@@ -45,7 +45,8 @@ def main() -> int:
         from .solver import solve
         def report(percent, message):
             print(PROGRESS_PREFIX + json.dumps({"percent": percent, "message": message}, ensure_ascii=False), flush=True)
-        completion["result"] = solve(command["input"], command.get("resources"), report, lambda line: print(line, flush=True))
+        completion["result"] = solve(command["input"], command.get("resources"), report, lambda line: print(line, flush=True),
+                                     solver_backend=command["solverBackend"])
         completion["success"] = True
     except Exception as exc:
         completion["error"] = str(exc)

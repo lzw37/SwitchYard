@@ -9,6 +9,7 @@ from itertools import combinations
 from ortools.linear_solver import pywraplp
 
 from . import MODEL_ID
+from .config import normalize_solver_backend
 from .domain import CapacityProblem
 from .process import location_key, location_parts
 from .storage import utc_now
@@ -32,16 +33,14 @@ def clean(value: float, lower: float, upper: float) -> float:
 
 def solve(source: dict | CapacityProblem, resources: dict | None = None,
           progress: Callable[[int, str], None] = lambda *_: None,
-          log: Callable[[str], None] = lambda *_: None, *, native_output: bool = True) -> dict:
+          log: Callable[[str], None] = lambda *_: None, *, native_output: bool = True,
+          solver_backend: str = "SCIP") -> dict:
+    backend = normalize_solver_backend(solver_backend)
     problem = source if isinstance(source, CapacityProblem) else CapacityProblem.build(source)
     progress(10, "输入数据校验完成")
-    solver = pywraplp.Solver.CreateSolver("SCIP")
-    backend = "SCIP"
+    solver = pywraplp.Solver.CreateSolver(backend)
     if solver is None:
-        solver = pywraplp.Solver.CreateSolver("CBC_MIXED_INTEGER_PROGRAMMING")
-        backend = "CBC"
-    if solver is None:
-        raise RuntimeError("当前 OR-Tools 运行环境不包含可用的混合整数规划求解器。")
+        raise RuntimeError(f"配置的求解器 {backend} 在当前 OR-Tools 运行环境中不可用，请检查 solverBackend 配置及安装包。")
     if native_output:
         solver.EnableOutput()
     settings, horizon = problem.settings, problem.horizon
