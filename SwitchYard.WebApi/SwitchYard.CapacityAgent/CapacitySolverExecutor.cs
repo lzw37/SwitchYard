@@ -25,8 +25,11 @@ internal sealed class InProcessCapacitySolverExecutor(CapacitySolverRegistry reg
 }
 
 // Each task owns its native stdout/stderr; concurrent solvers cannot mix their logs.
-internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
+internal sealed class CapacitySolverProcessExecutor(string solverBackend) : ICapacitySolverExecutor
 {
+    private readonly string _solverBackend = CapacitySolverBackend.Normalize(solverBackend);
+    // Private IPC envelope: backend selection is supplied by local config, never by the Service command.
+    private sealed record WorkerRequest(CapacitySolveCommand Command, string SolverBackend);
     private static readonly object WorkerGate = new();
     private static readonly Dictionary<int, Process> Workers = new();
     private static TimeSpan FinishedCpu;
@@ -89,7 +92,7 @@ internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
             var output = ReadAsync(process.StandardOutput, true);
             var error = ReadAsync(process.StandardError, false);
             command.Resources = context.Resources;
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(command, JsonOptions));
+            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new WorkerRequest(command, _solverBackend), JsonOptions));
             process.StandardInput.Close();
             await process.WaitForExitAsync();
             await Task.WhenAll(output, error);
@@ -119,9 +122,11 @@ internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
         var completion = new CapacitySolveJobCompletion();
         try
         {
-            var command = await JsonSerializer.DeserializeAsync<CapacitySolveCommand>(Console.OpenStandardInput(), JsonOptions) ?? throw new InvalidOperationException("求解指令为空。");
+            var request = await JsonSerializer.DeserializeAsync<WorkerRequest>(Console.OpenStandardInput(), JsonOptions)
+                ?? throw new InvalidOperationException("求解指令为空。");
+            var command = request.Command ?? throw new InvalidOperationException("求解指令为空。");
             completion.JobId = command.JobId;
-            var result = await new InProcessCapacitySolverExecutor(new()).SolveAsync(command,
+            var result = await new InProcessCapacitySolverExecutor(new(request.SolverBackend)).SolveAsync(command,
                 new(command.JobId, command.Resources) { Log = Console.WriteLine },
                 (percent, message) => { Console.WriteLine(ProgressPrefix + JsonSerializer.Serialize(new CapacitySolveJobProgress { Percent = percent, Message = message }, JsonOptions)); Console.Out.Flush(); return Task.CompletedTask; }, CancellationToken.None);
             completion.Result = JsonSerializer.SerializeToElement(result, JsonOptions); completion.Success = true;

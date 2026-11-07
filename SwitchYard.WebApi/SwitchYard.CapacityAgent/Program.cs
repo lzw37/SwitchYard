@@ -45,8 +45,9 @@ try
     // 已加载并校验的代理运行选项，包含并发上限、单任务资源配额及访问策略等设置。
     var options = CapacityAgentOptions.Load(configPath);
     Log.Information(
-        "已加载配置 {ConfigPath}：并发上限 {MaxConcurrentJobs}，每任务 CPU {CpuCoresPerJob} 核、内存 {MemoryLimitMbPerJob} MB，状态上报间隔 {StatusIntervalSeconds} 秒",
+        "已加载配置 {ConfigPath}：求解器后端 {SolverBackend}，并发上限 {MaxConcurrentJobs}，每任务 CPU {CpuCoresPerJob} 核、内存 {MemoryLimitMbPerJob} MB，状态上报间隔 {StatusIntervalSeconds} 秒",
         configPath,
+        options.SolverBackend,
         options.MaxConcurrentJobs,
         options.CpuCoresPerJob,
         options.MemoryLimitMbPerJob,
@@ -73,11 +74,12 @@ try
     // 根据代理展示名称和登录用户名生成的稳定标识，用于向服务端注册当前代理。
     var agentId = CreateAgentId(agentName, username);
     // 创建能力求解器注册表，客户端收到任务后直接传入组装好的领域对象。
-    var solvers = new CapacitySolverRegistry();
+    var solvers = new CapacitySolverRegistry(options.SolverBackend);
 
     Console.WriteLine();
     Console.WriteLine($"Agent 名称：{agentName}");
     Console.WriteLine($"支持求解器：{string.Join(", ", solvers.Descriptors.Select(solver => solver.Name))}");
+    Console.WriteLine($"求解器后端：{options.SolverBackend}");
     Console.WriteLine($"并发上限：{options.MaxConcurrentJobs}，每任务 CPU：{options.CpuCoresPerJob} 核，内存：{options.MemoryLimitMbPerJob} MB");
     Log.Information(
         "Agent 初始化完成：{AgentName} ({AgentId})，服务器 {ServerUri}，用户 {Username}，求解器 {Solvers}",
@@ -97,7 +99,8 @@ try
     };
 
     // 负责认证、服务端通信、任务调度及资源上报的代理客户端，使用上述身份、求解器和配置运行。
-    var client = new CapacityAgentClient(serverUri, username, password, agentId, agentName, solvers, options, new CapacitySolverProcessExecutor());
+    var client = new CapacityAgentClient(serverUri, username, password, agentId, agentName, solvers, options,
+        new CapacitySolverProcessExecutor(options.SolverBackend));
     await client.RunAsync(cancellationSource.Token);
 }
 catch (Exception exception)

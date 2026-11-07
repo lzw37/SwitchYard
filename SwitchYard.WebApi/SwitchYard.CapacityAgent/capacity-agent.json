@@ -1,6 +1,7 @@
 {
   "agentName": "",
   "stateDirectory": "",
+  "solverBackend": "SCIP",
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,

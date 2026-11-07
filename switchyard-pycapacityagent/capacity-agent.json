@@ -1,9 +1,10 @@
 {
-  "agentName": "",
+  "agentName": "LiaoPy",
   "stateDirectory": "",
+  "solverBackend": "CP-SAT",
   "maxConcurrentJobs": 2,
-  "cpuCoresPerJob": 2,
-  "memoryLimitMbPerJob": 2048,
+  "cpuCoresPerJob": 12,
+  "memoryLimitMbPerJob": 4096,
   "statusReportIntervalSeconds": 2,
   "allowAllUsers": false,
   "allowedUsers": []

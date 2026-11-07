@@ -9,7 +9,12 @@ public sealed class CapacitySolverRegistry
     private readonly IReadOnlyDictionary<string, ICapacitySolver> _solvers;
 
     /// <summary>创建默认注册表，包含基于混合整数规划的能力求解器。</summary>
-    public CapacitySolverRegistry() : this([new MIPCapacitySolver()])
+    public CapacitySolverRegistry() : this(CapacitySolverBackend.Default)
+    {
+    }
+
+    /// <summary>使用指定的 OR-Tools 后端创建默认车站能力模型。</summary>
+    public CapacitySolverRegistry(string solverBackend) : this([new MIPCapacitySolver(solverBackend)])
     {
     }
 

@@ -24,6 +24,18 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     /// </summary>
     private static readonly ILogger Logger = Log.ForContext<MIPCapacitySolver>();
 
+    /// <summary>当前实例使用的 OR-Tools 后端；每次求解仍创建独立的原生求解器。</summary>
+    public string SolverBackend { get; }
+
+    public MIPCapacitySolver() : this(CapacitySolverBackend.Default)
+    {
+    }
+
+    public MIPCapacitySolver(string solverBackend)
+    {
+        SolverBackend = CapacitySolverBackend.Normalize(solverBackend);
+    }
+
     /// <summary>
     /// MIP 能力求解器的协议描述，包含供服务端分派任务的标识、当前实现版本及支持的约束范围。
     /// </summary>
@@ -76,7 +88,7 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     /// <param name="reportProgress">在建模、求解和结果解析阶段报告进度的回调。</param>
     /// <param name="cancellationToken">取消时中断 OR-Tools 求解并抛出取消异常。</param>
     /// <returns>包含求解状态的结果；存在可行解时还包含时刻、资源占用及能力值。</returns>
-    private static StationCapacitySolveResult Solve(
+    private StationCapacitySolveResult Solve(
         CapacityProblem problem,
         CapacityTaskResourceLimits resources,
         Func<int, string, Task> reportProgress,
@@ -84,7 +96,8 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        using var solver = CreateSolver(out var solverBackend);
+        var solverBackend = SolverBackend;
+        using var solver = CreateSolver();
         // Native solver diagnostics must be emitted during Solve(), not only our final summary.
         solver.EnableOutput();
 
@@ -284,28 +297,11 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     }
 
     /// <summary>
-    /// 优先创建 SCIP 混合整数规划求解器，不可用时回退到 CBC，两者均不可用时抛出异常。
+    /// 仅创建配置指定的后端，不可用时明确报错，不自动更换求解器。
     /// </summary>
-    /// <param name="backend">实际选用的后端名称。</param>
     /// <returns>由调用方负责释放的求解器实例。</returns>
-    private static Solver CreateSolver(out string backend)
-    {
-        var solver = Solver.CreateSolver("SCIP");
-        if (solver is not null)
-        {
-            backend = "SCIP";
-            return solver;
-        }
-
-        solver = Solver.CreateSolver("CBC_MIXED_INTEGER_PROGRAMMING");
-        if (solver is not null)
-        {
-            backend = "CBC";
-            return solver;
-        }
-
-        throw new InvalidOperationException("当前 OR-Tools 运行环境不包含可用的混合整数规划求解器。");
-    }
+    private Solver CreateSolver() => Solver.CreateSolver(SolverBackend)
+        ?? throw new InvalidOperationException($"配置的求解器 {SolverBackend} 在当前 OR-Tools 运行环境中不可用，请检查 solverBackend 配置及安装包。");
 
     /// <summary>
     /// 按列车及作业顺序整理建模上下文，生成唯一键与变量名，并保留候选进路和轨道电路。

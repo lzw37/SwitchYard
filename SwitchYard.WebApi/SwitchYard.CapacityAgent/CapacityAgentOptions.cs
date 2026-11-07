@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SwitchYard.CapacitySolver;
 
 namespace SwitchYard.CapacityAgent;
 
@@ -26,6 +27,8 @@ internal sealed class CapacityAgentOptions
     public string AgentName { get; set; } = string.Empty;
     /// <summary>本地结果队列及 JSON 归档根目录；空值使用程序目录下的 data。</summary>
     public string StateDirectory { get; set; } = string.Empty;
+    /// <summary>OR-Tools 后端：SCIP、CBC 或 CP-SAT，默认 SCIP。</summary>
+    public string SolverBackend { get; set; } = CapacitySolverBackend.Default;
     /// <summary>
     /// 代理同时执行的任务数量上限，默认为 2，允许范围为 1 至 128。
     /// </summary>
@@ -81,6 +84,15 @@ internal sealed class CapacityAgentOptions
     /// <exception cref="InvalidOperationException">配置数值或白名单长度超出允许范围。</exception>
     private void Validate(string path)
     {
+        try
+        {
+            SolverBackend = CapacitySolverBackend.Normalize(SolverBackend);
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new InvalidOperationException($"{path} 中 {exception.Message}", exception);
+        }
+
         if (MaxConcurrentJobs is < 1 or > 128)
         {
             throw new InvalidOperationException($"{path} 中 maxConcurrentJobs 必须在 1 到 128 之间。");

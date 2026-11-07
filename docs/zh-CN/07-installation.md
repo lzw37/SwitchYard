@@ -199,7 +199,7 @@ npm.cmd run preview
 
 ## 7. 安装 CapacityAgent
 
-API 负责分派任务，Agent 负责通信、调度和资源监控，并在本进程中直接调用 `SwitchYard.CapacitySolver` 类库求解。发布 Agent 时会自动带入 Solver 和 OR-Tools 运行依赖，无需另行部署 Solver 可执行程序。没有可用 Agent 时，站场编辑等功能仍可使用，依赖模型的求解入口不能完成任务。此项目职责和测试入口说明更新于 2026-10-28。
+API 负责分派任务，Agent 负责通信、调度和资源监控，并在每个任务的独立工作进程中调用 `SwitchYard.CapacitySolver` 类库求解。发布 Agent 时会自动带入 Solver 和 OR-Tools 运行依赖，无需另行部署 Solver 可执行程序。没有可用 Agent 时，站场编辑等功能仍可使用，依赖模型的求解入口不能完成任务。此项目职责和测试入口说明更新于 2026-11-07。
 
 ```powershell
 dotnet publish SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj -c Release -o ./publish/capacity-agent
@@ -217,6 +217,7 @@ Agent 向 `/api/capacity-agents/authenticate` 获取带客户端类型声明的�
 {
   "agentName": "workstation-a",
   "stateDirectory": "",
+  "solverBackend": "SCIP",
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
@@ -231,12 +232,17 @@ Agent 向 `/api/capacity-agents/authenticate` 获取带客户端类型声明的�
 | 字段 | 范围 / 行为 |
 | --- | --- |
 | `agentName` | 空时使用操作系统用户名；建议多机器使用不同名称 |
+| `solverBackend` | `SCIP`、`CBC` 或 `CP-SAT`，默认 `SCIP`；忽略大小写，与 Python Agent 一致 |
 | `maxConcurrentJobs` | 1–128，默认 2 |
 | `cpuCoresPerJob` | 1–128，默认 2；每任务线程上限，不是 CPU 绑核 |
-| `memoryLimitMbPerJob` | 256–1048576，默认 2048；SCIP 内部内存限制；不再监控独立工作集，CBC 无同等硬限制 |
+| `memoryLimitMbPerJob` | 256–1048576，默认 2048；SCIP 内部内存限制；CBC 和 CP-SAT 当前不应用此参数 |
 | `stateDirectory` | 本地结果队列和 JSON 归档根目录；空值默认程序目录的 `data`，相对路径基于工作目录；升级时保留 |
 | `statusReportIntervalSeconds` | 1–60，默认 2 秒 |
 | `allowAllUsers` / `allowedUsers` | 仅管理员 Agent 可开放共享；白名单最多 500 个用户名，每项最多 100 字符 |
+
+`solverBackend` 在启动时读取，修改后需重启 Agent。名称会去除首尾空白，也接受 `SAT`、`CPSAT`、`CP_SAT` 作为 CP-SAT 别名。非法值在启动时拒绝，指定后端不可用时任务明确失败，不自动更换求解器。配置传递给所有工作进程，Service 任务不能覆盖；日志及结果 `solver` 字段可确认实际使用的后端。修改后端不改变 Agent 身份或待回传结果目录。
+
+CP-SAT 通过 MPSolver 适配器整数化连续变量，含小数秒输入时不保证与 SCIP/CBC 得到相同目标值；两种 Agent 保持相同行为。需要连续时间最优性时选择 SCIP 或 CBC，详见 [Agent 后端说明](../../SwitchYard.WebApi/SwitchYard.CapacityAgent/README.md)。
 
 普通用户 Agent 永远只允许本人使用。管理员可开放全部已登录用户，或只开放所有者与白名单用户；未配置共享时仍只供本人。服务端强制执行权限，不能通过修改本地 JSON 越权共享。
 
@@ -244,17 +250,17 @@ Agent ID 由 Agent 名称和登录用户名计算；多台机器用同一组合�
 
 ### 7.1 模型与任务生命周期
 
-当前模型 ID 为 `station-capacity-v1`，版本 **2.5.0**，在 `SwitchYard.CapacitySolver` 中使用 OR-Tools / SCIP 混合整数规划。ID 中的 `v1` 不表示版本 1。普通列车约束顺序作业与轨道电路占用；过程列车还保留事件图、时长、严格/最小次序、资源地点及锚约束。
+当前模型 ID 为 `station-capacity-v1`，版本 **2.5.0**，在 `SwitchYard.CapacitySolver` 中通过 OR-Tools MPSolver 使用配置选定的 SCIP、CBC 或 CP-SAT 后端。ID 中的 `v1` 不表示版本 1。普通列车约束顺序作业与轨道电路占用；过程列车还保留事件图、时长、严格/最小次序、资源地点及锚约束。
 
 当前普通列车输入要求模型至少 2.4.0，含作业过程引用时至少 2.5.0；服务端检查输入的 `minimumModelVersion`，并根据参数集与过程引用提高最低要求。旧 Agent 可能在线但无法接收当前任务，应更新 Agent 及随包 Solver 后重新注册。
 
-每个任务在 Agent 进程内运行。Agent 先调用共享库的 `CapacityProblem.Build(input)` 组装领域对象，再直接调用 Solver；没有 Worker、临时请求/结果文件或二次序列化。CPU 配额控制求解线程数；内存配置传给 SCIP 的内部限制参数，不再提供进程工作集硬限制，CBC 也没有同等的单任务内存硬限制。资源状态统计当前 Agent 进程的 CPU 和内存。
+生产 Agent 为每个任务启动独立工作进程，通过标准输入传递任务和 `solverBackend`；工作进程调用 `CapacityProblem.Build(input)` 组装领域对象并求解，通过临时结果文件返回结果。CPU 配额控制求解线程数；内存配置仅传给 SCIP 的内部限制参数，不提供进程工作集硬限制。资源状态包含 Agent 和工作进程的 CPU、内存。
 
 服务端先保留空闲槽位再派发，状态经过 `queued`、`running`，最后为 `completed` 或 `failed`。`queued` 不是等待未来资源的持久队列。任务 `completed` 也不保证有可行解，须查看结果的 `hasSolution` 和求解器 `status`。
 
 Agent 在 `data/json-history/<scope>/<task>/` 中自动保留最近 100 个任务的 `input.json`、`output.json` 和 `task.json`。输入接收时保存，输出完成时保存；成功结果保留原始 JSON，无结果时保存失败或取消响应。上限按任务最后接收/完成时间计算，输入输出成组清理；实际目录会写入启动日志。该历史上限不影响待回传结果队列。
 
-任务取消通过取消令牌调用 OR-Tools 的 `InterruptSolve`，不终止进程。按 `Ctrl+C` 会取消该 Agent 的全部活动任务，等待模型完成清理后退出。网络断开时 Agent 会重连，并重新注册活动任务和补发尚未确认的结果；退出进程后不能恢复原来的求解器实例。
+生产 Agent 取消任务时终止对应工作进程；求解库的进程内调用仍通过取消令牌请求 `InterruptSolve`。按 `Ctrl+C` 会取消全部活动任务，等待清理后退出。网络断开时 Agent 会重连，并重新注册活动任务和补发尚未确认的结果；退出进程后不能恢复原来的求解器实例。
 
 | 数据 | 是否持久化 |
 | --- | --- |

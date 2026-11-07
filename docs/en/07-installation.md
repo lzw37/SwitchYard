@@ -199,7 +199,7 @@ For direct source builds, the API URL is read when the development server starts
 
 ## 7. Install CapacityAgent
 
-The API dispatches jobs; the Agent handles communication, scheduling, and resource monitoring and directly invokes the `SwitchYard.CapacitySolver` library in its own process. Publishing the Agent includes the Solver and OR-Tools runtime dependencies; there is no separate Solver executable to deploy. Editing layouts and other independent features remain usable without an Agent, but model-dependent solve actions cannot complete. This description of project responsibilities and test entry points was updated on 2026-10-28.
+The API dispatches jobs; the Agent handles communication, scheduling, and resource monitoring and invokes the `SwitchYard.CapacitySolver` library in a separate worker for each job. Publishing the Agent includes the Solver and OR-Tools runtime dependencies; there is no separate Solver executable to deploy. Editing layouts and other independent features remain usable without an Agent, but model-dependent solve actions cannot complete. This description of project responsibilities and test entry points was updated on 2026-11-07.
 
 ```powershell
 dotnet publish SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj -c Release -o ./publish/capacity-agent
@@ -217,6 +217,7 @@ Example `capacity-agent.json` in the publish directory:
 {
   "agentName": "workstation-a",
   "stateDirectory": "",
+  "solverBackend": "SCIP",
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
@@ -231,12 +232,17 @@ Select another file with `dotnet SwitchYard.CapacityAgent.dll --config <private-
 | Field | Range / behavior |
 | --- | --- |
 | `agentName` | Uses the OS username when empty; use different names on different machines |
+| `solverBackend` | `SCIP`, `CBC`, or `CP-SAT`; defaults to `SCIP`; case-insensitive, matching the Python Agent |
 | `maxConcurrentJobs` | 1–128; default 2 |
 | `cpuCoresPerJob` | 1–128; default 2; a per-job thread cap, not CPU affinity |
-| `memoryLimitMbPerJob` | 256–1048576; default 2048; SCIP internal limit; no separate working-set enforcement or equivalent CBC hard limit |
+| `memoryLimitMbPerJob` | 256–1048576; default 2048; SCIP internal limit; CBC and CP-SAT currently do not apply this parameter |
 | `stateDirectory` | Local outbox and JSON history root; empty uses application `data`, relative paths use the working directory. Preserve during upgrades. |
 | `statusReportIntervalSeconds` | 1–60; default 2 seconds |
 | `allowAllUsers` / `allowedUsers` | Sharing is restricted to administrator Agents; at most 500 usernames, each at most 100 characters |
+
+`solverBackend` is read at startup; restart the Agent after changing it. Names are trimmed, and `SAT`, `CPSAT`, and `CP_SAT` are accepted CP-SAT aliases. Invalid values fail startup; an unavailable backend fails the task explicitly without fallback. All workers receive the local choice, which Service commands cannot override. Logs and the result's `solver` field identify the actual backend. Changing the backend does not change Agent identity or its result outbox.
+
+The CP-SAT MPSolver adapter discretizes continuous variables, so fractional-second inputs may produce different objectives from SCIP/CBC; both Agents behave the same. Use SCIP or CBC for continuous-time optimality; see the [Agent backend notes](../../SwitchYard.WebApi/SwitchYard.CapacityAgent/README.md).
 
 An ordinary user's Agent is always private to its owner. An administrator may allow all signed-in users or only the owner and a username allowlist; absent sharing settings it remains owner-only. The service enforces these rules regardless of local JSON edits.
 
@@ -244,17 +250,17 @@ The Agent ID derives from the Agent name and login username. Reusing that pair o
 
 ### 7.1 Models and job lifecycle
 
-The current model is `station-capacity-v1`, version **2.5.0**, using OR-Tools / SCIP mixed-integer programming in `SwitchYard.CapacitySolver`. The `v1` in the ID is not the current feature version. Ordinary trains retain sequential activities and track-circuit occupation constraints; process-generated trains also retain event graphs, durations, exact/minimum ordering, resource locations, and anchor constraints.
+The current model is `station-capacity-v1`, version **2.5.0**, using the configured SCIP, CBC, or CP-SAT backend through OR-Tools MPSolver in `SwitchYard.CapacitySolver`. The `v1` in the ID is not the current feature version. Ordinary trains retain sequential activities and track-circuit occupation constraints; process-generated trains also retain event graphs, durations, exact/minimum ordering, resource locations, and anchor constraints.
 
 Current ordinary-train inputs require at least model 2.4.0; process references require at least 2.5.0. The service checks `minimumModelVersion` and raises the minimum for parameter sets and process references. An older Agent can appear online yet be unable to accept the input; update the Agent and its bundled Solver, then register again.
 
-Each job runs inside the Agent process. The Agent assembles domain objects through the shared `CapacityProblem.Build(input)` and calls the Solver directly, with no Worker, temporary input/result files, or second serialization. CPU allowances limit solver threads. Memory allowances configure SCIP internally; there is no process working-set enforcement or equivalent per-job CBC hard memory limit. Resource status samples the current Agent process.
+The production Agent starts a separate worker for each job, sending the command and `solverBackend` through standard input. The worker assembles domain objects through `CapacityProblem.Build(input)`, solves them, and returns a temporary result file. CPU allowances limit solver threads; memory allowances configure only SCIP's internal limit, without process working-set enforcement. Resource status includes Agent and worker CPU/memory use.
 
 The service reserves an available slot before dispatch. Jobs progress through `queued`, `running`, and finally `completed` or `failed`. `queued` is not a durable queue waiting for future resources. A `completed` job does not guarantee a feasible solution: inspect result `hasSolution` and solver `status`.
 
 The Agent automatically retains the latest 100 tasks in `data/json-history/<scope>/<task>/`, with `input.json`, `output.json`, and `task.json`. Input is saved on receipt; output on completion. Successful solver results remain raw JSON, while failures or cancellations without a result retain their response. Rotation uses the latest receipt/completion time and removes task groups together; the resolved directory is logged at startup. The history limit does not affect the unacknowledged result outbox.
 
-Cancellation tokens request OR-Tools interruption through `InterruptSolve` without terminating a process. `Ctrl+C` cancels all active Agent jobs and waits for model cleanup before exit. On connection loss, the Agent reconnects, registers active jobs, and resends unacknowledged results. Solver instances cannot be resumed after the process exits.
+The production Agent terminates the job's worker on cancellation; direct library calls still request `InterruptSolve` through cancellation tokens. `Ctrl+C` cancels all active jobs and waits for cleanup before exit. On connection loss, the Agent reconnects, registers active jobs, and resends unacknowledged results. Solver instances cannot be resumed after the process exits.
 
 | Data | Persistence |
 | --- | --- |

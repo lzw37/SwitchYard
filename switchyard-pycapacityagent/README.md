@@ -1,6 +1,6 @@
 # SwitchYard Python CapacityAgent
 
-独立运行的 Python 能力计算代理，对齐当前仓库中的 `SwitchYard.CapacityAgent` 和 `SwitchYard.CapacitySolver`。注册相同的 `station-capacity-v1` 模型及 `2.5.0` 版本，可供现有 Service 和前端选择。生产运行无需 .NET；MIP 使用 Python OR-Tools `9.15.6755`，优先 SCIP，不可用时回退 CBC。
+独立运行的 Python 能力计算代理，对齐当前仓库中的 `SwitchYard.CapacityAgent` 和 `SwitchYard.CapacitySolver`。注册相同的 `station-capacity-v1` 模型及 `2.5.0` 版本，可供现有 Service 和前端选择。生产运行无需 .NET；使用 Python OR-Tools `9.15.6755`，由 Agent 配置选择 SCIP、CBC 或 CP-SAT。
 
 ## 安装与启动
 
@@ -34,6 +34,7 @@ switchyard-capacityagent --check-config
 | --- | --- | --- |
 | `agentName` | 空 | 为空时使用操作系统用户名 |
 | `stateDirectory` | 空 | 状态目录；为空时使用当前工作目录下的 `data` |
+| `solverBackend` | `SCIP` | `SCIP`、`CBC`、`CP-SAT`，不区分大小写；在线和离线求解均生效 |
 | `maxConcurrentJobs` | 2 | 1–128 |
 | `cpuCoresPerJob` | 2 | 1–128，单任务线程上限 |
 | `memoryLimitMbPerJob` | 2048 | 256–1048576 MiB，SCIP 内部内存限制 |
@@ -43,7 +44,9 @@ switchyard-capacityagent --check-config
 
 Agent ID 与 C# 版本使用相同算法：`agent-` 加 `SHA256(agentName + "\n" + username)` 的前 16 位小写十六进制。**同时运行 Python 和 C# 版本时，请设置不同的 `agentName`**，避免两个进程注册为同一 Agent。
 
-Python 版默认的 `data` 和 `logs` 基于工作目录，便于在虚拟环境及普通用户账户中部署；C# 版本默认基于程序目录。长期运行时请固定工作目录或设置绝对 `stateDirectory`。SCIP 内存参数不等同于进程工作集硬限制，CBC 无同等内部内存限制。
+在 `capacity-agent.json` 中设置 `"solverBackend": "CP-SAT"` 即可使用 CP-SAT，也可改为 `"SCIP"` 或 `"CBC"`。配置在启动时读取，修改后需重启 Agent；每个工作进程使用同一配置，服务端任务字段不能覆盖此选择。未填写时使用 SCIP。未知值在配置校验时拒绝，所选后端不可用时任务明确失败，不会自动换成另一种求解器。启动日志和每个任务的求解日志会记录后端，结果中的 `solver` 记录实际版本。CP-SAT 通过 OR-Tools 的 MPSolver 适配器运行同一模型。
+
+Python 版默认的 `data` 和 `logs` 基于工作目录，便于在虚拟环境及普通用户账户中部署；C# 版本默认基于程序目录。长期运行时请固定工作目录或设置绝对 `stateDirectory`。SCIP 内存参数不等同于进程工作集硬限制，CBC 和 CP-SAT 当前不应用此内部内存参数。
 
 ## 功能对齐
 
@@ -79,6 +82,8 @@ data/
 
 控制台及 `logs/capacity-agent-*.log` 记录代理、阶段和任务输出，按日及 50 MiB 滚动，总计保留最近 30 个文件。资源状态包含 Agent 及工作进程的 CPU/内存采样。
 
+Service 的 `CapacityAgentHub` 单条接收消息上限为 **80 MiB（83,886,080 字节，含 SignalR 消息信封）**，其他 Hub 保持原配置。旧版本默认 32 KiB，可能导致结果回传时服务端断开连接、Agent 反复注册；需重新部署并重启 Service 才能应用新上限。Agent 的断线警告包含传输方式、连接 ID 和服务端原因；回传失败警告包含任务 ID、失败阶段、结果消息估算字节数和保留队列目录。结果仅在确认成功后清理。升级时保留原状态目录及 Agent 身份，既有待回传结果会自动恢复补传。
+
 ## 离线求解
 
 可以直接使用从 Service 下载或从历史目录保存的 `input.json`，无需账号和运行中的服务器：
@@ -97,7 +102,7 @@ python -m capacity_agent --solve-input /path/to/input.json --output /path/to/out
 python -m unittest discover -s tests -t . -v
 ```
 
-普通测试覆盖模型约束、持久化、调度、进程隔离及取消。可选的 .NET 测试夹具引用仓库原有求解库，并使用真实 ASP.NET SignalR；它仅用于开发验证：
+普通测试覆盖模型约束、持久化、调度、进程隔离及取消，以及三种求解器的配置、实际并行工作进程和离线命令行。可选的 .NET 测试夹具引用仓库原有求解库，直接复用生产 Hub 的消息上限配置，并使用真实 ASP.NET SignalR；它仅用于开发验证：
 
 ```bash
 dotnet run --project tests/dotnet/ParityHost.csproj
@@ -106,10 +111,10 @@ dotnet run --project tests/dotnet/ParityHost.csproj
 使用打印出的 `PARITY_HOST=http://127.0.0.1:端口/app/` 地址，在另一终端运行：
 
 ```bash
-SWITCHYARD_TEST_SERVER=http://127.0.0.1:端口/app/ python -m unittest tests.test_interop -v
+SWITCHYARD_TEST_SERVER=http://127.0.0.1:端口/app/ python -m unittest discover -s tests -t . -v
 ```
 
-测试比较 Python/C# 的求解状态、目标、界、能力值、总占用时间及事件时刻，并注入日志确认/结果确认前断线，检查重连、任务去重、并发拒绝、服务端取消及退出恢复。不设置 `SWITCHYARD_TEST_SERVER` 时，这组联调测试会明确跳过。
+测试比较 Python/C# 的求解状态、目标、界、能力值、总占用时间及事件时刻，并注入日志确认/结果确认前断线，检查重连、任务去重、并发拒绝、服务端取消及退出恢复。回传回归覆盖 70 MiB 结果恢复与内容摘要校验、默认 32 KiB 拒绝后的原结果重传、三个任务先后/同时完成、另一个任务运行时确认丢失及 Long Polling 大结果。所有测试队列使用临时目录，不读写运行中 Agent 的待回传结果。不设置 `SWITCHYARD_TEST_SERVER` 时，这组联调测试会明确跳过。
 
 ## 代码入口
 
