@@ -270,6 +270,7 @@ try
     builder.Services.AddSingleton<CapacitySolveJobService>();
     builder.Services.AddScoped<StationCapacityInputBuilder>();
     builder.Services.AddSignalR()
+        .AddHubOptions<CapacityAgentHub>(CapacityAgentHubConfiguration.Configure)
         .AddJsonProtocol(options =>
         {
             options.PayloadSerializerOptions.NumberHandling =

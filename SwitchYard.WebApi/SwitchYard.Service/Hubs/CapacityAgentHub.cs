@@ -108,6 +108,18 @@ public sealed class CapacityAgentHub : Hub
 
     public override Task OnDisconnectedAsync(Exception? exception)
     {
+        var agentId = _agents.GetAgentId(Context.ConnectionId);
+        if (exception is not null)
+        {
+            _logger.LogWarning(exception,
+                "CapacityAgent {AgentId} connection {ConnectionId} disconnected with an error: {Reason}",
+                agentId, Context.ConnectionId, exception.Message);
+        }
+        else
+        {
+            _logger.LogInformation("CapacityAgent {AgentId} connection {ConnectionId} disconnected.",
+                agentId, Context.ConnectionId);
+        }
         _agents.Unregister(Context.ConnectionId);
         return base.OnDisconnectedAsync(exception);
     }

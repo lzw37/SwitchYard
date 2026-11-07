@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "switchyard-pycapacityagent"
+version = "2.5.0"
+description = "Python capacity agent for SwitchYard"
+requires-python = ">=3.11"
+dependencies = ["aiohttp>=3.10,<4", "psutil>=5.9,<8", "ortools==9.15.6755"]
+
+[project.scripts]
+switchyard-capacityagent = "capacity_agent.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["capacity_agent*"]
+
+[tool.setuptools.package-data]
+capacity_agent = ["capacity-agent.json"]
