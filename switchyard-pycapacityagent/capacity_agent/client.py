@@ -112,8 +112,8 @@ class CapacityAgentClient:
                     except asyncio.CancelledError:
                         if not stop.is_set():
                             raise
-                    except Exception:
-                        LOGGER.warning("连接或注册失败，将在 %s 秒后重试", self.retry_seconds, exc_info=True)
+                    except Exception as exc:
+                        LOGGER.warning("连接或注册失败：%s；将在 %s 秒后重试", describe_error(exc), self.retry_seconds, exc_info=True)
                     finally:
                         self.connection = None
                         await connection.close()

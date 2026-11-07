@@ -32,7 +32,12 @@ def main() -> int:
             flush(None)
             # Parent death must not leave an expensive native solve orphaned.
             if os.getppid() != parent_id or not parent.is_running():
-                os._exit(1)
+                try:
+                    print(f"求解进程退出：父进程状态异常（预期 {parent_id}，实际 {os.getppid()}）。",
+                          file=sys.stderr, flush=True)
+                finally:
+                    # The agent may already have closed our stderr pipe.
+                    os._exit(1)
 
     watcher = threading.Thread(target=monitor, daemon=True)
     watcher.start()

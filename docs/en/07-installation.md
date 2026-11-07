@@ -246,7 +246,7 @@ The CP-SAT MPSolver adapter discretizes continuous variables, so fractional-seco
 
 An ordinary user's Agent is always private to its owner. An administrator may allow all signed-in users or only the owner and a username allowlist; absent sharing settings it remains owner-only. The service enforces these rules regardless of local JSON edits.
 
-The Agent ID derives from the Agent name and login username. Reusing that pair on different machines produces the same ID; assign different `agentName` values for simultaneous Agents. Available slots also depend on logical CPUs and memory headroom, so a concurrency setting of 2 does not guarantee 2 free slots.
+The Agent ID derives from the Agent name and login username. Reusing that pair on different machines produces the same ID; assign different `agentName` values for simultaneous Agents under the same account. Online names are compared after trimming whitespace and ignoring case. A later registration with an occupied name is rejected with a name-in-use error, preserving the existing connection and running jobs. Registration is allowed again after the original connection disconnects; different accounts may use the same name. Available slots also depend on logical CPUs and memory headroom, so a concurrency setting of 2 does not guarantee 2 free slots.
 
 ### 7.1 Models and job lifecycle
 

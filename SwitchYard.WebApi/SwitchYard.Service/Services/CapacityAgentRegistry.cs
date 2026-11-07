@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.SignalR;
 using SwitchYard.Capacity;
 
 namespace SwitchYard.Service.Services;
@@ -19,8 +20,30 @@ public sealed class CapacityAgentRegistry
         bool ownerIsAdministrator,
         CapacityAgentAccessPolicy accessPolicy)
     {
+        agentId = agentId.Trim();
+        name = name.Trim();
+        username = username.Trim();
         lock (_syncRoot)
         {
+            // Check before changing either index or the active-job snapshot. A rejected
+            // registration must never replace an online agent or reconcile its jobs.
+            if (_agents.Values.Any(existing => existing.IsConnected &&
+                !(string.Equals(existing.AgentId, agentId, StringComparison.OrdinalIgnoreCase) &&
+                  string.Equals(existing.ConnectionId, connectionId, StringComparison.Ordinal)) &&
+                string.Equals(existing.Username, username, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(existing.Name, name, StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new HubException($"CapacityAgent 名称“{name}”已被占用，同一账号下已有同名 Agent 在线。请修改 capacity-agent.json 中的 agentName 后重试。");
+            }
+
+            // Agent IDs also identify connection ownership, including custom clients
+            // whose IDs are not derived from the account and display name.
+            if (_agents.TryGetValue(agentId, out var online) && online.IsConnected &&
+                !string.Equals(online.ConnectionId, connectionId, StringComparison.Ordinal))
+            {
+                throw new HubException("CapacityAgent ID 已被在线 Agent 占用，请使用不同的 Agent ID 后重试。");
+            }
+
             var abandonedJobIds = new List<string>();
             if (!_agents.TryGetValue(agentId, out var record))
             {

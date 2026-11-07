@@ -28,7 +28,16 @@ class SolverExecutor:
             # A worker needs no authentication credentials.
             environment.pop("SWITCHYARD_AGENT_PASSWORD", None)
             environment["PYTHONIOENCODING"] = "utf-8"
-            process = await asyncio.create_subprocess_exec(sys.executable, "-u", "-m", "capacity_agent.worker",
+            executable = sys.executable
+            base_executable = getattr(sys, "_base_executable", executable)
+            if sys.platform == "win32" and os.path.normcase(executable) != os.path.normcase(base_executable):
+                # Like multiprocessing.popen_spawn_win32, bypass the venv redirector
+                # while retaining its environment. Otherwise the worker's parent is
+                # the redirector, and our parent-death monitor kills a healthy job.
+                # The returned PID must also be the worker for cancellation/sampling.
+                environment["__PYVENV_LAUNCHER__"] = executable
+                executable = base_executable
+            process = await asyncio.create_subprocess_exec(executable, "-u", "-m", "capacity_agent.worker",
                 str(result_path), str(os.getpid()), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE, env=environment, limit=1024 * 1024)
             self.sampler.add_worker(process.pid)

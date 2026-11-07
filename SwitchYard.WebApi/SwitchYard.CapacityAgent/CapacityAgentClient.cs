@@ -180,7 +180,7 @@ internal sealed class CapacityAgentClient
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
                     _registeredConnection = null;
-                    Logger.Warning(exception, "连接或注册失败；将在五秒后重试");
+                    Logger.Warning(exception, "连接或注册失败：{Reason}；将在五秒后重试", exception.Message);
                     await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
                 }
             }
