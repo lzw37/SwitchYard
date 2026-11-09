@@ -2082,11 +2082,13 @@ function getData(options = {}) {
             if (!isCurrentRequest() || !mayReplaceDraft()) return;
             layout = prepared.document;
 
+            currentStationSchemeId.value = layout?.metadata?.stationSchemeID || requestedStationSchemeId || "";
+            expectedSelection = currentStationSchemeId.value;
+            // Choosing the first scheme mounts the v-if canvas. Wait for its
+            // template ref and the shared selection to update before loading it.
             await nextTick();
             if (!isCurrentRequest() || !mayReplaceDraft()) return;
 
-            currentStationSchemeId.value = layout?.metadata?.stationSchemeID || requestedStationSchemeId || "";
-            expectedSelection = currentStationSchemeId.value;
             applyLayoutDisplayStyles(layout?.metadata?.displayStyles);
             applyLayoutGridSettings(layout?.metadata?.gridSettings);
             ensureCurrentStationSchemeOption(undefined, layout?.metadata?.revision ?? layout?.metadata?.Revision);

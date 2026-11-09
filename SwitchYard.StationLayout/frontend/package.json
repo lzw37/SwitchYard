@@ -29,10 +29,11 @@
     "type-check": "vue-tsc --noEmit",
     "test:free-zoom": "node --test tests/layout-free-zoom.mjs",
     "test:tab-refresh": "node --test tests/layout-tab-refresh.mjs",
+    "test:initial-load": "node --test tests/layout-initial-load.mjs",
     "test:pointer-zoom": "node --test tests/layout-pointer-zoom.mjs",
     "test:full-view": "node --test tests/layout-full-view.mjs tests/layout-arc-bounds.mjs",
     "test:contract": "tsc -p tsconfig.contract.json --noEmit",
-    "test:runtime": "node tests/layout-runtime.mjs && node --test tests/layout-full-view.mjs && node tests/layout-inline-rename.mjs && node tests/layout-json-codec.mjs && node tests/layout-json-editor.mjs && node tests/layout-json-integration.mjs && node tests/layout-topology.mjs && node tests/layout-repair.mjs && node tests/layout-identity.mjs",
+    "test:runtime": "node --test tests/layout-initial-load.mjs && node tests/layout-runtime.mjs && node --test tests/layout-full-view.mjs && node tests/layout-inline-rename.mjs && node tests/layout-json-codec.mjs && node tests/layout-json-editor.mjs && node tests/layout-json-integration.mjs && node tests/layout-topology.mjs && node tests/layout-repair.mjs && node tests/layout-identity.mjs",
     "pack:offline": "npm pack",
     "test:coordinates": "node --test tests/layout-actual-coordinates.mjs && node tests/layout-coordinate-panel.mjs && node tests/layout-json-codec.mjs"
   },
