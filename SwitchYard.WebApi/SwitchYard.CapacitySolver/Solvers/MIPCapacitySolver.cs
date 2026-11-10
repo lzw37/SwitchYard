@@ -62,6 +62,7 @@ public sealed class MIPCapacitySolver : ICapacitySolver
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(problem);
+        ArgumentNullException.ThrowIfNull(executionContext);
         cancellationToken.ThrowIfCancellationRequested();
         var input = problem.Input;
         Validate(input);
@@ -74,7 +75,7 @@ public sealed class MIPCapacitySolver : ICapacitySolver
 
         return await Task.Run(async () =>
         {
-            var result = Solve(problem, executionContext.Resources, reportProgress, cancellationToken);
+            var result = Solve(problem, executionContext, reportProgress, cancellationToken);
             await reportProgress(100, "求解结果已生成");
             return result;
         }, cancellationToken);
@@ -84,20 +85,22 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     /// 创建决策变量、约束和目标函数，在资源配额内调用 OR-Tools，并解析列车时刻、进路、占用及能力指标。
     /// </summary>
     /// <param name="problem">已关联列车、进路、事件及占用参数的领域问题。</param>
-    /// <param name="resources">限制求解线程数及 SCIP 内存配置的任务配额。</param>
+    /// <param name="executionContext">任务资源配额和相对最优性间隙设置。</param>
     /// <param name="reportProgress">在建模、求解和结果解析阶段报告进度的回调。</param>
     /// <param name="cancellationToken">取消时中断 OR-Tools 求解并抛出取消异常。</param>
     /// <returns>包含求解状态的结果；存在可行解时还包含时刻、资源占用及能力值。</returns>
     private StationCapacitySolveResult Solve(
         CapacityProblem problem,
-        CapacityTaskResourceLimits resources,
+        CapacitySolverExecutionContext executionContext,
         Func<int, string, Task> reportProgress,
         CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         var solverBackend = SolverBackend;
+        var resources = executionContext.Resources;
         using var solver = CreateSolver();
+        using var parameters = CapacitySolverGapTolerance.Configure(solver, solverBackend, executionContext.GapTolerance);
         // Native solver diagnostics must be emitted during Solve(), not only our final summary.
         solver.EnableOutput();
 
@@ -184,16 +187,18 @@ public sealed class MIPCapacitySolver : ICapacitySolver
         cancellationToken.ThrowIfCancellationRequested();
         using var cancellationRegistration = cancellationToken.Register(() => solver.InterruptSolve());
         Logger.Information(
-            "OR-Tools 求解开始：后端 {SolverBackend}，版本 {SolverVersion}，变量 {VariableCount}，约束 {ConstraintCount}，时限 {TimeLimitSeconds} 秒，线程 {ThreadCount}，内存上限 {MemoryLimitMb} MB",
+            "OR-Tools 求解开始：后端 {SolverBackend}，版本 {SolverVersion}，变量 {VariableCount}，约束 {ConstraintCount}，时限 {TimeLimitSeconds} 秒，线程 {ThreadCount}，内存上限 {MemoryLimitMb} MB，GapTolerance {GapTolerance:P2}",
             solverBackend,
             solver.SolverVersion(),
             solver.NumVariables(),
             solver.NumConstraints(),
             timeLimitSeconds,
             threadCount,
-            resources.MemoryLimitBytes / (1024L * 1024L));
+            resources.MemoryLimitBytes / (1024L * 1024L),
+            executionContext.GapTolerance);
+        executionContext.Log?.Invoke($"GapTolerance = {executionContext.GapTolerance.ToString("R", CultureInfo.InvariantCulture)}");
         var stopwatch = Stopwatch.StartNew();
-        var status = solver.Solve();
+        var status = solver.Solve(parameters);
         stopwatch.Stop();
         cancellationToken.ThrowIfCancellationRequested();
         Logger.Information(

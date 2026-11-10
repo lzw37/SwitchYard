@@ -30,5 +30,8 @@ public sealed record CapacitySolverExecutionContext(
     string JobId,
     CapacityTaskResourceLimits Resources)
 {
+    public const double DefaultGapTolerance = 0.01;
+    /// <summary>本次求解的相对最优性间隙，比例值 0.01 表示 1%，由 Agent 本地配置传入。</summary>
+    public double GapTolerance { get; init; } = DefaultGapTolerance;
     public Action<string>? Log { get; init; }
 }

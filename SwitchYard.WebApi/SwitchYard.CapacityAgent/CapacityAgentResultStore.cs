@@ -5,7 +5,7 @@ using SwitchYard.Capacity;
 
 namespace SwitchYard.CapacityAgent;
 
-/// <summary>Durable result outbox, isolated by Service address and Agent identity.</summary>
+/// <summary>持久化保存待回传结果，按服务端地址和代理身份隔离。</summary>
 internal sealed class CapacityAgentResultStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);

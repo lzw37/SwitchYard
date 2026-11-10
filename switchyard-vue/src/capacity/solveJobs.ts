@@ -23,6 +23,7 @@ export interface SolveJob {
     startedAt?: string
     completedAt?: string
     error?: string
+    warnings?: string[]
     result?: Record<string, unknown>
     instanceId?: string
     stationSchemeId?: string
@@ -34,6 +35,13 @@ export interface SolveJob {
 
 export function isSolveJobActive(status: SolveJobStatus) {
     return status === 'queued' || status === 'running' || status === 'cancelling'
+}
+
+export function solveJobTagType(status: SolveJobStatus) {
+    if (status === 'completed') return 'success'
+    if (status === 'failed') return 'danger'
+    if (isSolveJobActive(status)) return 'warning'
+    return 'info'
 }
 
 

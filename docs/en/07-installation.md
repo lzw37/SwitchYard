@@ -217,11 +217,17 @@ Example `capacity-agent.json` in the publish directory:
 {
   "agentName": "workstation-a",
   "stateDirectory": "",
-  "solverBackend": "SCIP",
+  "solvers": {
+    "station-capacity-v1": { "solverBackend": "SCIP", "gapTolerance": 0.01 },
+    "station-capacity-complex-v1": { "solverBackend": "SCIP", "gapTolerance": 0.01 }
+  },
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
   "statusReportIntervalSeconds": 2,
+  "connectionTimeoutSeconds": 30,
+  "hubInvocationTimeoutSeconds": 30,
+  "reconnectIntervalSeconds": 5,
   "allowAllUsers": false,
   "allowedUsers": []
 }
@@ -232,15 +238,22 @@ Select another file with `dotnet SwitchYard.CapacityAgent.dll --config <private-
 | Field | Range / behavior |
 | --- | --- |
 | `agentName` | Uses the OS username when empty; use different names on different machines |
-| `solverBackend` | `SCIP`, `CBC`, or `CP-SAT`; defaults to `SCIP`; case-insensitive, matching the Python Agent |
+| `solvers` | C# Agent parameters keyed by model ID; each model has independent values and defaults |
+| `solvers.<model ID>.solverBackend` | Backend for this model: `SCIP`, `CBC`, or `CP-SAT`; default `SCIP`; case-insensitive |
+| `solvers.<model ID>.gapTolerance` | Relative optimality gap for this model; 0–1; default `0.01` (1%); `0` requests a closed relative gap |
 | `maxConcurrentJobs` | 1–128; default 2 |
 | `cpuCoresPerJob` | 1–128; default 2; a per-job thread cap, not CPU affinity |
 | `memoryLimitMbPerJob` | 256–1048576; default 2048; SCIP internal limit; CBC and CP-SAT currently do not apply this parameter |
 | `stateDirectory` | Local outbox and JSON history root; empty uses application `data`, relative paths use the working directory. Preserve during upgrades. |
 | `statusReportIntervalSeconds` | 1–60; default 2 seconds |
+| `connectionTimeoutSeconds` | C# Agent authentication/connection timeout; 1–300; default 30 seconds |
+| `hubInvocationTimeoutSeconds` | C# Agent Hub acknowledgement timeout; 1–300; default 30 seconds |
+| `reconnectIntervalSeconds` | C# Agent retry interval after connection or communication failure; 1–60; default 5 seconds |
 | `allowAllUsers` / `allowedUsers` | Sharing is restricted to administrator Agents; at most 500 usernames, each at most 100 characters |
 
-`solverBackend` is read at startup; restart the Agent after changing it. Names are trimmed, and `SAT`, `CPSAT`, and `CP_SAT` are accepted CP-SAT aliases. Invalid values fail startup; an unavailable backend fails the task explicitly without fallback. All workers receive the local choice, which Service commands cannot override. Logs and the result's `solver` field identify the actual backend. Changing the backend does not change Agent identity or its result outbox.
+`solvers` uses model IDs as keys, such as `station-capacity-v1` for ordinary MIP and `station-capacity-complex-v1` for complex-process MIP. Each model can select its own backend and gap; heuristic models do not use MIP gaps. Machine resources and connection settings remain Agent-wide. Backend names accept the CP-SAT aliases `SAT`, `CPSAT`, and `CP_SAT`. Invalid values fail startup, and unavailable backends fail tasks explicitly. Move former top-level `solverBackend` and `gapTolerance` fields into the relevant model group; startup errors identify the migration path.
+
+Each model's `gapTolerance` is a ratio: `0.01` means 1%, and `0.005` means 0.5%; the default is 1%. Tasks read only their own model group and send its selected backend and gap to the worker. Service input cannot override these settings. SCIP, CBC, and CP-SAT apply their own relative-gap stopping conditions alongside existing time limits and numerical tolerances. Startup/task logs identify the model and its values; restart the Agent after changing configuration.
 
 The CP-SAT MPSolver adapter discretizes continuous variables, so fractional-second inputs may produce different objectives from SCIP/CBC; both Agents behave the same. Use SCIP or CBC for continuous-time optimality; see the [Agent backend notes](../../SwitchYard.WebApi/SwitchYard.CapacityAgent/README.md).
 
@@ -261,6 +274,8 @@ The service reserves an available slot before dispatch. Jobs progress through `q
 The Agent automatically retains the latest 100 tasks in `data/json-history/<scope>/<task>/`, with `input.json`, `output.json`, and `task.json`. Input is saved on receipt; output on completion. Successful solver results remain raw JSON, while failures or cancellations without a result retain their response. Rotation uses the latest receipt/completion time and removes task groups together; the resolved directory is logged at startup. The history limit does not affect the unacknowledged result outbox.
 
 The production Agent terminates the job's worker on cancellation; direct library calls still request `InterruptSolve` through cancellation tokens. `Ctrl+C` cancels all active jobs and waits for cleanup before exit. On connection loss, the Agent reconnects, registers active jobs, and resends unacknowledged results. Solver instances cannot be resumed after the process exits.
+
+The C# Agent logs the disconnect reason and connection ID and immediately wakes its single connection loop. Registration or status-report failure/timeout disposes the old connection and retries after the configured interval. Log/result delivery runs separately from status monitoring; network failures do not cancel existing solves. Older configuration files remain valid and use the default connection-policy values when these settings are omitted.
 
 | Data | Persistence |
 | --- | --- |

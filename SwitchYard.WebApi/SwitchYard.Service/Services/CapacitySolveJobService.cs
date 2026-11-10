@@ -205,6 +205,7 @@ public sealed class CapacitySolveJobService
                 out connectionId, out var agent, out resources, out var error, RequiredModelVersion(record.Request))) return (null, error);
             job.RequiresAcknowledgement = true; job.AcceptedAt = null;
             job.StartedAt = null; job.CompletedAt = null; job.Error = null; job.Progress = 0;
+            job.Warnings = new();
             job.Status = "queued"; job.AgentName = agent?.Name ?? job.AgentId;
             job.ProgressMessage = "任务已下发，等待 CapacityAgent 确认接收";
             job.SubmittedAt = DateTimeOffset.UtcNow; job.Revision++;
@@ -460,19 +461,20 @@ public sealed class CapacitySolveJobService
         job.CompletedAt = DateTimeOffset.UtcNow;
         job.AcceptedAt ??= job.CompletedAt;
         job.StartedAt ??= job.CompletedAt;
-        var missingResult = record.RunNumber > 1 && completion.Result?.ValueKind is null or JsonValueKind.Null or JsonValueKind.Undefined;
+        var missingResult = completion.Result?.ValueKind is null or JsonValueKind.Null or JsonValueKind.Undefined;
+        job.Warnings = new();
+        if (!missingResult) job.Result = completion.Result!.Value.Clone();
         if (job.Status == "cancelling" || completion.Cancelled)
         {
             job.Status = "cancelled";
             job.ProgressMessage = "任务已取消";
             job.Error = null;
         }
-        else if (!completion.Success || missingResult)
+        else if (missingResult)
         {
             job.Status = "failed";
             job.ProgressMessage = "求解失败";
             job.Error = completion.Error ?? (completion.Success ? "CapacityAgent 未返回本轮求解结果。" : "CapacityAgent 求解失败。");
-            job.Result ??= completion.Result?.Clone();
         }
         else
         {
@@ -480,10 +482,11 @@ public sealed class CapacitySolveJobService
             job.Progress = 100;
             job.ProgressMessage = "求解完成";
             job.Error = null;
+            if (!completion.Success)
+                job.Warnings.Add(completion.Error ?? "CapacityAgent 未标记为成功，已保留返回的数据。");
             try
             {
                 candidate.SaturatedPlanContext = PreparePlanContext(job, record.Request, record.SaturatedPlanContext, false);
-                job.Result = completion.Result?.Clone();
                 if (candidate.SaturatedPlanContext != null)
                 {
                     if (!completion.Result.HasValue) throw new InvalidOperationException("CapacityAgent 未返回可保存的求解结果。");
@@ -492,10 +495,11 @@ public sealed class CapacitySolveJobService
                         {
                             job.ResultOperationPlanId = plan.OperationPlanID;
                             job.ResultOperationPlanName = plan.Name;
-                            job.ProgressMessage = $"求解完成，已保存作业计划“{plan.Name}”";
+                            job.ProgressMessage = $"求解完成，已保存作业计划“{plan.Name}”" +
+                                (job.Warnings.Count > 0 ? $"；存在 {job.Warnings.Count} 条提示" : "");
                             candidate.ResultPlanKey = plan.SolveResultKey;
                             _store.Save(candidate, db);
-                        });
+                        }, warnings: job.Warnings);
                     record.Job = job;
                     record.SaturatedPlanContext = candidate.SaturatedPlanContext;
                     record.ResultPlanKey = candidate.ResultPlanKey;
@@ -504,10 +508,8 @@ public sealed class CapacitySolveJobService
             }
             catch (Exception exception)
             {
-                job.Status = "failed";
-                job.Error = $"求解完成，但保存结果作业计划失败：{exception.Message}";
-                job.ProgressMessage = "保存结果作业计划失败";
-                job.Result = record.Job.Result ?? completion.Result?.Clone();
+                job.Warnings.Add($"本轮原始求解结果已保存，结果作业计划未更新：{exception.Message}");
+                job.ProgressMessage = "本轮求解结果已保存，结果作业计划未更新，请查看提示";
                 job.ResultOperationPlanId = record.Job.ResultOperationPlanId;
                 job.ResultOperationPlanName = record.Job.ResultOperationPlanName;
                 candidate.ResultPlanKey = record.ResultPlanKey;
@@ -695,7 +697,7 @@ public sealed class CapacitySolveJobService
         RequiresAcknowledgement = source.RequiresAcknowledgement, AcceptedAt = source.AcceptedAt,
         RequestedBy = source.RequestedBy, Status = source.Status, Progress = source.Progress,
         ProgressMessage = source.ProgressMessage, SubmittedAt = source.SubmittedAt, StartedAt = source.StartedAt,
-        CompletedAt = source.CompletedAt, Error = source.Error, Result = includeResult ? source.Result?.Clone() : null,
+        CompletedAt = source.CompletedAt, Error = source.Error, Warnings = new(source.Warnings ?? new()), Result = includeResult ? source.Result?.Clone() : null,
         PresetId = source.PresetId, PresetName = source.PresetName, SourceOperationPlanId = source.SourceOperationPlanId,
         ResultOperationPlanId = source.ResultOperationPlanId, ResultOperationPlanName = source.ResultOperationPlanName,
         InstanceId = source.InstanceId, StationSchemeId = source.StationSchemeId, RetryOfJobId = source.RetryOfJobId

@@ -8,9 +8,13 @@ This independent .NET agent connects to the API over SignalR and handles authent
 
 The shared domain model lives in [SwitchYard.Capacity/Domain](../SwitchYard.Capacity/Domain), with assembly in `CapacityProblem.Build(input)`. The production Agent launches a separate worker for each job, sending the command and configured backend through standard input. The worker builds the domain graph, invokes the Solver, and returns a typed result through a temporary file. Publishing includes the solver library and OR-Tools dependencies; each job owns its domain graph and native solver.
 
-在 `capacity-agent.json` 中设置 `"solverBackend": "SCIP"`、`"CBC"` 或 `"CP-SAT"` 选择后端，与 Python Agent 一致。未填写时默认 SCIP；名称忽略大小写和首尾空白，兼容 `SAT`、`CPSAT`、`CP_SAT` 别名。配置在启动时读取，修改后重启 Agent。未知值或空值在启动时拒绝，所选后端不可用时明确报错，不自动回退。所有工作进程使用该配置，Service 任务不能覆盖；启动/任务日志显示后端，结果 `solver` 显示实际版本。CP-SAT 通过 OR-Tools MPSolver 适配器运行同一模型。
+在 `capacity-agent.json` 的 `solvers` 对象中按模型 ID 分别设置参数，例如 `"station-capacity-v1": { "solverBackend": "CBC", "gapTolerance": 0.01 }` 和 `"station-capacity-complex-v1": { "solverBackend": "SCIP", "gapTolerance": 0.005 }`。每个模型独立使用自己的后端和间隙；缺省为 SCIP 和 1%，不会继承其他模型。机器资源与连接参数属于 Agent 公共配置。原顶层 `solverBackend`、`gapTolerance` 需要迁移到各模型分组，启动时会提示具体位置。
 
-Set `solverBackend` in `capacity-agent.json` to `SCIP`, `CBC`, or `CP-SAT`, matching the Python Agent. Omitted values default to SCIP. Names are case-insensitive and trimmed; `SAT`, `CPSAT`, and `CP_SAT` are accepted aliases. Restart the Agent after changing configuration. Unknown or empty values fail startup, and an unavailable backend fails explicitly without fallback. All workers use the local configuration, which Service commands cannot override. Startup/job logs identify the backend, and result `solver` reports the actual version. CP-SAT uses the OR-Tools MPSolver adapter for the same model.
+Configure each model separately under `solvers` in `capacity-agent.json`, for example `"station-capacity-v1": { "solverBackend": "CBC", "gapTolerance": 0.01 }` and `"station-capacity-complex-v1": { "solverBackend": "SCIP", "gapTolerance": 0.005 }`. Every model uses its own backend and gap, defaulting independently to SCIP and 1%. Machine resources and connection settings remain Agent-wide. Former top-level `solverBackend` and `gapTolerance` fields must move into model groups; startup errors identify the required location.
+
+C# Agent 的普通 MIP 和复杂作业 MIP 模型均支持 SCIP、CBC、CP-SAT，后端名称兼容 `SAT`、`CPSAT`、`CP_SAT` 别名。每个模型的 `gapTolerance` 使用 0–1 的比例值，`0.01` 表示 1%，`0` 要求闭合相对间隙。任务只读取自身模型的参数，并将选定的后端与间隙传入独立工作进程，Service 输入不能覆盖。SCIP/CBC 使用通用 MIP 间隙参数，CP-SAT 设置专用的 `relative_gap_limit`。启动日志按模型列出参数，任务日志及结果 `solver` 字段可确认实际执行配置；修改后重启 Agent。
+
+Both C# MIP models support SCIP, CBC, and CP-SAT, including the aliases `SAT`, `CPSAT`, and `CP_SAT`. Each model's `gapTolerance` is a ratio in 0–1: `0.01` means 1%, and `0` requests a closed relative gap. A task reads only its model's settings and sends the selected backend and gap to its worker; Service input cannot override them. SCIP/CBC use the common MIP gap parameter, while CP-SAT sets `relative_gap_limit`. Startup logs list values per model, and task logs/result `solver` identify the actual execution settings. Restart the Agent after changing configuration.
 
 CP-SAT 的 MPSolver 适配器会整数化连续变量，含小数秒输入时，其目标值和时刻不保证与 SCIP/CBC 相同；这一行为与 Python 版一致。例如回归测试中两个 60.25 秒作业的目标值，SCIP/CBC 为 180.75，CP-SAT 为 181.5。需要保留连续时间模型的最优性时使用 SCIP 或 CBC。参见 [OR-Tools 转换参数说明](https://github.com/google/or-tools/blob/v9.15/ortools/sat/sat_parameters.proto#L1599-L1639)。
 
@@ -27,6 +31,7 @@ Start with `CapacityAgentClient.ProcessJobAsync`, which delegates the command an
 | 文件 / File | 职责 / Responsibility |
 | --- | --- |
 | `Program.cs` | 启动、登录输入及退出信号 / Startup, login input, and shutdown |
+| `CapacityAgentLogging.cs` | 日志配置、启动与退出记录及刷盘 / Logging setup, startup/shutdown events, and flushing |
 | `CapacityAgentOptions.cs` | 配置读取与校验 / Configuration and validation |
 | `CapacitySolverExecutor.cs` | 工作进程、配置后端传递、原生日志和取消 / Worker execution, backend propagation, native logs, and cancellation |
 | `CapacityAgentClient.cs` | 连接循环、对象组装调用、直接求解及结果回传 / Connection loop, domain assembly, direct solving, and result delivery |
@@ -55,6 +60,10 @@ The memory allowance is passed to SCIP as its internal limit. There is no proces
 完成结果先保存到 `data/pending-results/<scope>/`，再回传 Service；只有收到确认后才删除。scope 按 Service URL 和 Agent ID 区分，任务文件名使用哈希，写入采用同目录临时文件、刷盘及原子替换。可用 `stateDirectory` 配置队列根目录（空值默认程序目录的 `data`，相对路径基于运行工作目录）。重启时须保留该目录、Service URL 和 Agent 身份。磁盘损坏或不可读会明确报错，避免把结果静默丢弃；运行中的求解器不做断点恢复。
 
 The Agent confirms task receipt through `AcknowledgeJob`, and the Service persists `acceptedAt`. Re-registration and progress also reconcile received tasks after a lost receipt; duplicate commands do not start an active job again. Results are flushed to `data/pending-results/<scope>/` before delivery and deleted only after Service acknowledgement. The scope separates Service URLs and Agent IDs. `stateDirectory` overrides the root (empty uses the application directory's `data`; relative paths use the working directory). Keep the directory, Service URL, and Agent identity when restarting. Completed results recover from disk; running solvers do not resume from checkpoints.
+
+C# Agent 由唯一的连接循环负责恢复：底层断线立即记录原因和连接 ID，并唤醒连接循环；注册或状态上报失败后关闭旧连接，再使用新连接重新注册。认证与建连默认限时 30 秒，所有 Hub 调用默认限时 30 秒，失败后每 5 秒重试，均可通过连接策略配置调整。结果和日志由独立循环补传，不阻塞周期性连接监控。网络故障不会取消运行中的任务；重新注册时同时核对运行中任务和待确认结果。按 Ctrl+C 退出会取消挂起的通信，不安排新的重连。
+
+The C# Agent uses one connection loop for recovery. Transport closure logs the reason and connection ID and wakes the loop immediately. Registration or status-report failure disposes the old connection before creating and registering a new one. Authentication/connection and Hub calls each default to a 30-second timeout, with retries every 5 seconds; connection-policy settings can override these values. A separate pump retries logs and results without blocking periodic connection monitoring. Network failures preserve running jobs, and registration reconciles both running jobs and unacknowledged results. Ctrl+C cancels pending communication without scheduling another reconnect.
 
 Agent 在 `data/json-history/<scope>/<task>/` 保存最近 100 个任务的输入输出 JSON，使用与待回传队列相同的 `stateDirectory` 根目录和 Service/Agent 隔离规则。每个任务包含 `input.json`（原始求解输入）、`output.json`（原始求解结果；无结果时保存失败/取消响应）和 `task.json`（任务 ID、求解器及时间、状态）。按最后接收或完成时间排序自动清理，重启后继续执行上限；较早启动、稍后完成的任务会重新保存输入输出配对。重复指令不覆盖已归档的原始输出。归档与 `pending-results` 独立，清理 100 份历史数据不会删除尚未确认的结果。启动日志会显示实际归档目录。
 

@@ -217,11 +217,17 @@ Agent 向 `/api/capacity-agents/authenticate` 获取带客户端类型声明的�
 {
   "agentName": "workstation-a",
   "stateDirectory": "",
-  "solverBackend": "SCIP",
+  "solvers": {
+    "station-capacity-v1": { "solverBackend": "SCIP", "gapTolerance": 0.01 },
+    "station-capacity-complex-v1": { "solverBackend": "SCIP", "gapTolerance": 0.01 }
+  },
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
   "statusReportIntervalSeconds": 2,
+  "connectionTimeoutSeconds": 30,
+  "hubInvocationTimeoutSeconds": 30,
+  "reconnectIntervalSeconds": 5,
   "allowAllUsers": false,
   "allowedUsers": []
 }
@@ -232,15 +238,22 @@ Agent 向 `/api/capacity-agents/authenticate` 获取带客户端类型声明的�
 | 字段 | 范围 / 行为 |
 | --- | --- |
 | `agentName` | 空时使用操作系统用户名；建议多机器使用不同名称 |
-| `solverBackend` | `SCIP`、`CBC` 或 `CP-SAT`，默认 `SCIP`；忽略大小写，与 Python Agent 一致 |
+| `solvers` | C# Agent 按模型 ID 分组的求解参数；各模型独立取值，缺省参数不会继承其他模型 |
+| `solvers.<模型ID>.solverBackend` | 当前模型使用 `SCIP`、`CBC` 或 `CP-SAT`，默认 `SCIP`；忽略大小写 |
+| `solvers.<模型ID>.gapTolerance` | 当前模型的相对最优性间隙，0–1，默认 `0.01`（1%）；`0` 要求闭合相对间隙 |
 | `maxConcurrentJobs` | 1–128，默认 2 |
 | `cpuCoresPerJob` | 1–128，默认 2；每任务线程上限，不是 CPU 绑核 |
 | `memoryLimitMbPerJob` | 256–1048576，默认 2048；SCIP 内部内存限制；CBC 和 CP-SAT 当前不应用此参数 |
 | `stateDirectory` | 本地结果队列和 JSON 归档根目录；空值默认程序目录的 `data`，相对路径基于工作目录；升级时保留 |
 | `statusReportIntervalSeconds` | 1–60，默认 2 秒 |
+| `connectionTimeoutSeconds` | C# Agent 认证与建连超时，1–300，默认 30 秒 |
+| `hubInvocationTimeoutSeconds` | C# Agent 等待 Hub 调用确认的超时，1–300，默认 30 秒 |
+| `reconnectIntervalSeconds` | C# Agent 连接或通信失败后的重试间隔，1–60，默认 5 秒 |
 | `allowAllUsers` / `allowedUsers` | 仅管理员 Agent 可开放共享；白名单最多 500 个用户名，每项最多 100 字符 |
 
-`solverBackend` 在启动时读取，修改后需重启 Agent。名称会去除首尾空白，也接受 `SAT`、`CPSAT`、`CP_SAT` 作为 CP-SAT 别名。非法值在启动时拒绝，指定后端不可用时任务明确失败，不自动更换求解器。配置传递给所有工作进程，Service 任务不能覆盖；日志及结果 `solver` 字段可确认实际使用的后端。修改后端不改变 Agent 身份或待回传结果目录。
+`solvers` 使用模型 ID 作为键，例如普通 MIP 的 `station-capacity-v1` 和复杂作业 MIP 的 `station-capacity-complex-v1`。两者可分别设置后端和间隙，启发式模型不使用 MIP 间隙。机器资源与连接参数仍属于 Agent 公共配置。模型后端名称接受 `SAT`、`CPSAT`、`CP_SAT` 等 CP-SAT 别名；非法值在启动时拒绝，后端不可用时任务明确失败。旧的顶层 `solverBackend`、`gapTolerance` 需要移入对应模型分组，启动错误会提示迁移位置。
+
+每个模型的 `gapTolerance` 使用比例值：`0.01` 表示 1%，`0.005` 表示 0.5%，缺省为 1%。任务只读取自身模型的分组，选中的后端和间隙随任务传给工作进程，Service 输入不能覆盖。SCIP、CBC 和 CP-SAT 应用各自的相对间隙停止条件，并继续遵循原有时限及数值容差。启动和任务日志按模型记录实际设置；修改后需重启 Agent。
 
 CP-SAT 通过 MPSolver 适配器整数化连续变量，含小数秒输入时不保证与 SCIP/CBC 得到相同目标值；两种 Agent 保持相同行为。需要连续时间最优性时选择 SCIP 或 CBC，详见 [Agent 后端说明](../../SwitchYard.WebApi/SwitchYard.CapacityAgent/README.md)。
 
@@ -261,6 +274,8 @@ Agent ID 由 Agent 名称和登录用户名计算；多台机器用同一组合�
 Agent 在 `data/json-history/<scope>/<task>/` 中自动保留最近 100 个任务的 `input.json`、`output.json` 和 `task.json`。输入接收时保存，输出完成时保存；成功结果保留原始 JSON，无结果时保存失败或取消响应。上限按任务最后接收/完成时间计算，输入输出成组清理；实际目录会写入启动日志。该历史上限不影响待回传结果队列。
 
 生产 Agent 取消任务时终止对应工作进程；求解库的进程内调用仍通过取消令牌请求 `InterruptSolve`。按 `Ctrl+C` 会取消全部活动任务，等待清理后退出。网络断开时 Agent 会重连，并重新注册活动任务和补发尚未确认的结果；退出进程后不能恢复原来的求解器实例。
+
+C# Agent 在断线时记录原因和连接 ID，并立即唤醒唯一的连接循环。注册、状态上报失败或超时后，会关闭旧连接并按配置间隔重新连接。日志和结果补传独立于状态监控；网络故障不会取消已有求解。上述连接配置缺省时自动使用默认值，旧配置文件可继续使用。
 
 | 数据 | 是否持久化 |
 | --- | --- |

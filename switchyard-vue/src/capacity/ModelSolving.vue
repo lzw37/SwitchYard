@@ -45,8 +45,20 @@
 
                     <div class="form-field"><span class="field-label">{{ t('modelSolving.fields.selectedAgent') }}</span><div class="agent-picker">
                         <el-select v-model="selectedAgentId" :disabled="formLocked || submitting" :placeholder="t('modelSolving.placeholders.agent')" @change="handleAgentSelectionChange" filterable>
-                            <el-option v-for="agent in agents" :key="agent.agentId" :label="agent.name" :value="agent.agentId" :disabled="!agent.isConnected || !agent.canUse || !agent.isAvailable" />
-                            <el-option v-if="selectedAgentId && !agents.some(a => a.agentId === selectedAgentId)" :label="currentJob?.agentName || selectedAgentId" :value="selectedAgentId" />
+                            <el-option v-for="agent in agents" :key="agent.agentId" :label="agent.name" :value="agent.agentId" :disabled="!agent.isConnected || !agent.canUse || !agent.isAvailable">
+                                <div class="agent-option" :title="agentOptionLabel(agent)">
+                                    <span class="agent-lamp" :class="'is-' + agentTagType(agent)" aria-hidden="true" />
+                                    <span class="agent-option-name">{{ agent.name }}</span>
+                                    <span class="agent-option-status">{{ agentStatusText(agent) }}</span>
+                                </div>
+                            </el-option>
+                            <el-option v-if="selectedAgentId && !agents.some(a => a.agentId === selectedAgentId)" :label="currentJob?.agentName || selectedAgentId" :value="selectedAgentId" disabled>
+                                <div class="agent-option" :title="currentJob?.agentName || selectedAgentId">
+                                    <span class="agent-lamp is-info" aria-hidden="true" />
+                                    <span class="agent-option-name">{{ currentJob?.agentName || selectedAgentId }}</span>
+                                    <span class="agent-option-status">{{ t('modelSolving.connection.offline') }}</span>
+                                </div>
+                            </el-option>
                         </el-select><el-tooltip :content="selectedAgentStatus"><span class="agent-lamp-box" role="status" :aria-label="selectedAgentStatus"><span class="agent-lamp" :class="selectedAgent ? 'is-' + agentTagType(selectedAgent) : 'is-info'" /></span></el-tooltip>
                     </div></div>
                     <div class="form-field"><span class="field-label">{{ t('modelSolving.fields.model') }}</span><el-select v-model="selectedModelId" :disabled="formLocked || !availableModels.length" :placeholder="t('modelSolving.placeholders.model')"><el-option v-for="model in availableModels" :key="model.id" :label="model.name + ' (' + model.version + ')'" :value="model.id" /><el-option v-if="selectedModelId && !availableModels.some(model => model.id === selectedModelId)" :label="selectedModelId" :value="selectedModelId" /></el-select></div>
@@ -58,7 +70,7 @@
                 </div>
             </el-card>
             <el-card class="job-information-card" shadow="never">
-                <template #header><div class="section-heading"><div class="information-heading"><h3>{{ t('modelSolving.workspace.information') }}</h3><el-tag v-if="currentJob" :type="jobTagType(currentJob.status)" size="small">{{ jobStatusText(currentJob) }}</el-tag></div>
+                <template #header><div class="section-heading"><div class="information-heading"><h3>{{ t('modelSolving.workspace.information') }}</h3><el-tag v-if="currentJob" :type="solveJobTagType(currentJob.status)" size="small">{{ jobStatusText(currentJob) }}</el-tag></div>
                     <div v-if="currentJob" class="job-actions"><ActionButton v-if="currentJob.resultOperationPlanId" type="primary" variant="icon-text" :icon="View" :label="t('modelSolving.manager.viewPlan')" :disabled="creatingTask || managementBusy || !currentJob.stationSchemeId" @click="viewResultPlan" /><ActionButton :icon="Refresh" :label="t('modelSolving.actions.refreshJob')" :loading="pollingJob" :disabled="managementBusy" @click="refreshCurrentJob()" />
                         <el-button v-if="isSolveJobActive(currentJob.status)" type="warning" plain size="small" :disabled="managementBusy || currentJob.status === 'cancelling'" @click="manageJob('cancel')">{{ t('modelSolving.manager.cancel') }}</el-button>
                         <el-button v-else type="danger" plain size="small" :disabled="managementBusy || submitting" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button>
@@ -67,6 +79,7 @@
                     <el-alert v-if="isSolveJobWaitingForAgent(currentJob)" class="recovery-alert" :title="t('modelSolving.recovery.title')" :description="t(currentJob.status === 'cancelling' ? 'modelSolving.recovery.cancelHint' : 'modelSolving.recovery.hint')" type="warning" :closable="false" show-icon />
                     <el-alert v-else-if="solveJobDisplayStatus(currentJob) === 'awaitingReceipt'" class="recovery-alert" :title="t('modelSolving.jobs.awaitingReceipt')" :description="t('modelSolving.recovery.receiptHint')" type="info" :closable="false" show-icon />
                     <el-alert v-if="currentJob.error" :title="currentJob.error" type="error" :closable="false" show-icon />
+                    <el-alert v-for="(warning, index) in currentJob.warnings || []" :key="index" :title="warning" type="warning" :closable="false" show-icon />
                     <div class="job-metadata"><div><span>{{ t('modelSolving.manager.jobId') }}</span><strong class="job-id">{{ currentJob.jobId }}</strong></div><div><span>{{ t(currentJob.status === 'draft' ? 'modelSolving.workspace.createdAt' : 'modelSolving.manager.submittedAt') }}</span><strong>{{ formatDateTime(currentJob.status === 'draft' ? currentJob.createdAt : currentJob.submittedAt) }}</strong></div><div><span>{{ t('modelSolving.manager.completedAt') }}</span><strong>{{ currentJob.completedAt ? formatDateTime(currentJob.completedAt) : '—' }}</strong></div><div v-if="currentJob.requiresAcknowledgement"><span>{{ t('modelSolving.recovery.acceptedAt') }}</span><strong>{{ currentJob.acceptedAt ? formatDateTime(currentJob.acceptedAt) : t('modelSolving.recovery.unconfirmed') }}</strong></div><div v-if="currentJob.agentLastSeenAt"><span>{{ t('modelSolving.recovery.lastSeenAt') }}</span><strong>{{ formatDateTime(currentJob.agentLastSeenAt) }}</strong></div><div v-if="currentJob.resultOperationPlanId"><span>{{ t('modelSolving.manager.resultPlan') }}</span><strong>{{ currentJob.resultOperationPlanName || currentJob.resultOperationPlanId }}</strong></div></div>
                 </template>
                 <div v-else class="draft-information"><el-icon><Document /></el-icon><span>{{ selectedJobId ? t('modelSolving.workspace.loadingTask') : t('modelSolving.workspace.draftHint') }}</span></div>
@@ -137,7 +150,13 @@
                                 :label="agentOptionLabel(agent)"
                                 :value="agent.agentId"
                                 :disabled="!agent.canUse || !agent.isAvailable"
-                            />
+                            >
+                                <div class="agent-option" :title="agentOptionLabel(agent)">
+                                    <span class="agent-lamp" :class="'is-' + agentTagType(agent)" aria-hidden="true" />
+                                    <span class="agent-option-name">{{ agent.name }}</span>
+                                    <span class="agent-option-status">{{ agentStatusText(agent) }}</span>
+                                </div>
+                            </el-option>
                         </el-select>
                     </div>
                     <div class="toolbar-field grow">
@@ -196,7 +215,7 @@ import SolverParametersForm from './components/SolverParametersForm.vue'
 import { applySolveSettings, normalizeSolveSettings } from './solveSettings'
 import { sameSolveInputIdentities } from './persistedIdentity'
 import JsonViewer from '@/components/ui/JsonViewer.vue'
-import { isSolveJobActive, isSolveJobWaitingForAgent, solveJobDisplayStatus, solveJobTiming, type SolveJob } from './solveJobs'
+import { isSolveJobActive, isSolveJobWaitingForAgent, solveJobDisplayStatus, solveJobTagType, solveJobTiming, type SolveJob } from './solveJobs'
 import { SolveDraftSaveQueue } from './solveDraftSaveQueue'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
@@ -613,7 +632,8 @@ async function refreshCurrentJob(silent = false) {
         currentJob.value = response.data
         if (!previousStatus) syncJobFields(response.data)
         if (previousStatus && previousStatus !== response.data.status && response.data.status === 'completed') {
-            ElMessage.success(t('modelSolving.messages.jobCompleted'))
+            if (response.data.warnings?.length) ElMessage.warning(response.data.progressMessage)
+            else ElMessage.success(t('modelSolving.messages.jobCompleted'))
         } else if (previousStatus && previousStatus !== response.data.status && response.data.status === 'failed') {
             ElMessage.error(response.data.error || t('modelSolving.messages.jobFailed'))
         }
@@ -755,6 +775,7 @@ function agentTagType(agent: CapacityAgent) {
 }
 
 function agentOptionLabel(agent: CapacityAgent) {
+    if (!agent.isConnected) return `${agent.name} · ${t('modelSolving.connection.offline')}`
     if (!agent.canUse) return `${agent.name} · ${t('modelSolving.connection.accessDenied')}`
     return `${agent.name} · ${t('modelSolving.resources.availableSlots', { count: agent.resources.availableJobSlots })}`
 }
@@ -835,13 +856,6 @@ function formatBytes(value: unknown) {
 
 function jobStatusText(job: SolveJob) {
     return t(`modelSolving.jobs.${solveJobDisplayStatus(job)}`)
-}
-
-function jobTagType(status: SolveJob['status']) {
-    if (status === 'completed') return 'success'
-    if (status === 'failed') return 'danger'
-    if (isSolveJobActive(status)) return 'warning'
-    return 'info'
 }
 
 function formatDateTime(value: string) {
@@ -990,10 +1004,13 @@ h3 { font-size: 13px; font-weight: 600; color: #2b435b; margin: 0; }
 .agent-picker { display: flex; align-items: center; gap: 8px; }
 .agent-picker .el-select { flex: 1; min-width: 0; }
 .agent-lamp-box { display: flex; align-items: center; justify-content: center; flex: 0 0 24px; height: 24px; border: 1px solid #e6ebf1; border-radius: 6px; background: #fafbfd; }
-.agent-lamp { width: 9px; height: 9px; border-radius: 50%; background: #a7b2c0; box-shadow: 0 0 0 3px #a7b2c017; }
+.agent-lamp { display: inline-block; flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; background: #a7b2c0; box-shadow: 0 0 0 3px #a7b2c017; }
 .agent-lamp.is-success { background: #38a675; box-shadow: 0 0 0 3px #38a67520; }
 .agent-lamp.is-warning { background: #e4a332; box-shadow: 0 0 0 3px #e4a33220; }
 .agent-lamp.is-danger { background: #d86666; box-shadow: 0 0 0 3px #d8666620; }
+.agent-option { display: flex; align-items: center; gap: 10px; height: 100%; min-width: 0; }
+.agent-option-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-option-status { margin-left: auto; flex-shrink: 0; color: var(--el-text-color-secondary); font-size: 12px; }
 .task-name-field { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
 .task-name-field .el-input { max-width: 380px; }
 .draft-save-state { color: #7f91a5; font-size: 11px; }

@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useI18n } from 'vue-i18n'
+import { copyText } from '@/utils/clipboard'
 import JsonTreeNode from './JsonTreeNode.vue'
 
 const props = withDefaults(defineProps<{ source: string; emptyText?: string; loading?: boolean }>(), { emptyText: '', loading: false })
@@ -20,7 +21,7 @@ const size = computed(() => {
 })
 function expand(depth: number) { expandDepth.value = depth; treeVersion.value++ }
 async function copy() {
-    try { await navigator.clipboard.writeText(props.source); ElMessage.success(t('modelSolving.viewer.copied')) }
+    try { await copyText(props.source); ElMessage.success(t('modelSolving.viewer.copied')) }
     catch { ElMessage.error(t('modelSolving.viewer.copyFailed')) }
 }
 </script>

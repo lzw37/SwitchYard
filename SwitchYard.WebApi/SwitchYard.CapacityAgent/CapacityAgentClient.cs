@@ -23,7 +23,7 @@ internal sealed class CapacityAgentClient
     /// <summary>
     /// 带有代理客户端类型上下文的日志记录器，用于记录连接、认证、调度和结果回传状态。
     /// </summary>
-    private static readonly Serilog.ILogger Logger = Log.ForContext<CapacityAgentClient>();
+    private readonly Serilog.ILogger Logger = Log.ForContext<CapacityAgentClient>();
     /// <summary>
     /// 服务端基础地址，用于构造认证接口和 SignalR Hub 地址。
     /// </summary>
@@ -53,7 +53,7 @@ internal sealed class CapacityAgentClient
     /// </summary>
     private readonly CapacityAgentOptions _options;
     /// <summary>
-    /// 用于调用服务端认证接口的 HTTP 客户端，基础地址为服务端地址，请求超时为三十秒。
+    /// 用于调用服务端认证接口的 HTTP 客户端，基础地址及请求超时由连接配置控制。
     /// </summary>
     private readonly HttpClient _httpClient;
     /// <summary>
@@ -82,6 +82,10 @@ internal sealed class CapacityAgentClient
     /// 最近一次成功注册的 SignalR 连接，用于任务进度和结果回传；初始状态、重连中或连接关闭时为空。
     /// </summary>
     private HubConnection? _registeredConnection;
+    /// <summary>连接关闭或业务上报失败时唤醒连接循环，由该循环统一重连。</summary>
+    private readonly SemaphoreSlim _connectionChanged = new(0);
+    /// <summary>所有通信调用同时响应代理退出，避免关闭时继续等待网络确认。</summary>
+    private CancellationToken _shutdownToken;
     private readonly CapacityAgentResultStore _resultStore;
     private readonly CapacityAgentJsonHistory _jsonHistory;
     private readonly CapacityAgentLogOutbox _logOutbox;
@@ -136,24 +140,14 @@ internal sealed class CapacityAgentClient
         Logger.Information("本地输入输出 JSON 目录：{HistoryDirectory}，保留最近 {RetentionLimit} 个任务", _jsonHistory.DirectoryPath, CapacityAgentJsonHistory.RetentionLimit);
         foreach (var completion in _resultStore.Load()) _pendingCompletions[completion.JobId] = completion;
         Logger.Information("本地待回传结果目录：{ResultDirectory}，已恢复 {ResultCount} 项结果", _resultStore.DirectoryPath, _pendingCompletions.Count);
-        _httpClient = new HttpClient { BaseAddress = serverUri, Timeout = TimeSpan.FromSeconds(30) };
+        _httpClient = new HttpClient { BaseAddress = serverUri, Timeout = TimeSpan.FromSeconds(options.ConnectionTimeoutSeconds) };
     }
 
-    /// <summary>在一个循环中连接、注册、补发结果及上报状态，连接失败后等待五秒重试。</summary>
+    /// <summary>统一负责连接、注册及状态监控；结果和日志由独立补传循环处理。</summary>
     public async Task RunAsync(CancellationToken cancellationToken)
     {
-        await using var connection = new HubConnectionBuilder()
-            .WithUrl(new Uri(_serverUri, "hubs/capacity-agent"), options =>
-                options.AccessTokenProvider = () => EnsureTokenAsync(cancellationToken))
-            .Build();
-        connection.On<CapacitySolveCommand>("Solve", command => StartJobAsync(command, connection, cancellationToken));
-        connection.On<string>("CancelJob", jobId =>
-        {
-            if (_activeJobs.TryGetValue(jobId, out var job)) job.Cancel();
-            return Task.CompletedTask;
-        });
-
-        using var pumpStop = new CancellationTokenSource();
+        _shutdownToken = cancellationToken;
+        using var pumpStop = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var logPump = PumpLogsAsync(pumpStop.Token);
         try
         {
@@ -161,28 +155,16 @@ internal sealed class CapacityAgentClient
             {
                 try
                 {
-                    if (connection.State == HubConnectionState.Disconnected)
-                    {
-                        _registeredConnection = null;
-                        Logger.Information("正在连接 {ServerUri}", _serverUri);
-                        await connection.StartAsync(cancellationToken);
-                    }
-                    if (_registeredConnection is null)
-                    {
-                        await RegisterAsync(connection, cancellationToken);
-                        Logger.Information("CapacityAgent 已注册：{AgentName} ({AgentId})", _agentName, _agentId);
-                    }
-
-                    await FlushCompletionsAsync();
-                    await TryReportStatusAsync(cancellationToken);
-                    await Task.Delay(TimeSpan.FromSeconds(_options.StatusReportIntervalSeconds), cancellationToken);
+                    await RunConnectionAsync(cancellationToken);
                 }
                 catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
                 {
-                    _registeredConnection = null;
-                    Logger.Warning(exception, "连接或注册失败：{Reason}；将在五秒后重试", exception.Message);
-                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken);
+                    Logger.Warning(exception, "CapacityAgent 连接、注册或状态上报失败：{Reason}", exception.Message);
                 }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                Logger.Information("将在 {RetrySeconds} 秒后重新连接 {ServerUri}", _options.ReconnectIntervalSeconds, _serverUri);
+                await Task.Delay(TimeSpan.FromSeconds(_options.ReconnectIntervalSeconds), cancellationToken);
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -191,8 +173,8 @@ internal sealed class CapacityAgentClient
         }
         finally
         {
-            _registeredConnection = null;
-            // 同一进程内需要等待取消生效，确保求解器退出后才结束 Agent。
+            Volatile.Write(ref _registeredConnection, null);
+            // 同一进程内需要等待取消生效，确保求解器退出后才结束代理。
             Task[] running;
             lock (_jobLock) running = _activeJobs.Values.Select(job => job.Completion).ToArray();
             await Task.WhenAll(running);
@@ -200,6 +182,91 @@ internal sealed class CapacityAgentClient
             await logPump;
         }
     }
+
+    /// <summary>每次恢复都创建新连接，隔离旧连接尚未结束的回调和调用。</summary>
+    private async Task RunConnectionAsync(CancellationToken cancellationToken)
+    {
+        while (_connectionChanged.Wait(0)) { }
+        using var startTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        await using var connection = new HubConnectionBuilder()
+            .WithUrl(new Uri(_serverUri, "hubs/capacity-agent"), options =>
+                options.AccessTokenProvider = () => EnsureTokenAsync(startTimeout.Token))
+            .Build();
+        string? connectionId = null;
+        var stopping = 0;
+        connection.Closed += exception =>
+        {
+            if (!cancellationToken.IsCancellationRequested && Volatile.Read(ref stopping) == 0)
+            {
+                Logger.Warning(exception, "CapacityAgent 连接已断开：{ServerUri}，连接 ID {ConnectionId}，原因：{Reason}",
+                    _serverUri, connectionId, exception?.Message ?? "服务端关闭了连接");
+                Interlocked.CompareExchange(ref _registeredConnection, null, connection);
+                _connectionChanged.Release();
+            }
+            return Task.CompletedTask;
+        };
+        connection.On<CapacitySolveCommand>("Solve", command => StartJobAsync(command, connection, cancellationToken));
+        connection.On<string>("CancelJob", jobId =>
+        {
+            if (_activeJobs.TryGetValue(jobId, out var job)) job.Cancel();
+            return Task.CompletedTask;
+        });
+
+        try
+        {
+            Logger.Information("正在连接 {ServerUri}", _serverUri);
+            startTimeout.CancelAfter(TimeSpan.FromSeconds(_options.ConnectionTimeoutSeconds));
+            try { await connection.StartAsync(startTimeout.Token); }
+            catch (OperationCanceledException exception) when (startTimeout.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                throw new TimeoutException($"连接服务端超过 {_options.ConnectionTimeoutSeconds} 秒。", exception);
+            }
+            // 后续传输的令牌刷新仍响应退出，但不再受首次建连计时器影响。
+            startTimeout.CancelAfter(Timeout.InfiniteTimeSpan);
+            connectionId = connection.ConnectionId;
+            await RegisterAsync(connection, cancellationToken);
+            Logger.Information("CapacityAgent 已注册：{AgentName} ({AgentId})，连接 ID {ConnectionId}，运行中任务 {ActiveCount}，待确认结果 {PendingCount}",
+                _agentName, _agentId, connectionId, _activeJobs.Count, _pendingCompletions.Count);
+
+            while (ReferenceEquals(Volatile.Read(ref _registeredConnection), connection) && connection.State == HubConnectionState.Connected)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await ReportStatusAsync(connection, cancellationToken);
+                await _connectionChanged.WaitAsync(TimeSpan.FromSeconds(_options.StatusReportIntervalSeconds), cancellationToken);
+            }
+        }
+        finally
+        {
+            // 主动关闭不再重复记录断线警告；真实断线的延迟通知仍应保留原因。
+            if (connection.State != HubConnectionState.Disconnected) Interlocked.Exchange(ref stopping, 1);
+            Interlocked.CompareExchange(ref _registeredConnection, null, connection);
+        }
+    }
+
+    /// <summary>通信失败只使当前连接失效，旧连接的延迟回调不能影响新连接。</summary>
+    private void RequestReconnect(HubConnection connection, Exception exception, string operation)
+    {
+        if (_shutdownToken.IsCancellationRequested ||
+            !ReferenceEquals(Interlocked.CompareExchange(ref _registeredConnection, null, connection), connection)) return;
+        Logger.Warning(exception, "{Operation}失败，准备重新连接：{Reason}", operation, exception.Message);
+        _connectionChanged.Release();
+    }
+
+    /// <summary>所有 Hub 调用均有独立超时，并同时响应任务取消和代理退出。</summary>
+    private async Task<T> InvokeAsync<T>(HubConnection connection, string method, object argument, CancellationToken cancellationToken = default)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _shutdownToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(_options.HubInvocationTimeoutSeconds));
+        try { return await connection.InvokeCoreAsync<T>(method, [argument], timeout.Token); }
+        catch (OperationCanceledException exception) when (timeout.IsCancellationRequested &&
+            !cancellationToken.IsCancellationRequested && !_shutdownToken.IsCancellationRequested)
+        {
+            throw new TimeoutException($"调用 {method} 超过 {_options.HubInvocationTimeoutSeconds} 秒未收到服务端确认。", exception);
+        }
+    }
+
+    private Task InvokeAsync(HubConnection connection, string method, object argument, CancellationToken cancellationToken = default) =>
+        InvokeAsync<object?>(connection, method, argument, cancellationToken);
 
     /// <summary>检查重复任务和并发上限，通过后直接启动任务；满载时记录失败结果等待回传。</summary>
     private async Task StartJobAsync(CapacitySolveCommand command, HubConnection connection, CancellationToken shutdown)
@@ -232,9 +299,7 @@ internal sealed class CapacityAgentClient
         {
             try
             {
-                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-                timeout.CancelAfter(TimeSpan.FromSeconds(15));
-                var canExecute = await connection.InvokeAsync<bool>("AcknowledgeJob", command.JobId, timeout.Token);
+                var canExecute = await InvokeAsync<bool>(connection, "AcknowledgeJob", command.JobId, shutdown);
                 if (!canExecute && job is not null) job.Cancel();
             }
             catch (Microsoft.AspNetCore.SignalR.HubException exception)
@@ -244,8 +309,8 @@ internal sealed class CapacityAgentClient
             }
             catch (Exception exception)
             {
-                // The receipt itself may have been lost. Keep the accepted task;
-                // registration and progress will confirm it again after reconnect.
+                // 接收确认本身可能丢失，因此保留已接收的任务；
+                // 重连后通过注册和进度上报再次确认。
                 if (shutdown.IsCancellationRequested) job?.Cancel();
                 else Logger.Warning(exception, "任务 {JobId} 接收确认暂未送达，将在重连后核对", command.JobId);
             }
@@ -269,12 +334,17 @@ internal sealed class CapacityAgentClient
         var completion = new CapacitySolveJobCompletion { JobId = command.JobId };
         try
         {
-            Logger.Information("开始求解，求解器 {SolverId}，CPU {CpuCoreCount} 核、内存 {MemoryLimitMb} MB",
-                command.ModelId, job.Resources.CpuCoreCount, job.Resources.MemoryLimitBytes / (1024L * 1024L));
+            var solverOptions = _options.GetSolverOptions(command.ModelId);
+            Logger.Information("开始求解，求解器 {SolverId}，CPU {CpuCoreCount} 核、内存 {MemoryLimitMb} MB，GapTolerance {GapTolerance:P2}",
+                command.ModelId, job.Resources.CpuCoreCount, job.Resources.MemoryLimitBytes / (1024L * 1024L), solverOptions.GapTolerance);
             await TryReportStatusAsync(job.Token);
             RecordLog(command.JobId, $"开始求解：{command.ModelId}");
             var result = await _solverExecutor.SolveAsync(command,
-                new CapacitySolverExecutionContext(command.JobId, job.Resources) { Log = line => RecordLog(command.JobId, line) },
+                new CapacitySolverExecutionContext(command.JobId, job.Resources)
+                {
+                    GapTolerance = solverOptions.GapTolerance,
+                    Log = line => RecordLog(command.JobId, line)
+                },
                 (percent, message) => ReportProgressAsync(command.JobId, percent, message, job.Token), job.Token);
             completion.Result = JsonSerializer.SerializeToElement(result, JsonOptions);
             completion.Success = true;
@@ -329,7 +399,7 @@ internal sealed class CapacityAgentClient
         if (!await _logLock.WaitAsync(0)) return;
         try
         {
-            var connection = _registeredConnection;
+            var connection = Volatile.Read(ref _registeredConnection);
             if (connection?.State != HubConnectionState.Connected) return;
             foreach (var jobId in _logOutbox.JobIds)
                 for (var batchNumber = 0; batchNumber < 32; batchNumber++)
@@ -338,14 +408,16 @@ internal sealed class CapacityAgentClient
                     if (batch.Entries.Count == 0) break;
                     try
                     {
-                        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                        var acknowledged = await connection.InvokeAsync<long?>("AppendLogs", batch, timeout.Token);
+                        var acknowledged = await InvokeAsync<long?>(connection, "AppendLogs", batch);
                         if (acknowledged == null) { _logOutbox.Forget(jobId); break; }
                         _logOutbox.Acknowledge(jobId, acknowledged.Value);
                     }
+                    catch (OperationCanceledException) when (_shutdownToken.IsCancellationRequested) { return; }
                     catch (Exception exception)
                     {
-                        Logger.Debug(exception, "任务 {JobId} 日志等待重传", jobId);
+                        Logger.Warning(exception, "任务 {JobId} 日志尚未确认，保留队列等待重传", jobId);
+                        if (exception is TimeoutException || connection.State != HubConnectionState.Connected)
+                            RequestReconnect(connection, exception, "日志回传");
                         return;
                     }
                 }
@@ -359,8 +431,9 @@ internal sealed class CapacityAgentClient
         Logger.Information("任务 {JobId} 进度 {Percent}%：{ProgressMessage}", jobId, percent, message);
         try
         {
-            var connection = _registeredConnection ?? throw new InvalidOperationException("CapacityAgent 正在重连。");
-            await connection.InvokeAsync("ReportProgress", new CapacitySolveJobProgress
+            var connection = Volatile.Read(ref _registeredConnection);
+            if (connection is null) return;
+            await InvokeAsync(connection, "ReportProgress", new CapacitySolveJobProgress
             {
                 JobId = jobId,
                 Percent = percent,
@@ -374,11 +447,11 @@ internal sealed class CapacityAgentClient
     }
 
     /// <summary>
-    /// 向服务端注册代理身份、求解器、未完成任务、资源状态和访问策略，注册成功后补发待确认结果。
+    /// 向服务端注册代理身份、求解器、未完成任务、资源状态和访问策略，成功后允许补传循环发送结果。
     /// </summary>
     private async Task RegisterAsync(HubConnection connection, CancellationToken cancellationToken)
     {
-        await connection.InvokeAsync(
+        await InvokeAsync(connection,
             "RegisterAgent",
             new CapacityAgentRegistration
             {
@@ -390,8 +463,8 @@ internal sealed class CapacityAgentClient
                 AccessPolicy = CreateAccessPolicy()
             },
             cancellationToken);
-        _registeredConnection = connection;
-        await FlushCompletionsAsync();
+        if (connection.State != HubConnectionState.Connected) throw new IOException("注册完成前连接已断开。");
+        Volatile.Write(ref _registeredConnection, connection);
     }
 
     /// <summary>
@@ -412,23 +485,25 @@ internal sealed class CapacityAgentClient
     }
 
     /// <summary>
-    /// 在连接可用时上报资源状态；记录非取消异常，避免临时通信故障中断代理运行。
+    /// 任务侧尽力上报状态；失败时通知连接循环恢复，求解任务继续运行。
     /// </summary>
     private async Task TryReportStatusAsync(CancellationToken cancellationToken)
     {
+        var connection = Volatile.Read(ref _registeredConnection);
+        if (connection is null) return;
         try
         {
-            var connection = _registeredConnection;
-            if (connection?.State == HubConnectionState.Connected)
-            {
-                await connection.InvokeAsync("ReportStatus", _resources.CreateStatus(_options, _activeJobs.Values.Select(job => job.Resources)), cancellationToken);
-            }
+            await ReportStatusAsync(connection, cancellationToken);
         }
         catch (Exception exception) when (!cancellationToken.IsCancellationRequested)
         {
-            Logger.Debug(exception, "上报 CapacityAgent 资源状态失败");
+            RequestReconnect(connection, exception, "资源状态上报");
         }
     }
+
+    /// <summary>连接监控使用严格上报；异常交给唯一的连接循环，关闭旧连接后重新注册。</summary>
+    private Task ReportStatusAsync(HubConnection connection, CancellationToken cancellationToken) =>
+        InvokeAsync(connection, "ReportStatus", _resources.CreateStatus(_options, _activeJobs.Values.Select(job => job.Resources)), cancellationToken);
 
     /// <summary>
     /// 以代理配置补齐未指定的任务资源，并限制请求上限，保证至少一个 CPU 核和 256 MiB 内存。
@@ -468,29 +543,31 @@ internal sealed class CapacityAgentClient
         catch (Exception exception) { Logger.Warning(exception, "任务 {JobId} 的 JSON 归档失败，请检查 {HistoryDirectory}", jobId, _jsonHistory.DirectoryPath); }
     }
 
-    /// <summary>先确保结果落盘，再等待 Service 确认，成功后删除文件和缓存。</summary>
+    /// <summary>先确保结果落盘，再等待服务端确认，成功后删除文件和缓存。</summary>
     private async Task FlushCompletionsAsync()
     {
         if (!await _completionLock.WaitAsync(0)) return;
         try
         {
-            var connection = _registeredConnection;
+            var connection = Volatile.Read(ref _registeredConnection);
             if (connection?.State != HubConnectionState.Connected) return;
             foreach (var completion in _pendingCompletions.Values)
             {
                 try
                 {
-                    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                     if (_logOutbox.HasPending(completion.JobId)) continue;
                     _resultStore.Save(completion);
-                    await connection.InvokeAsync("CompleteJob", completion, timeout.Token);
+                    await InvokeAsync(connection, "CompleteJob", completion);
                     _resultStore.Delete(completion.JobId);
                     _logOutbox.Forget(completion.JobId);
                     _pendingCompletions.TryRemove(completion.JobId, out _);
                 }
+                catch (OperationCanceledException) when (_shutdownToken.IsCancellationRequested) { return; }
                 catch (Exception exception)
                 {
                     Logger.Warning(exception, "任务 {JobId} 结果尚未确认，将在连接恢复后继续回传", completion.JobId);
+                    if (exception is TimeoutException || connection.State != HubConnectionState.Connected)
+                        RequestReconnect(connection, exception, "结果回传");
                     break;
                 }
             }
@@ -621,7 +698,7 @@ internal sealed class CapacityAgentClient
         /// 任务取消令牌源是否已进入释放状态，默认关闭，在实例锁内更新并用于阻止释放后的取消操作。
         /// </summary>
         private bool _disposed;
-        /// <summary>任务清理完成信号，Agent 退出时等待所有任务释放求解器。</summary>
+        /// <summary>任务清理完成信号，代理退出时等待所有任务释放求解器。</summary>
         private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         /// <summary>表示求解器已完成执行及清理的任务。</summary>
         public Task Completion => _completion.Task;

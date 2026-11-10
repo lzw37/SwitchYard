@@ -192,6 +192,7 @@ public sealed class CapacitySolveJob
     public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
     public string? Error { get; set; }
+    public List<string> Warnings { get; set; } = new();
     public JsonElement? Result { get; set; }
     public string? PresetId { get; set; }
     public string? PresetName { get; set; }

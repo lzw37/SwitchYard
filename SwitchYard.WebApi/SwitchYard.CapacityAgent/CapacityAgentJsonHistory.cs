@@ -5,7 +5,7 @@ using SwitchYard.Capacity;
 
 namespace SwitchYard.CapacityAgent;
 
-/// <summary>Bounded diagnostic history; independent of the durable delivery outbox.</summary>
+/// <summary>保留数量有限的诊断历史记录，独立于持久化的待回传队列。</summary>
 internal sealed class CapacityAgentJsonHistory
 {
     public const int RetentionLimit = 100;
@@ -50,7 +50,7 @@ internal sealed class CapacityAgentJsonHistory
         lock (_gate)
         {
             var path = TaskPath(command.JobId);
-            // Replayed terminal commands must not overwrite the original result.
+            // 重复收到已结束任务的指令时，保留最初的求解结果。
             if (File.Exists(Path.Combine(path, "output.json"))) return;
             Directory.CreateDirectory(path);
             var now = NextTimestamp();
@@ -58,8 +58,8 @@ internal sealed class CapacityAgentJsonHistory
             {
                 JobId = command.JobId, ModelId = command.ModelId, SubmittedAt = command.SubmittedAt, ReceivedAt = now
             };
-            // An older active task may have aged out; restore its input together
-            // with the output so the newest completed record is still a pair.
+            // 较早启动且仍在运行的任务可能已被历史记录清理；保存输出时一并恢复输入，
+            // 确保最新完成的任务仍具有成对的输入和输出记录。
             if (!File.Exists(Path.Combine(path, "input.json"))) Write(path, "input.json", command.Input);
             entry.UpdatedAt = now; entry.CompletedAt = now;
             entry.Success = completion.Success; entry.Cancelled = completion.Cancelled; entry.Error = completion.Error;

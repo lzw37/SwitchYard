@@ -37,19 +37,21 @@ public sealed partial class SaturatedOperationPlanService
         string? taskName = null,
         JsonElement? inputElement = null,
         StoredCapacitySolveJob? previousRun = null,
-        Action<DBConnector, OperationPlanRow>? onSaved = null)
+        Action<DBConnector, OperationPlanRow>? onSaved = null,
+        ICollection<string>? warnings = null)
     {
+        warnings ??= new List<string>();
         var result = resultElement.Deserialize<StationCapacitySolveResult>(JsonOptions)
             ?? throw new InvalidOperationException("CapacityAgent 返回的求解结果为空。");
         if (!result.HasSolution ||
             !(string.Equals(result.Status, "optimal", StringComparison.OrdinalIgnoreCase) ||
               string.Equals(result.Status, "feasible", StringComparison.OrdinalIgnoreCase)))
         {
-            throw new InvalidOperationException($"求解未得到可保存的可行解，状态：{result.Status}。");
+            warnings.Add($"求解未标记为可行解，已按返回数据保存，状态：{result.Status}。");
         }
         if (result.Trains.Count == 0 || result.Trains.All(train => train.Movements.Count == 0))
         {
-            throw new InvalidOperationException("求解结果中没有列车作业。");
+            warnings.Add("求解结果中没有列车作业，已保存返回数据及空结果计划。");
         }
 
         var db = DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName);
@@ -58,7 +60,7 @@ public sealed partial class SaturatedOperationPlanService
         try
         {
             ValidateOwner(db, context);
-            var targetPlan = WriteResultPlan(db, context, result, jobId, taskName, inputElement, previousRun);
+            var targetPlan = WriteResultPlan(db, context, result, jobId, taskName, inputElement, previousRun, warnings);
             onSaved?.Invoke(db, targetPlan);
             db.Commit();
             return targetPlan;
@@ -71,7 +73,8 @@ public sealed partial class SaturatedOperationPlanService
     }
 
     private static OperationPlanRow WriteResultPlan(DBConnector db, SaturatedPlanJobContext context,
-        StationCapacitySolveResult result, string jobId, string? taskName, JsonElement? inputElement, StoredCapacitySolveJob? previousRun)
+        StationCapacitySolveResult result, string jobId, string? taskName, JsonElement? inputElement, StoredCapacitySolveJob? previousRun,
+        ICollection<string> warnings)
     {
         // A copied project remaps plan IDs. Prefer the last saved plan reference on the job.
         var generatedPlanId = $"sat-{jobId}"[..Math.Min(31, 4 + jobId.Length)];
@@ -113,7 +116,8 @@ public sealed partial class SaturatedOperationPlanService
         var sourcePlan = source.Plan;
         var sourceTrains = source.Trains;
         var sourceMovements = source.Movements;
-        ValidateResultIdentity(result, source, inputElement);
+        try { ValidateResultIdentity(result, source, inputElement); }
+        catch (InvalidOperationException exception) { warnings.Add(exception.Message); }
 
         var trainMap = sourceTrains
             .Where(train => !string.IsNullOrWhiteSpace(train.ID))
@@ -129,7 +133,7 @@ public sealed partial class SaturatedOperationPlanService
             OperationPlanID = context.SourceOperationPlanId
         };
         var processSnapshots = source.Processes;
-        var solvedSnapshots = PrepareProcessSnapshots(db, sourceScope, result, processSnapshots);
+        var solvedSnapshots = PrepareProcessSnapshots(db, sourceScope, result, processSnapshots, warnings);
 
         var now = DateTime.Now;
         var sourceName = string.IsNullOrWhiteSpace(sourcePlan.Name)
@@ -162,7 +166,7 @@ public sealed partial class SaturatedOperationPlanService
         var resultTrainIDs = result.Trains.ToDictionary(train => train.Id, _ => SnowflakeIdGenerator.Shared.NextIdString(), StringComparer.OrdinalIgnoreCase);
         var resultMovementIDs = result.Trains.SelectMany(train => train.Movements.Select(movement => MovementKey(train.Id, movement.Id)))
             .ToDictionary(key => key, _ => SnowflakeIdGenerator.Shared.NextIdString(), StringComparer.OrdinalIgnoreCase);
-        InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap, resultTrainIDs, resultMovementIDs);
+        InsertSolvedPlan(db, context, targetPlanId, result, trainMap, movementMap, resultTrainIDs, resultMovementIDs, warnings);
         foreach (var snapshot in solvedSnapshots)
         {
             var sourceTrainID = snapshot.TrainID;
@@ -265,7 +269,7 @@ public sealed partial class SaturatedOperationPlanService
     }
 
     private static List<TrainProcessSnapshot> PrepareProcessSnapshots(DBConnector db, ProcessScope scope,
-        StationCapacitySolveResult result, IReadOnlyList<TrainProcessSnapshot> snapshots)
+        StationCapacitySolveResult result, IReadOnlyList<TrainProcessSnapshot> snapshots, ICollection<string> warnings)
     {
         if (snapshots.Count == 0) return new();
         var catalog = OperationProcessController.LoadCatalog(db, scope);
@@ -275,56 +279,68 @@ public sealed partial class SaturatedOperationPlanService
         {
             if (!solvedTrains.TryGetValue(snapshot.TrainID, out var solved))
                 continue;
-            var errors = OperationProcessValidator.Validate(snapshot.Process, catalog);
-            if (errors.Count > 0) throw new InvalidOperationException("过程快照或当前站场资源无效：" + string.Join("；", errors));
-            if (solved.EventTimes is null || solved.EventTimes.Count != snapshot.Process.Events.Count)
-                throw new InvalidOperationException($"求解结果缺少列车 {snapshot.TrainID} 的完整事件时刻。");
-            OperationProcessPlanScheduler.ValidateSchedule(snapshot.Process, solved.EventTimes, snapshot.OriginSeconds);
-            var resources = OperationProcessPlanScheduler.ResolveResources(snapshot.Process, catalog);
-            var movements = solved.Movements.ToDictionary(movement => movement.Id, StringComparer.Ordinal);
-            if (snapshot.ActivityMovementMap.Count != snapshot.Process.Activities.Count ||
-                movements.Count != snapshot.Process.Activities.Count ||
-                snapshot.ActivityMovementMap.Values.Distinct(StringComparer.Ordinal).Count() != snapshot.Process.Activities.Count)
-                throw new InvalidOperationException($"列车 {snapshot.TrainID} 的过程活动映射不完整。");
-            var locationsByEvent = OperationProcessResourceLocations.StandaloneEvents(snapshot.Process, catalog);
-            var anchorDomains = snapshot.Process.Anchors.ToDictionary(a => a.Id, a => a.RouteIDs.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
-            var selectedRoutes = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var activity in snapshot.Process.Activities)
-            {
-                if (!snapshot.ActivityMovementMap.TryGetValue(activity.Id, out var movementId) ||
-                    !movements.TryGetValue(movementId, out var movement))
-                    throw new InvalidOperationException($"求解结果缺少活动 {activity.Id} 对应的移动。");
-                if (!double.IsFinite(movement.StartSeconds) || !double.IsFinite(movement.EndSeconds) ||
-                    Math.Abs(movement.StartSeconds - solved.EventTimes[activity.StartEvent]) > 0.0000001 ||
-                    Math.Abs(movement.EndSeconds - solved.EventTimes[activity.EndEvent]) > 0.0000001)
-                    throw new InvalidOperationException($"求解结果的活动 {activity.Id} 端点时刻与事件图不一致。");
-                if (!resources[activity.Id].RouteIDs.Contains(movement.RouteId, StringComparer.Ordinal))
-                    throw new InvalidOperationException($"求解结果的活动 {activity.Id} 进路不符合原约束。");
-                var resourceId = movement.RouteId;
-                selectedRoutes[activity.Id] = resourceId;
-                foreach (var anchor in snapshot.Process.Anchors.Where(a => a.DwellingActivityID == activity.Id))
-                    anchorDomains[anchor.Id].IntersectWith([resourceId]);
-                Intersect(activity.StartEvent, OperationProcessResourceLocations.Get(snapshot.Process, catalog, activity, resourceId, true));
-                Intersect(activity.EndEvent, OperationProcessResourceLocations.Get(snapshot.Process, catalog, activity, resourceId, false));
-            }
-            if (!OperationProcessResourceLocations.Compatible(locationsByEvent, anchorDomains))
-                throw new InvalidOperationException($"求解结果中同一锚没有一致的地点（停留进路）。");
+            // 先保留实际返回的事件和选路结果，业务校验只产生提示，不阻断计划落库。
             var copy = JsonSerializer.Deserialize<TrainProcessSnapshot>(
                 JsonSerializer.Serialize(snapshot, TrainProcessSnapshotStore.JsonOptions), TrainProcessSnapshotStore.JsonOptions)!;
-            copy.EventTimes = new Dictionary<string, double>(solved.EventTimes, StringComparer.Ordinal);
-            copy.SelectedRouteIDs = selectedRoutes;
-            copies.Add(copy);
-
-            void Intersect(string eventId, List<string> locations)
+            var movements = solved.Movements.ToDictionary(movement => movement.Id, StringComparer.Ordinal);
+            copy.EventTimes = new Dictionary<string, double>(solved.EventTimes ?? new(), StringComparer.Ordinal);
+            copy.ActivityMovementMap = snapshot.ActivityMovementMap.Where(pair => movements.ContainsKey(pair.Value))
+                .ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
+            copy.SelectedRouteIDs = copy.ActivityMovementMap.ToDictionary(pair => pair.Key,
+                pair => movements[pair.Value].RouteId, StringComparer.Ordinal);
+            try { ValidateSolvedSnapshot(copy, solved, movements, catalog); }
+            catch (Exception exception) when (exception is InvalidOperationException or ArgumentException or KeyNotFoundException)
             {
-                if (snapshot.Process.Activities.Sum(a => (a.StartEvent == eventId ? 1 : 0) + (a.EndEvent == eventId ? 1 : 0)) > 1)
-                    locations = locations.Where(OperationProcessResourceLocations.HasNode).ToList();
-                if (locationsByEvent.TryGetValue(eventId, out var known)) known.IntersectWith(locations);
-                else locationsByEvent[eventId] = known = locations.ToHashSet(StringComparer.Ordinal);
-                if (known.Count == 0) throw new InvalidOperationException($"求解结果在共享事件 {eventId} 处没有一致的地点或锚。");
+                warnings.Add($"列车 {snapshot.TrainID}：{exception.Message}");
             }
+            copies.Add(copy);
         }
         return copies;
+    }
+
+    private static void ValidateSolvedSnapshot(TrainProcessSnapshot snapshot, StationCapacityTrainResult solved,
+        IReadOnlyDictionary<string, StationCapacityMovementResult> movements, ProcessCatalog catalog)
+    {
+        var errors = OperationProcessValidator.Validate(snapshot.Process, catalog);
+        if (errors.Count > 0) throw new InvalidOperationException("过程快照或当前站场资源无效：" + string.Join("；", errors));
+        if (solved.EventTimes is null || solved.EventTimes.Count != snapshot.Process.Events.Count)
+            throw new InvalidOperationException($"求解结果缺少列车 {snapshot.TrainID} 的完整事件时刻。");
+        OperationProcessPlanScheduler.ValidateSchedule(snapshot.Process, solved.EventTimes, snapshot.OriginSeconds);
+        var resources = OperationProcessPlanScheduler.ResolveResources(snapshot.Process, catalog);
+        if (snapshot.ActivityMovementMap.Count != snapshot.Process.Activities.Count ||
+            movements.Count != snapshot.Process.Activities.Count ||
+            snapshot.ActivityMovementMap.Values.Distinct(StringComparer.Ordinal).Count() != snapshot.Process.Activities.Count)
+            throw new InvalidOperationException($"列车 {snapshot.TrainID} 的过程活动映射不完整。");
+        var locationsByEvent = OperationProcessResourceLocations.StandaloneEvents(snapshot.Process, catalog);
+        var anchorDomains = snapshot.Process.Anchors.ToDictionary(a => a.Id, a => a.RouteIDs.ToHashSet(StringComparer.Ordinal), StringComparer.Ordinal);
+        foreach (var activity in snapshot.Process.Activities)
+        {
+            if (!snapshot.ActivityMovementMap.TryGetValue(activity.Id, out var movementId) ||
+                !movements.TryGetValue(movementId, out var movement))
+                throw new InvalidOperationException($"求解结果缺少活动 {activity.Id} 对应的移动。");
+            if (!double.IsFinite(movement.StartSeconds) || !double.IsFinite(movement.EndSeconds) ||
+                Math.Abs(movement.StartSeconds - solved.EventTimes[activity.StartEvent]) > 0.0000001 ||
+                Math.Abs(movement.EndSeconds - solved.EventTimes[activity.EndEvent]) > 0.0000001)
+                throw new InvalidOperationException($"求解结果的活动 {activity.Id} 端点时刻与事件图不一致。");
+            if (!resources[activity.Id].RouteIDs.Contains(movement.RouteId, StringComparer.Ordinal))
+                throw new InvalidOperationException($"求解结果的活动 {activity.Id} 进路不符合原约束。");
+            var resourceId = movement.RouteId;
+            foreach (var anchor in snapshot.Process.Anchors.Where(a => a.DwellingActivityID == activity.Id))
+                anchorDomains[anchor.Id].IntersectWith([resourceId]);
+            Intersect(activity.StartEvent, OperationProcessResourceLocations.Get(snapshot.Process, catalog, activity, resourceId, true));
+            Intersect(activity.EndEvent, OperationProcessResourceLocations.Get(snapshot.Process, catalog, activity, resourceId, false));
+        }
+        if (!OperationProcessResourceLocations.Compatible(locationsByEvent, anchorDomains))
+            throw new InvalidOperationException($"求解结果中同一锚没有一致的地点（停留进路）。");
+
+        void Intersect(string eventId, List<string> locations)
+        {
+            if (snapshot.Process.Activities.Sum(a => (a.StartEvent == eventId ? 1 : 0) + (a.EndEvent == eventId ? 1 : 0)) > 1)
+                locations = locations.Where(OperationProcessResourceLocations.HasNode).ToList();
+            if (locationsByEvent.TryGetValue(eventId, out var known)) known.IntersectWith(locations);
+            else locationsByEvent[eventId] = known = locations.ToHashSet(StringComparer.Ordinal);
+            if (known.Count == 0) throw new InvalidOperationException($"求解结果在共享事件 {eventId} 处没有一致的地点或锚。");
+        }
     }
 
     private static void InsertSolvedPlan(
@@ -335,7 +351,8 @@ public sealed partial class SaturatedOperationPlanService
         IReadOnlyDictionary<string, TrainRow> trainMap,
         IReadOnlyDictionary<string, MovementRow> movementMap,
         IReadOnlyDictionary<string, string> resultTrainIDs,
-        IReadOnlyDictionary<string, string> resultMovementIDs)
+        IReadOnlyDictionary<string, string> resultMovementIDs,
+        ICollection<string> warnings)
     {
         var occupations = new MovementCellOccupationStore(db, context.InstanceId, context.StationSchemeId, context.SourceOperationPlanId);
         foreach (var solvedTrain in result.Trains)
@@ -385,8 +402,8 @@ public sealed partial class SaturatedOperationPlanService
                         Name = sourceMovement.Name,
                         RouteIDList = sourceMovement.RouteIDList,
                         MinDuration = sourceMovement.MinDuration,
-                        EarliestStartTime = FormatTime(solvedMovement.StartSeconds, solvedMovement.StartTime),
-                        LatestEndTime = FormatTime(solvedMovement.EndSeconds, solvedMovement.EndTime),
+                        EarliestStartTime = FormatTime(solvedMovement.StartSeconds, solvedMovement.StartTime, warnings),
+                        LatestEndTime = FormatTime(solvedMovement.EndSeconds, solvedMovement.EndTime, warnings),
                         StartNodeID = sourceMovement.StartNodeID,
                         EndNodeID = sourceMovement.EndNodeID,
                         Route = solvedMovement.RouteId,
@@ -445,11 +462,20 @@ public sealed partial class SaturatedOperationPlanService
 
     private static string MovementKey(string trainId, string movementId) => $"{trainId}\u001f{movementId}";
 
-    private static string FormatTime(double seconds, string? formatted)
+    private static string FormatTime(double seconds, string? formatted, ICollection<string> warnings)
     {
-        if (!double.IsFinite(seconds) || seconds < 0 || seconds > OperationProcessPlanScheduler.MaximumHorizonSeconds)
-            throw new InvalidOperationException("求解结果的移动时刻无效或超出七天范围。");
-        return OperationProcessPlanScheduler.FormatTime(seconds);
+        if (!double.IsFinite(seconds))
+        {
+            warnings.Add("求解结果的移动时刻无效，已保留代理返回的显示时间。");
+            return formatted ?? string.Empty;
+        }
+        if (seconds < 0 || seconds > OperationProcessPlanScheduler.MaximumHorizonSeconds)
+            warnings.Add("求解结果的移动时刻超出零至七天范围，已按返回值保存。");
+        // 使用带符号的日期前缀保留负时刻和超出七天的结果，不裁剪代理返回的数据。
+        var rounded = Math.Round(seconds, 7);
+        var day = Math.Floor(rounded / 86_400);
+        var clock = OperationProcessPlanScheduler.FormatTime(rounded - day * 86_400);
+        return day == 0 ? clock : $"D{day:+0;-0} {clock}";
     }
 
     private static string Trim(string value, int maxLength)

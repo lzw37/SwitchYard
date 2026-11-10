@@ -24,12 +24,25 @@ internal sealed class InProcessCapacitySolverExecutor(CapacitySolverRegistry reg
     }
 }
 
-// Each task owns its native stdout/stderr; concurrent solvers cannot mix their logs.
-internal sealed class CapacitySolverProcessExecutor(string solverBackend) : ICapacitySolverExecutor
+// 每个任务独占原生求解器的标准输出和标准错误流，避免并发求解时日志相互混杂。
+internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
 {
-    private readonly string _solverBackend = CapacitySolverBackend.Normalize(solverBackend);
-    // Private IPC envelope: backend selection is supplied by local config, never by the Service command.
-    private sealed record WorkerRequest(CapacitySolveCommand Command, string SolverBackend);
+    private readonly Func<string, string> _backendForModel;
+
+    public CapacitySolverProcessExecutor(CapacityAgentOptions options)
+    {
+        _backendForModel = modelId => options.GetSolverOptions(modelId).SolverBackend;
+    }
+
+    /// <summary>供指定单一后端的类库调用方和独立回归测试使用。</summary>
+    public CapacitySolverProcessExecutor(string solverBackend)
+    {
+        var backend = CapacitySolverBackend.Normalize(solverBackend);
+        _backendForModel = _ => backend;
+    }
+    // 进程间通信的内部请求封装：后端与间隙条件来自本地配置，不读取服务端输入中的同名字段。
+    private sealed record WorkerRequest(CapacitySolveCommand Command, string SolverBackend,
+        double GapTolerance = CapacitySolverExecutionContext.DefaultGapTolerance);
     private static readonly object WorkerGate = new();
     private static readonly Dictionary<int, Process> Workers = new();
     private static TimeSpan FinishedCpu;
@@ -92,7 +105,7 @@ internal sealed class CapacitySolverProcessExecutor(string solverBackend) : ICap
             var output = ReadAsync(process.StandardOutput, true);
             var error = ReadAsync(process.StandardError, false);
             command.Resources = context.Resources;
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new WorkerRequest(command, _solverBackend), JsonOptions));
+            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new WorkerRequest(command, _backendForModel(command.ModelId), context.GapTolerance), JsonOptions));
             process.StandardInput.Close();
             await process.WaitForExitAsync();
             await Task.WhenAll(output, error);
@@ -112,7 +125,7 @@ internal sealed class CapacitySolverProcessExecutor(string solverBackend) : ICap
         }
     }
 
-    // Private worker mode receives one command over stdin and never logs into the interactive Agent.
+    // 内部工作进程模式通过标准输入接收一条指令，不执行代理的交互式登录流程。
     public static async Task<int> RunWorkerAsync(string resultPath, int? parentId = null)
     {
         Console.InputEncoding = Encoding.UTF8; Console.OutputEncoding = Encoding.UTF8;
@@ -127,7 +140,7 @@ internal sealed class CapacitySolverProcessExecutor(string solverBackend) : ICap
             var command = request.Command ?? throw new InvalidOperationException("求解指令为空。");
             completion.JobId = command.JobId;
             var result = await new InProcessCapacitySolverExecutor(new(request.SolverBackend)).SolveAsync(command,
-                new(command.JobId, command.Resources) { Log = Console.WriteLine },
+                new(command.JobId, command.Resources) { GapTolerance = request.GapTolerance, Log = Console.WriteLine },
                 (percent, message) => { Console.WriteLine(ProgressPrefix + JsonSerializer.Serialize(new CapacitySolveJobProgress { Percent = percent, Message = message }, JsonOptions)); Console.Out.Flush(); return Task.CompletedTask; }, CancellationToken.None);
             completion.Result = JsonSerializer.SerializeToElement(result, JsonOptions); completion.Success = true;
         }

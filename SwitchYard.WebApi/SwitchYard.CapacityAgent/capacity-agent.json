@@ -1,10 +1,23 @@
 {
-  "agentName": "",
+  "agentName": "new1",
   "stateDirectory": "",
-  "solverBackend": "SCIP",
+  "solvers": {
+    "station-capacity-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    },
+    "station-capacity-complex-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    },
+    "station-capacity-train-by-train-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    }
+  },
   "maxConcurrentJobs": 2,
-  "cpuCoresPerJob": 2,
-  "memoryLimitMbPerJob": 2048,
+  "cpuCoresPerJob": 12,
+  "memoryLimitMbPerJob": 20480,
   "statusReportIntervalSeconds": 2,
   "allowAllUsers": false,
   "allowedUsers": []

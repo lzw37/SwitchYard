@@ -14,7 +14,7 @@ public sealed class CapacitySolverRegistry
     }
 
     /// <summary>使用指定的 OR-Tools 后端创建默认车站能力模型。</summary>
-    public CapacitySolverRegistry(string solverBackend) : this([new MIPCapacitySolver(solverBackend)])
+    public CapacitySolverRegistry(string solverBackend) : this([new MIPCapacitySolver(solverBackend), new FastCapacitySolver(), new ComplexMIPCapacitySolver(solverBackend), new TrainByTrainMIPCapacitySolver(solverBackend)])
     {
     }
 

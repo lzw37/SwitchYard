@@ -16,7 +16,7 @@
             <el-empty v-if="!jobs.length" :description="instanceId ? t('modelSolving.empty.noJob') : t('capacityMain.placeholders.selectInstance')" :image-size="50" />
             <article v-for="row in jobs" :key="row.jobId" class="task-item" :class="{ 'is-selected': row.jobId === selectedJobId }" role="listitem">
                 <button class="task-open" type="button" :disabled="busy" :aria-pressed="row.jobId === selectedJobId" :aria-label="t('modelSolving.manager.open') + ' ' + (row.name || row.jobId)" @click="selectRow(row)">
-                    <span class="task-title"><span class="task-name" :title="row.name || row.jobId">{{ row.name || row.jobId }}</span><span class="task-percent" :title="t('modelSolving.progress.estimateHint')">{{ solveJobTiming(row, now).percentage }}%</span></span>
+                    <span class="task-title"><span class="task-name" :title="row.name || row.jobId">{{ row.name || row.jobId }}</span><el-tag class="task-status" :type="solveJobTagType(row.status)" size="small" :title="row.warnings?.join('\n') || row.progressMessage">{{ t('modelSolving.jobs.' + solveJobDisplayStatus(row)) }}</el-tag><span class="task-percent" :title="t('modelSolving.progress.estimateHint')">{{ solveJobTiming(row, now).percentage }}%</span></span>
                     <span class="task-details"><span class="task-agent" :title="row.agentName || row.agentId">{{ row.agentName || row.agentId || '—' }}</span><time class="task-time" :datetime="row.submittedAt || row.createdAt" :title="formatDate(row.submittedAt || row.createdAt, true)">{{ formatDate(row.submittedAt || row.createdAt) }}</time></span>
                 </button>
             </article>
@@ -30,7 +30,7 @@ import { onBeforeUnmount, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Refresh } from '@element-plus/icons-vue'
 import axios from '@/utils/axios'
-import { solveJobTiming, type SolveJob } from '../solveJobs'
+import { solveJobDisplayStatus, solveJobTagType, solveJobTiming, type SolveJob } from '../solveJobs'
 import { useSolveJobList } from '../useSolveJobList'
 
 const props = withDefaults(defineProps<{ instanceId: string; selectedJobId: string; busy: boolean; now: number; autoSelect?: boolean }>(), { autoSelect: true })
@@ -78,7 +78,8 @@ defineExpose({ refresh, revealJob })
 .task-open:disabled { cursor: wait; }
 .task-title, .task-details { display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%; min-width: 0; }
 .task-name, .task-agent { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.task-name { font-size: 12px; font-weight: 600; color: #3b526a; }
+.task-name { flex: 1; font-size: 12px; font-weight: 600; color: #3b526a; }
+.task-status { flex-shrink: 0; }
 .task-percent { flex-shrink: 0; font-size: 12px; font-variant-numeric: tabular-nums; color: #477baa; }
 .task-agent { color: #718298; font-size: 11px; }
 .task-time { flex-shrink: 0; color: #8492a4; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }

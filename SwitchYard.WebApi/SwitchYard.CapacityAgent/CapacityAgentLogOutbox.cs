@@ -5,7 +5,7 @@ using SwitchYard.Capacity;
 
 namespace SwitchYard.CapacityAgent;
 
-// Append locally before transmission. Replaying after restart is deduplicated by Service sequence.
+// 日志先追加到本地再发送；重启后重放时，由服务端根据序号去重。
 internal sealed class CapacityAgentLogOutbox
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -27,13 +27,13 @@ internal sealed class CapacityAgentLogOutbox
             {
                 Record? record;
                 try { record = JsonSerializer.Deserialize<Record>(line, JsonOptions); }
-                catch (JsonException) { break; } // A crash may leave only the final append incomplete.
+                catch (JsonException) { break; } // 进程崩溃可能导致最后一条追加记录写入不完整。
                 if (record == null || string.IsNullOrWhiteSpace(record.JobId) || PathFor(record.JobId) != path) throw new InvalidDataException("本地求解日志任务标识无效。");
                 if (!_jobs.TryGetValue(record.JobId, out var pending)) _jobs[record.JobId] = pending = new();
                 if (record.Entry.Sequence != pending.Sequence + 1) throw new InvalidDataException("本地求解日志序号不连续。");
                 pending.Sequence = record.Entry.Sequence; pending.Entries.Enqueue(record.Entry); valid.Add(line);
             }
-            // Restore a newline before further appends, including after a torn final write.
+            // 继续追加前补齐末尾换行符，最后一次写入中断时也执行此恢复步骤。
             var recovered = path + ".tmp";
             File.WriteAllText(recovered, string.Join("\n", valid) + (valid.Count > 0 ? "\n" : ""), new UTF8Encoding(false));
             File.Move(recovered, path, overwrite: true);

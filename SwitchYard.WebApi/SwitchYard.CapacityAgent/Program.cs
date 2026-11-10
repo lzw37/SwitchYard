@@ -1,7 +1,5 @@
 using System.Security.Cryptography;
 using System.Text;
-using Serilog;
-using Serilog.Events;
 using SwitchYard.Capacity;
 using SwitchYard.CapacityAgent;
 using SwitchYard.CapacitySolver;
@@ -13,45 +11,15 @@ if (args.Length == 3 && args[0] == "--solver-worker")
     Environment.ExitCode = await CapacitySolverProcessExecutor.RunWorkerAsync(args[1], int.Parse(args[2]));
     return;
 }
-// 代理文件日志目录，位于程序基目录的 logs 子目录。
-var logDirectory = Path.Combine(AppContext.BaseDirectory, "logs");
-// 日志配置构建器：默认记录信息级别，Microsoft 组件仅记录警告及以上，并输出到控制台。
-var loggerConfiguration = new LoggerConfiguration()
-    .MinimumLevel.Information()
-    .MinimumLevel.Override("Microsoft", LogEventLevel.Warning)
-    .Enrich.FromLogContext()
-    .WriteTo.Console(
-        outputTemplate: "{Timestamp:HH:mm:ss} [{Level:u3}] {Message:lj}{NewLine}{Exception}");
-Directory.CreateDirectory(logDirectory);
-loggerConfiguration.WriteTo.File(
-    path: Path.Combine(logDirectory, "capacity-agent-.log"),
-    rollingInterval: RollingInterval.Day,
-    outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] [{SourceContext}] {Message:lj} {Properties:j}{NewLine}{Exception}",
-    retainedFileCountLimit: 30,
-    fileSizeLimitBytes: 50 * 1024 * 1024,
-    rollOnFileSizeLimit: true,
-    shared: true,
-    flushToDiskInterval: TimeSpan.FromSeconds(1));
 
-// 将日志记录器设为全局实例，供代理和求解库共同使用。
-Log.Logger = loggerConfiguration.CreateLogger();
-
-try
+await CapacityAgentLogging.RunAsync(async () =>
 {
-    Log.Information("SwitchYard CapacityAgent 启动，日志目录：{LogDirectory}", logDirectory);
     // 优先使用 --config 指定的配置路径，未指定时读取程序基目录中的 capacity-agent.json。
     var configPath = ResolveArgumentPath(args, "--config")
         ?? Path.Combine(AppContext.BaseDirectory, "capacity-agent.json");
     // 已加载并校验的代理运行选项，包含并发上限、单任务资源配额及访问策略等设置。
     var options = CapacityAgentOptions.Load(configPath);
-    Log.Information(
-        "已加载配置 {ConfigPath}：求解器后端 {SolverBackend}，并发上限 {MaxConcurrentJobs}，每任务 CPU {CpuCoresPerJob} 核、内存 {MemoryLimitMbPerJob} MB，状态上报间隔 {StatusIntervalSeconds} 秒",
-        configPath,
-        options.SolverBackend,
-        options.MaxConcurrentJobs,
-        options.CpuCoresPerJob,
-        options.MemoryLimitMbPerJob,
-        options.StatusReportIntervalSeconds);
+    CapacityAgentLogging.LogConfigurationLoaded(configPath, options);
 
     if (args.Contains("--self-test", StringComparer.OrdinalIgnoreCase))
     {
@@ -74,20 +42,13 @@ try
     // 根据代理展示名称和登录用户名生成的稳定标识，用于向服务端注册当前代理。
     var agentId = CreateAgentId(agentName, username);
     // 创建能力求解器注册表，客户端收到任务后直接传入组装好的领域对象。
-    var solvers = new CapacitySolverRegistry(options.SolverBackend);
+    var solvers = options.CreateSolverRegistry();
 
     Console.WriteLine();
     Console.WriteLine($"Agent 名称：{agentName}");
     Console.WriteLine($"支持求解器：{string.Join(", ", solvers.Descriptors.Select(solver => solver.Name))}");
-    Console.WriteLine($"求解器后端：{options.SolverBackend}");
     Console.WriteLine($"并发上限：{options.MaxConcurrentJobs}，每任务 CPU：{options.CpuCoresPerJob} 核，内存：{options.MemoryLimitMbPerJob} MB");
-    Log.Information(
-        "Agent 初始化完成：{AgentName} ({AgentId})，服务器 {ServerUri}，用户 {Username}，求解器 {Solvers}",
-        agentName,
-        agentId,
-        serverUri,
-        username,
-        solvers.Descriptors.Select(solver => solver.Id).ToArray());
+    CapacityAgentLogging.LogAgentInitialized(agentName, agentId, serverUri, username, solvers);
 
     // 代理运行期间共享的退出信号源，按下 Ctrl+C 时取消，驱动连接、状态上报及运行中任务停止。
     using var cancellationSource = new CancellationTokenSource();
@@ -95,24 +56,14 @@ try
     {
         eventArgs.Cancel = true;
         cancellationSource.Cancel();
-        Log.Information("收到退出信号，正在停止 CapacityAgent");
+        CapacityAgentLogging.LogShutdownRequested();
     };
 
     // 负责认证、服务端通信、任务调度及资源上报的代理客户端，使用上述身份、求解器和配置运行。
     var client = new CapacityAgentClient(serverUri, username, password, agentId, agentName, solvers, options,
-        new CapacitySolverProcessExecutor(options.SolverBackend));
+        new CapacitySolverProcessExecutor(options));
     await client.RunAsync(cancellationSource.Token);
-}
-catch (Exception exception)
-{
-    Log.Fatal(exception, "CapacityAgent 因未处理异常退出");
-    Environment.ExitCode = 1;
-}
-finally
-{
-    Log.Information("CapacityAgent 已退出");
-    Log.CloseAndFlush();
-}
+});
 
 // 读取指定命令行选项后的路径并转换为绝对路径；选项缺失或值为空时返回 null。
 static string? ResolveArgumentPath(IReadOnlyList<string> arguments, string name)
