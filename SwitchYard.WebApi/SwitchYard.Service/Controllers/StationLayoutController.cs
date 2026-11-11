@@ -741,7 +741,8 @@ namespace SwitchYard.Service.Controllers
                         continue;
                     }
 
-                    settingsByType[type] = new StationRouteTimeBatchSetItem
+                    if (setting.HasOperationTime) RouteOperationTimeStore.Validate(setting.OperationTimeS);
+                    var normalized = new StationRouteTimeBatchSetItem
                     {
                         Type = type,
                         RouteIDs = setting.RouteIDs?
@@ -753,6 +754,8 @@ namespace SwitchYard.Service.Controllers
                         StartOccupationShift = setting.StartOccupationShift,
                         EndOccupationShift = setting.EndOccupationShift,
                     };
+                    if (setting.HasOperationTime) normalized.OperationTimeS = setting.OperationTimeS;
+                    settingsByType[type] = normalized;
                 }
                 if (settingsByType.Count == 0)
                 {
@@ -785,7 +788,7 @@ namespace SwitchYard.Service.Controllers
                     }
 
                     var cellIDs = BuildStationRouteTimeCellIDs(route);
-                    if (cellIDs.Count == 0)
+                    if (cellIDs.Count == 0 && !setting.HasOperationTime)
                     {
                         continue;
                     }
@@ -801,7 +804,8 @@ namespace SwitchYard.Service.Controllers
                             CellID = cellID,
                             StartOccupationShift = setting.StartOccupationShift,
                             EndOccupationShift = setting.EndOccupationShift,
-                        }).ToList(), calculationParameterSetID);
+                        }).ToList(), calculationParameterSetID,
+                        setting.HasOperationTime, setting.OperationTimeS, replaceTimes: cellIDs.Count > 0);
                     updatedRouteCount++;
                     updatedRowCount += cellIDs.Count;
                 }

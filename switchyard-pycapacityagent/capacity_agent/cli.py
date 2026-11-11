@@ -14,7 +14,7 @@ from importlib.resources import files
 from logging.handlers import BaseRotatingHandler
 from pathlib import Path
 
-from . import __version__
+from . import __version__, MODEL_ID
 from .config import AgentOptions, create_agent_id, normalize_server_url
 
 
@@ -91,9 +91,14 @@ async def run_agent(server, username, password, options, transport):
         except NotImplementedError:
             previous[sig] = signal.signal(sig, lambda *_: loop.call_soon_threadsafe(stop.set))
     try:
-        logging.info("Agent 名称：%s (%s)，求解器 %s，并发上限 %d，每任务 CPU %d 核、内存 %d MB",
-                     name, agent_id, options.solver_backend, options.max_concurrent_jobs,
+        logging.info("Agent 名称：%s (%s)，并发上限 %d，每任务 CPU %d 核、内存 %d MB",
+                     name, agent_id, options.max_concurrent_jobs,
                      options.cpu_cores_per_job, options.memory_limit_mb_per_job)
+        from .registry import descriptors
+        for model in descriptors():
+            settings = options.get_solver_options(model["id"])
+            logging.info("模型 %s (%s)：后端 %s，GapTolerance %.2f%%", model["id"], model["version"],
+                         settings.solver_backend, settings.gap_tolerance * 100)
         await CapacityAgentClient(server, username, password, agent_id, name, options, transport=transport).run(stop)
     finally:
         for sig in (signal.SIGINT, signal.SIGTERM):
@@ -112,6 +117,7 @@ def main(argv=None) -> int:
     parser.add_argument("--transport", choices=("auto", "websockets", "long-polling"), default="auto")
     parser.add_argument("--check-config", action="store_true", help="校验配置后退出")
     parser.add_argument("--solve-input", type=Path, help="离线求解原始 input.json，无需连接服务端")
+    parser.add_argument("--model", default=MODEL_ID, help="离线求解使用的模型 ID，默认 station-capacity-v1")
     parser.add_argument("--output", type=Path, help="离线求解结果路径，默认 output.json")
     args = parser.parse_args(argv)
     try:
@@ -124,11 +130,13 @@ def main(argv=None) -> int:
             return 0
         configure_logging(Path.cwd() / "logs")
         if args.solve_input:
-            from .solver import solve
+            from .registry import get_solver
             from .storage import atomic_write
+            solve = get_solver(args.model)
+            settings = options.get_solver_options(args.model)
             result = solve(json.loads(args.solve_input.read_text(encoding="utf-8-sig")), options.task_resources(None),
                            lambda percent, message: logging.info("%d%%：%s", percent, message), logging.info,
-                           solver_backend=options.solver_backend)
+                           solver_backend=settings.solver_backend, gap_tolerance=settings.gap_tolerance)
             output = args.output or Path.cwd() / "output.json"
             atomic_write(output, result)
             logging.info("求解结果：%s (%s)", output.resolve(), result["status"])

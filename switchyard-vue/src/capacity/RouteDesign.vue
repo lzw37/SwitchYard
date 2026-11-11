@@ -341,6 +341,17 @@
                                 </div>
                             </div>
 
+                            <div class="station-route-list-search">
+                                <el-input
+                                    v-model="routeFilterQuery"
+                                    clearable
+                                    size="small"
+                                    :prefix-icon="Search"
+                                    :placeholder="t('routeDesign.stationRoute.filter.nameOrId')"
+                                    :aria-label="t('routeDesign.stationRoute.filter.nameOrId')"
+                                />
+                            </div>
+
                             <div class="station-route-table-wrap">
                                 <el-table
                                     :data="filteredStationRoutes"
@@ -963,7 +974,7 @@ import PaneDivider from '@/components/ui/PaneDivider.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Aim, Check, Close, Delete, Filter, Guide, Location, MagicStick, Plus, Refresh } from '@element-plus/icons-vue'
+import { Aim, Check, Close, Delete, Filter, Guide, Location, MagicStick, Plus, Refresh, Search } from '@element-plus/icons-vue'
 import axios from '@/utils/axios'
 import { useStationSchemeSelection } from './useStationSchemeSelection'
 import StationLayoutEditor from './components/StationLayoutEditor.vue'
@@ -1183,6 +1194,8 @@ const routeForm = ref<StationRoute>({
     endNodeID: '',
 })
 const routeFilters = ref<StationRouteFilters>(createEmptyRouteFilters())
+const routeFilterQuery = ref('')
+const normalizedRouteFilterQuery = computed(() => routeFilterQuery.value.trim().toLowerCase())
 const routeEnds = ref<StationRouteEnd[]>([])
 const selectedRouteEndId = ref('')
 const selectedRouteEndSelectionIds = ref<string[]>([])
@@ -1446,7 +1459,7 @@ const autoRouteNodeOptions = computed<RouteListSelectOption[]>(() => {
     return sortRouteListOptions(Array.from(optionsById.values()))
 })
 const routeFiltersActive = computed(() => (
-    Object.values(routeFilters.value).some((values) => values.length > 0)
+    !!normalizedRouteFilterQuery.value || Object.values(routeFilters.value).some((values) => values.length > 0)
 ))
 const filteredStationRoutes = computed(() => (
     stationRoutes.value.filter((route) => routeMatchesFilters(route))
@@ -2085,6 +2098,7 @@ function getRouteFilterSelectOptions(control: RouteFilterControl): RouteListSele
 
 function clearRouteFilters() {
     routeFilters.value = createEmptyRouteFilters()
+    routeFilterQuery.value = ''
 }
 
 function clearRouteEndFilters() {
@@ -2106,6 +2120,8 @@ function routeMatchesListFilter(selectedIds: string[], routeIds: string[]): bool
 }
 
 function routeMatchesFilters(route: StationRoute): boolean {
+    const query = normalizedRouteFilterQuery.value
+    if (query && !route.id.toLowerCase().includes(query) && !route.description.toLowerCase().includes(query)) return false
     const filters = routeFilters.value
     if (!routeMatchesScalarFilter(filters.types, route.type)) return false
     if (!routeMatchesScalarFilter(filters.startNodeIds, route.startNodeID)) return false
@@ -2376,7 +2392,7 @@ function clearStationRoutes() {
     autoRouteGenerationLoading.value = false
     clearAutoRouteGenerateForm()
     routeForm.value = createEmptyStationRouteForm()
-    routeFilters.value = createEmptyRouteFilters()
+    clearRouteFilters()
     clearRouteSearchCandidates()
 }
 
@@ -4018,8 +4034,8 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     width: 100%;
-    height: calc(100dvh - 118px);
-    min-height: 420px;
+    height: 100%;
+    min-height: 0;
     border: 1px solid #d8e2ef;
     background: #ffffff;
     overflow: hidden;
@@ -4326,6 +4342,12 @@ onBeforeUnmount(() => {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.station-route-list-search {
+    flex: 0 0 auto;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--sy-border);
 }
 
 .station-route-list-actions {
@@ -5068,10 +5090,6 @@ onBeforeUnmount(() => {
 }
 
 @media (max-width: 768px) {
-    .route-design-page {
-        height: calc(100dvh - 188px);
-    }
-
     .route-design-toolbar {
         align-items: flex-start;
         flex-direction: column;

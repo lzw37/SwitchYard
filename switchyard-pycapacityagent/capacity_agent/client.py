@@ -11,12 +11,12 @@ from pathlib import Path
 
 import aiohttp
 
-from . import MODEL_DESCRIPTOR
+from .registry import descriptors
 from .config import AgentOptions, normalize_server_url
 from .executor import SolverExecutor
 from .resources import ResourceSampler
 from .signalr import HubError, SignalRConnection, describe_error
-from .storage import JsonHistory, LogOutbox, ResultStore, job_key
+from .storage import JsonHistory, LogOutbox, PendingResult, ResultStore, job_key
 
 LOGGER = logging.getLogger(__name__)
 
@@ -31,19 +31,20 @@ class ActiveJob:
 
 class CapacityAgentClient:
     def __init__(self, server: str, username: str, password: str, agent_id: str, name: str,
-                 options: AgentOptions, *, executor=None, retry_seconds: float = 5, transport: str = "auto"):
+                 options: AgentOptions, *, executor=None, retry_seconds: float | None = None, transport: str = "auto"):
         options.validate()
         self.server = normalize_server_url(server)
         self.username = username
         self.password_hash = hashlib.sha256(password.encode()).hexdigest()
         self.agent_id, self.name, self.options = agent_id, name, options
         self.resources = ResourceSampler()
-        self.executor = executor or SolverExecutor(self.resources, options.solver_backend)
+        self.executor = executor or SolverExecutor(self.resources, options)
         root = Path(options.state_directory).expanduser().resolve() if options.state_directory.strip() else Path.cwd() / "data"
         self.result_store = ResultStore(root, self.server, agent_id)
         self.history = JsonHistory(root, self.server, agent_id)
         self.logs = LogOutbox(root, self.server, agent_id)
-        self.pending = self.result_store.load()
+        self.pending = {job_id.lower(): PendingResult(self.result_store, job_id)
+                        for job_id in self.result_store.load_job_ids()}
         self.active: dict[str, ActiveJob] = {}
         self.connection = None
         self._session = None
@@ -54,7 +55,8 @@ class CapacityAgentClient:
         self._policy_logged = False
         self._token_lock = asyncio.Lock()
         self._delivery_lock = asyncio.Lock()
-        self.retry_seconds, self.transport = retry_seconds, transport
+        self.retry_seconds = options.reconnect_interval_seconds if retry_seconds is None else retry_seconds
+        self.transport = transport
         LOGGER.info("本地 JSON 目录：%s，保留最近 100 个任务", self.history.directory)
         LOGGER.info("本地结果队列：%s，已恢复 %d 项结果", self.result_store.directory, len(self.pending))
 
@@ -87,22 +89,30 @@ class CapacityAgentClient:
         ids = {key: job.command["jobId"] for key, job in self.active.items()}
         ids.update({key: completion["jobId"] for key, completion in self.pending.items()})
         policy = {"allowAllUsers": self.options.allow_all_users, "allowedUsers": self.options.allowed_users} if self._is_admin else {"allowAllUsers": False, "allowedUsers": []}
-        return {"agentId": self.agent_id, "name": self.name, "models": [MODEL_DESCRIPTOR.copy()],
+        return {"agentId": self.agent_id, "name": self.name, "models": descriptors(),
                 "activeJobIds": sorted(ids.values()), "resources": self.status(), "accessPolicy": policy}
+
+    def _create_connection(self, session):
+        # One closure cell per connection: delayed commands from an old transport
+        # must acknowledge on that transport, never on a newer loop iteration.
+        connection = SignalRConnection(session, self.server + "hubs/capacity-agent", self.ensure_token,
+            lambda method, args: self._handle(method, args, connection), transport=self.transport,
+            connection_timeout=self.options.connection_timeout_seconds,
+            invocation_timeout=self.options.hub_invocation_timeout_seconds)
+        return connection
 
     async def run(self, stop: asyncio.Event) -> None:
         self._stop = stop
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=30)) as session:
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.options.connection_timeout_seconds)) as session:
             self._session = session
             pump = asyncio.create_task(self._pump())
             try:
                 while not stop.is_set():
-                    connection = SignalRConnection(session, self.server + "hubs/capacity-agent", self.ensure_token,
-                                                   lambda method, args: self._handle(method, args, connection), transport=self.transport)
+                    connection = self._create_connection(session)
                     try:
                         LOGGER.info("正在连接 %s", self.server)
                         await self._until_stop(connection.connect())
-                        await self._until_stop(connection.invoke("RegisterAgent", self.registration()))
+                        await self._invoke(connection, "RegisterAgent", self.registration())
                         self.connection = connection
                         LOGGER.info("CapacityAgent 已注册：%s (%s)", self.name, self.agent_id)
                         while connection.connected and not stop.is_set():
@@ -143,6 +153,22 @@ class CapacityAgentClient:
                 operation.cancel()
             await asyncio.gather(waiter, operation, return_exceptions=True)
 
+    async def _invoke(self, connection, method: str, argument):
+        try:
+            async with asyncio.timeout(self.options.hub_invocation_timeout_seconds):
+                return await self._until_stop(connection.invoke(method, argument))
+        except TimeoutError as exc:
+            raise TimeoutError(f"调用 {method} 超过 {self.options.hub_invocation_timeout_seconds} 秒未收到服务端确认。") from exc
+
+    def _request_reconnect(self, connection, error: Exception, operation: str):
+        # A delayed failure from an old connection must not invalidate a replacement.
+        if connection is None or self._stop.is_set() or self.connection is not connection:
+            return
+        self.connection = None
+        LOGGER.warning("%s失败，准备重新连接：%s", operation, describe_error(error))
+        if isinstance(connection, SignalRConnection):
+            connection.invalidate(error)
+
     async def _pause(self, seconds: float, disconnected: asyncio.Event | None = None):
         waits = [asyncio.create_task(self._stop.wait())]
         if disconnected:
@@ -171,11 +197,13 @@ class CapacityAgentClient:
             LOGGER.warning("JSON 归档失败，请检查 %s", self.history.directory, exc_info=True)
 
     def queue_completion(self, command: dict, completion: dict) -> None:
-        self.pending[completion["jobId"].lower()] = completion
+        unpersisted = None
         try:
             self.result_store.save(completion)
         except Exception:
+            unpersisted = completion
             LOGGER.error("结果落盘失败，暂保留内存并重试；请检查 %s", self.result_store.directory, exc_info=True)
+        self.pending[completion["jobId"].lower()] = PendingResult(self.result_store, completion["jobId"], unpersisted)
         self._archive(self.history.save_output, command, completion)
 
     async def start_job(self, command: dict, connection) -> None:
@@ -195,7 +223,7 @@ class CapacityAgentClient:
                 self.active[key] = job  # Reserve before the first await, including receipt confirmation.
         if command.get("requiresAcknowledgement"):
             try:
-                if not await self._until_stop(connection.invoke("AcknowledgeJob", command["jobId"])) and job:
+                if not await self._invoke(connection, "AcknowledgeJob", command["jobId"]) and job:
                     job.cancelled.set()
             except HubError:
                 if job:
@@ -243,24 +271,32 @@ class CapacityAgentClient:
             # Durable result must precede freeing the active-job identity.
             self.queue_completion(command, completion)
             self.active.pop(job_id.lower(), None)
+        # The archived command and persisted result no longer need to remain alive
+        # while network delivery waits or retries, matching the .NET worker lifecycle.
+        command["input"] = None
+        completion = None
         await self.flush()
         await self.report_status()
 
     async def report_progress(self, job_id: str, percent: int, message: str):
+        connection = self.connection
         try:
-            if self.connection is not None and self.connection.connected:
-                await self.connection.invoke("ReportProgress", {"jobId": job_id, "percent": percent, "message": message})
-        except Exception:
+            if connection is not None and connection.connected:
+                await self._invoke(connection, "ReportProgress", {"jobId": job_id, "percent": percent, "message": message})
+        except Exception as exc:
+            self._request_reconnect(connection, exc, "进度上报")
             LOGGER.debug("任务 %s 进度回传暂时失败，将继续求解", job_id, exc_info=True)
 
     async def report_status(self):
+        connection = self.connection
         try:
-            if self.connection is not None and self.connection.connected:
-                await self._until_stop(self.connection.invoke("ReportStatus", self.status()))
+            if connection is not None and connection.connected:
+                await self._invoke(connection, "ReportStatus", self.status())
         except asyncio.CancelledError:
             if not self._stop.is_set():
                 raise
-        except Exception:
+        except Exception as exc:
+            self._request_reconnect(connection, exc, "资源状态上报")
             LOGGER.debug("资源状态回传暂时失败", exc_info=True)
 
     async def _pump(self):
@@ -288,25 +324,26 @@ class CapacityAgentClient:
                         batch = self.logs.read_batch(job_id)
                         if not batch["entries"]:
                             break
-                        acknowledged = await connection.invoke("AppendLogs", batch)
+                        acknowledged = await self._invoke(connection, "AppendLogs", batch)
                         if acknowledged is None:
                             stage = "日志队列清理"
                             self.logs.forget(job_id)
                             stage = "日志回传"
                             break
                         self.logs.acknowledge(job_id, acknowledged)
-                for key, completion in list(self.pending.items()):
-                    job_id = completion["jobId"]
+                for key, pending in list(self.pending.items()):
+                    job_id = pending.job_id
                     if self.logs.has_pending(job_id):
                         continue
                     stage = "结果落盘"
-                    self.result_store.save(completion)
+                    completion = pending.read()
                     stage = "结果回传（CompleteJob）"
-                    await connection.invoke("CompleteJob", completion)
+                    await self._invoke(connection, "CompleteJob", completion)
                     stage = "已确认结果的本地清理"
                     self.result_store.delete(job_id)
                     self.logs.forget(job_id)
                     self.pending.pop(key, None)
+                    completion = None
                     LOGGER.info("任务 %s 的结果已由 Service 确认，已清理本地队列；剩余 %d 项待回传结果",
                                 job_id, len(self.pending))
             except Exception as exc:
@@ -319,3 +356,5 @@ class CapacityAgentClient:
                     size = f"，完整消息约 {byte_count} 字节"
                 LOGGER.warning("任务 %s %s失败%s；原因：%s；保留待处理记录，将重试。结果目录：%s",
                                job_id, stage, size, describe_error(exc), self.result_store.directory)
+                if isinstance(exc, TimeoutError) or not connection.connected:
+                    self._request_reconnect(connection, exc, stage)

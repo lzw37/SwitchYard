@@ -10,7 +10,7 @@ from ortools.linear_solver import pywraplp
 
 from . import MODEL_ID
 from .config import normalize_solver_backend
-from .domain import CapacityProblem
+from .domain import CapacityProblem, validate_mip_problem
 from .process import location_key, location_parts
 from .storage import utc_now
 
@@ -45,12 +45,24 @@ def time_variable(solver, lower, upper, original, fixed, settings, name):
     return solver.NumVar(lower, max(lower, upper), name)
 
 
+def configure_gap(solver, backend: str, gap_tolerance: float):
+    """Mirror CapacitySolverGapTolerance, including the CP-SAT-specific parameter."""
+    if type(gap_tolerance) not in (int, float) or not math.isfinite(gap_tolerance) or not 0 <= gap_tolerance <= 1:
+        raise ValueError("gapTolerance 必须为 0 到 1 之间的有限数值。")
+    if backend == "CP-SAT" and not solver.SetSolverSpecificParametersAsString(f"relative_gap_limit: {gap_tolerance!r}"):
+        raise RuntimeError("CP-SAT 未接受 gapTolerance 参数。")
+    parameters = pywraplp.MPSolverParameters()
+    parameters.SetDoubleParam(pywraplp.MPSolverParameters.RELATIVE_MIP_GAP, gap_tolerance)
+    return parameters
+
+
 def solve(source: dict | CapacityProblem, resources: dict | None = None,
           progress: Callable[[int, str], None] = lambda *_: None,
           log: Callable[[str], None] = lambda *_: None, *, native_output: bool = True,
-          solver_backend: str = "SCIP") -> dict:
+          solver_backend: str = "SCIP", gap_tolerance: float = 0.01) -> dict:
     backend = normalize_solver_backend(solver_backend)
     problem = source if isinstance(source, CapacityProblem) else CapacityProblem.build(source)
+    validate_mip_problem(problem)
     progress(10, "输入数据校验完成")
     solver = pywraplp.Solver.CreateSolver(backend)
     if solver is None:
@@ -63,6 +75,7 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
     threads = min(max(1, min(settings["threadCount"], 128)), max(1, min(resources.get("cpuCoreCount", 1), 128)))
     solver.SetTimeLimit(time_limit * 1000)
     solver.SetNumThreads(threads)
+    parameters = configure_gap(solver, backend, gap_tolerance)
     if backend == "SCIP" and resources.get("memoryLimitBytes", 0) > 0:
         memory = max(1, resources["memoryLimitBytes"] // (1024 * 1024))
         if not solver.SetSolverSpecificParametersAsString(f"limits/memory = {memory}"):
@@ -189,9 +202,9 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
                                ends[m.key] + starts[m.key] if objective == "min-start-and-end" else ends[m.key]
                                for m in movements))
     progress(55, "模型创建完成，开始调用 OR-Tools 求解")
-    log(f"OR-Tools 求解开始：后端 {backend}，版本 {solver.SolverVersion()}，变量 {solver.NumVariables()}，约束 {solver.NumConstraints()}，时限 {time_limit} 秒，线程 {threads}")
+    log(f"OR-Tools 求解开始：后端 {backend}，版本 {solver.SolverVersion()}，变量 {solver.NumVariables()}，约束 {solver.NumConstraints()}，时限 {time_limit} 秒，线程 {threads}，相对间隙 {gap_tolerance}")
     began = time.monotonic()
-    status = solver.Solve()
+    status = solver.Solve(parameters)
     elapsed = time.monotonic() - began
     status_name = {solver.OPTIMAL: "optimal", solver.FEASIBLE: "feasible", solver.INFEASIBLE: "infeasible",
                    solver.UNBOUNDED: "unbounded", solver.ABNORMAL: "abnormal", solver.MODEL_INVALID: "model-invalid"}.get(status, "not-solved")
@@ -199,7 +212,7 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
     result = {"modelId": MODEL_ID, "solver": solver.SolverVersion(), "status": status_name,
               "hasSolution": status in (solver.OPTIMAL, solver.FEASIBLE), "objectiveValue": 0,
               "bestBound": 0, "mipGap": 0, "solveTimeSeconds": elapsed, "trainCount": len(problem.trains),
-              "totalOccupationTimeSeconds": 0, "capacityValue": 0, "completedAt": utc_now(), "trains": []}
+              "totalOccupationTimeSeconds": 0, "capacityValue": 0, "completedAt": utc_now(), "warnings": [], "trains": []}
     if result["hasSolution"]:
         value, bound = solver.Objective().Value(), solver.Objective().BestBound()
         result["objectiveValue"] = value if math.isfinite(value) else 0

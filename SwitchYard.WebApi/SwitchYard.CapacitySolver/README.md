@@ -39,21 +39,23 @@ The Agent uses `options.CreateSolverRegistry()` to construct each model with its
 
 ## FastCapacitySolver
 
-快速模型 ID 为 `station-capacity-fast-v1`，可通过默认注册表或 `new FastCapacitySolver()` 调用，无需创建 OR-Tools 求解器。它沿用共享领域模型的事件、活动、锚、地点和时间间隔，保留事件及关联作业的提前／延后窗口、固定时刻和持续时间上下限。
+快速模型 ID 为 `station-capacity-fast-v1`，可通过默认注册表或 `new FastCapacitySolver()` 调用，无需创建 OR-Tools 求解器。它沿用共享领域模型的事件、活动、锚、地点和时间间隔。事件及关联作业的提前／延后窗口、固定时刻、严格事件间隔、持续时间与普通事件间隔下限继续作为硬约束；普通活动的持续时间上限仅在求解后检查并提示。
 
 每项作业固定使用输入中的 `OriginalRouteId`。Service 从初始作业计划的实际 `Route` 写入此字段；旧作业行未保存实际进路时，使用该列车执行快照的 `SelectedRouteIDs` 补齐。过程模板展开候选进路时保留实际选择。旧输入缺少该字段时，仅在可行候选进路唯一的情况下自动推断；存在多个候选或原始进路不在候选集合中时明确拒绝输入。求解期间不改变进路，也不修改输入领域对象。
 
-每个轨道电路按初始占用开始时刻排序，即 `OriginalStartSeconds + StartOccupationShiftSeconds`；同刻按输入列车及作业顺序稳定排序。占用时间复用 `CapacityRouteOption.Occupations`，与 `MIPCapacitySolver` 一致：占用开始为作业开始加起点偏移，占用结束为作业结束加终点偏移，保留参数集、车种及作业局部覆盖的解析规则。对已确定的前后关系添加 `后续作业开始 >= 前序作业结束 + 前序结束偏移 - 后续开始偏移`。同列车作业免互斥，与 MIP 的语义一致；同列车连续占用通过资源边界节点成组连接，避免展开所有作业对。
+每个轨道电路按初始占用开始时刻排序，即 `OriginalStartSeconds + StartOccupationShiftSeconds`；同刻按输入列车及作业顺序稳定排序。占用时间复用 `CapacityRouteOption.Occupations`，与 `MIPCapacitySolver` 一致：占用开始为作业开始加起点偏移，占用结束为作业结束加终点偏移，保留参数集、车种及作业局部覆盖的解析规则。对已确定的前后关系添加 `后续作业开始 >= 前序作业结束 + 前序结束偏移 - 后续开始偏移`。资源互斥覆盖所有不同活动，包括同一列车的不同活动。按每个电路的固定顺序连接相邻活动，结合占用区间非负约束传递先后关系，避免展开所有作业对；使用不同资源的活动仍可并行。
 
-求解先将精确事件间隔、定长活动及旧式相邻作业衔接缩合为带时间偏移的等式分量，再对其余最小间隔边进行拓扑排序，并按最长路径计算最早事件时刻。有限最大持续时间通过 `开始 >= 结束 - 最大持续时间` 反向传播下界，随后再次沿拓扑序传播，直至稳定。精确关系矛盾、时间窗越界或持续时间上下限矛盾返回 `infeasible`。缩合后最小间隔网络仍含环时返回 `not-solved` 并记录相关节点；这一状态表示快速 DAG 策略无法处理该固定顺序，不宣称原始问题不可行。达到时间上限也返回 `not-solved`，取消沿用标准取消令牌。
+`IsExact=true` 的严格事件间隔始终满足 `后续时刻 = 前序时刻 + 规定间隔`，旧式相邻作业连续衔接也保持零间隔等式。先用带时刻偏移的并查集合并这些事件，汇总每组事件的时间窗，再将最小间隔与资源顺序转换为组间下限边，通过拓扑排序和最长路径计算最早事件时刻。某一事件被推迟时，同组事件同步移动，严格间隔保持不变；等式互相矛盾或与时间窗、下限冲突时返回 `infeasible`。
 
-输出前按实际输出精度重新校验事件窗口、固定时刻、持续时间、事件间隔、资源占用顺序及跨列车冲突；进路地点和锚一致性在建图前校验。通过后返回标准 `StationCapacitySolveResult`，包含事件时刻、原进路、作业及轨道电路占用、目标值和能力指标，由现有 Agent 归档和 Service 结果计划保存流程持久化。失败不输出部分可行计划。
+普通 `>=` 事件间隔继续保留最小值。活动 `MaxDurationSeconds` 不参与求解，即使活动的最小与最大持续时间相同，也不会据此推断严格事件间隔；严格性由显式 `IsExact` 关系表达。实际活动时长超过原上限时，保留完整结果并加入 `Warnings`，同时写入执行日志和进度提示；调用方输入中的原始上限保持不变。合并严格间隔后，最小间隔与资源顺序仍构成有向环时返回 `not-solved` 并记录相关节点；这一状态表示快速 DAG 策略无法处理该固定顺序，不宣称原始问题不可行。达到时间上限也返回 `not-solved`，取消沿用标准取消令牌。
 
-成功状态为 `feasible`。结果仅针对固定进路和固定资源顺序的受限问题，无法证明原始 MIP 的全局最优性。最长路径得到最早可行时刻，`min-duration` 仍按对应口径报告目标值，不保证最小持续时间总和；`BestBound` 使用原始时间下界或最小持续时间之和，`MipGap` 按此保守下界计算，不代表调用过 MIP 后端。
+输出前按实际输出精度重新校验事件窗口、固定时刻、严格间隔等式、持续时间及普通事件间隔下限、资源占用顺序及同车、跨列车活动冲突；进路地点和锚一致性在建图前校验。硬约束通过后返回标准 `StationCapacitySolveResult`，包含事件时刻、原进路、作业及轨道电路占用、目标值、能力指标和原活动时长上限违约提示 `Warnings`，由现有 Agent 归档和 Service 结果计划保存流程持久化。普通活动上限违约不清空结果；严格间隔等硬约束失败仍不输出部分可行计划。
 
-The fast model is registered as `station-capacity-fast-v1` and runs without an OR-Tools backend. It fixes every movement to `OriginalRouteId`; legacy input can infer a route only when there is exactly one candidate. Cell orders follow original occupation starts with stable tie breaking. Occupation offsets, parameter sets, train types and movement overrides use the same domain windows as the MIP solver, and movements of the same train remain exempt from mutual exclusion.
+成功状态为 `feasible`，仅表示固定进路、固定资源顺序、严格间隔、时间下限和绝对时间窗组成的快速模型可行。`Warnings` 非空时，结果不满足其中指出的原始活动时长上限，不能视作原始完整模型的可行性证明，也无法证明原始 MIP 的全局最优性。最长路径得到最早可行时刻，`min-duration` 仍按对应口径报告目标值，不保证最小持续时间总和；`BestBound` 使用原始时间下界或最小持续时间之和，`MipGap` 按此保守下界计算，不代表调用过 MIP 后端。
 
-Exact time relations are contracted into components with offsets. The remaining minimum-separation graph is topologically sorted and solved by longest paths. Maximum durations propagate lower bounds backwards before another topological pass. Contradictory time constraints return `infeasible`; a remaining cycle or time limit returns `not-solved`. Rounded output is validated before returning the standard result for existing Agent and Service persistence. Success is `feasible` for the fixed choices, with a conservative bound; it does not establish global MIP optimality, and earliest event times need not minimize total movement duration.
+The fast model is registered as `station-capacity-fast-v1` and runs without an OR-Tools backend. It fixes every movement to `OriginalRouteId`; legacy input can infer a route only when there is exactly one candidate. Cell orders follow original occupation starts with stable tie breaking. Occupation offsets, parameter sets, train types and movement overrides use the same domain windows as the MIP solver. Resource exclusion covers all distinct movements, including movements of the same train. Adjacent movements in each fixed cell order are linked directly; movements using different resources can still run in parallel.
+
+Exact precedences (`IsExact=true`) and legacy zero-gap continuity remain hard equalities. A weighted union-find groups their events while preserving relative time offsets, then combines their time windows. Minimum intervals and resource order become lower-bound edges between groups, solved by topological sorting and longest paths. Delays move all events in an exact group together. Ordinary `>=` precedences retain their minima. Movement maximum durations are checked only after solving, including movements whose minimum and maximum happen to match; explicit exact precedences alone identify strict event intervals. Exceeding a movement maximum adds `Warnings` to the complete result and reports them through logs and progress. Exact intervals, absolute time windows, fixed event times, minimum intervals and resource exclusion are validated as hard constraints. Contradictory equalities or window conflicts return `infeasible`; a remaining cycle or time limit returns `not-solved`. Success is `feasible` for this relaxed model, with a conservative bound. Nonempty warnings identify violations of original movement maxima, so the result does not certify feasibility or optimality for the original complete MIP model. Earliest event times need not minimize total movement duration.
 
 ## 回归测试 / Regression tests
 

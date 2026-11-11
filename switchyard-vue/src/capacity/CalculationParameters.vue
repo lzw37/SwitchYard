@@ -333,7 +333,7 @@
         <el-dialog
             v-model="batchSetDialogVisible"
             :title="t('calculationParameters.batchSet.title')"
-            width="760px"
+            width="min(940px, 96vw)"
             destroy-on-close
             :close-on-click-modal="!batchSettingRouteTimes"
             @closed="batchRouteListDialogVisible = false"
@@ -344,23 +344,60 @@
                 max-height="360"
                 :empty-text="t('calculationParameters.batchSet.empty')"
             >
-                <el-table-column prop="type" :label="t('calculationParameters.batchSet.routeType')" min-width="130" show-overflow-tooltip />
+                <el-table-column width="44" align="center">
+                    <template #header>
+                        <el-checkbox
+                            :model-value="isAllBatchRouteTypesSelected"
+                            :indeterminate="isBatchRouteTypesIndeterminate"
+                            :disabled="batchSettingRouteTimes || !batchRouteTimeSettings.some(setting => setting.routeCount > 0)"
+                            :aria-label="t('calculationParameters.batchSet.selectAllTypes')"
+                            @change="toggleAllBatchRouteTypes"
+                        />
+                    </template>
+                    <template #default="{ row }">
+                        <el-checkbox v-model="row.selected" :disabled="batchSettingRouteTimes || row.routeCount === 0"
+                            :aria-label="getStationRouteTypeLabel(row.type)" />
+                    </template>
+                </el-table-column>
+                <el-table-column prop="type" :label="t('calculationParameters.batchSet.routeType')" min-width="130" show-overflow-tooltip>
+                    <template #default="{ row }">{{ getStationRouteTypeLabel(row.type) }}</template>
+                </el-table-column>
                 <el-table-column prop="routeCount" :label="t('calculationParameters.batchSet.routeCount')" width="92" align="center" />
                 <el-table-column :label="t('calculationParameters.batchSet.routes')" min-width="170" align="center">
                     <template #default="{ row }">
-                        <ActionButton variant="text" :disabled="batchSettingRouteTimes" @click="openBatchRouteList(row.type)" :icon="List" :label="t('calculationParameters.batchSet.routeList', { selected: row.selectedRouteIds.length, total: row.routeCount })" />
+                        <ActionButton variant="text" :disabled="batchSettingRouteTimes || !row.selected || row.routeCount === 0" @click="openBatchRouteList(row.type)" :icon="List" :label="t('calculationParameters.batchSet.routeList', { selected: row.selectedRouteIds.length, total: row.routeCount })" />
+                    </template>
+                </el-table-column>
+                <el-table-column :label="t('calculationParameters.manager.operationTime')" width="170">
+                    <template #default="{ row }">
+                        <el-input-number
+                            :key="String(batchSettingRouteTimes || !row.selected || row.routeCount === 0)"
+                            :model-value="row.operationTimeS ?? undefined"
+                            class="calc-batch-operation-input"
+                            size="small"
+                            :min="0"
+                            :precision="3"
+                            :step="1"
+                            controls-position="right"
+                            :aria-label="t('calculationParameters.manager.operationTime')"
+                            :placeholder="t('calculationParameters.batchSet.keepOperationTime')"
+                            :title="t('calculationParameters.batchSet.operationTimeHint')"
+                            :disabled="batchSettingRouteTimes || !row.selected || row.routeCount === 0"
+                            @update:model-value="row.operationTimeS = $event ?? null"
+                        />
                     </template>
                 </el-table-column>
                 <el-table-column :label="t('calculationParameters.manager.fields.startShift')" width="150">
                     <template #default="{ row }">
                         <el-input-number
                             v-model="row.startOccupationShift"
+                            :key="String(batchSettingRouteTimes || !row.selected || row.routeCount === 0)"
                             class="calc-batch-shift-input"
                             size="small"
                             :precision="0"
                             :step="1"
                             controls-position="right"
-                            :disabled="batchSettingRouteTimes"
+                            :disabled="batchSettingRouteTimes || !row.selected || row.routeCount === 0"
                         />
                     </template>
                 </el-table-column>
@@ -368,12 +405,13 @@
                     <template #default="{ row }">
                         <el-input-number
                             v-model="row.endOccupationShift"
+                            :key="String(batchSettingRouteTimes || !row.selected || row.routeCount === 0)"
                             class="calc-batch-shift-input"
                             size="small"
                             :precision="0"
                             :step="1"
                             controls-position="right"
-                            :disabled="batchSettingRouteTimes"
+                            :disabled="batchSettingRouteTimes || !row.selected || row.routeCount === 0"
                         />
                     </template>
                 </el-table-column>
@@ -384,7 +422,7 @@
                     variant="text"
                     type="primary"
                     :loading="batchSettingRouteTimes"
-                    :disabled="batchRouteTimeSettings.length === 0"
+                    :disabled="batchSettingRouteTimes || selectedBatchRouteSettings.length === 0"
                     @click="applyBatchSetRouteTimes"
                  :icon="Check" :label="t('calculationParameters.batchSet.apply')" />
             </template>
@@ -392,7 +430,7 @@
 
         <el-dialog
             v-model="batchRouteListDialogVisible"
-            :title="t('calculationParameters.batchSet.routeListTitle', { type: activeBatchRouteType })"
+            :title="t('calculationParameters.batchSet.routeListTitle', { type: getStationRouteTypeLabel(activeBatchRouteType) })"
             width="520px"
             append-to-body
         >
@@ -437,6 +475,7 @@ import axios from '@/utils/axios'
 import { useCapacityStore } from '@/stores/capacity'
 import { useStationSchemeSelection } from './useStationSchemeSelection'
 import { useCalculationParameterSetSelection } from './useCalculationParameterSetSelection'
+import { stationRouteTypes } from './routeTypes'
 import OccupationTimeGantt from './components/OccupationTimeGantt.vue'
 import CalculationParameterSetManager from './components/CalculationParameterSetManager.vue'
 import { namedTrackCellNames } from './components/chartRowKinds'
@@ -498,16 +537,18 @@ interface GanttTimeChange {
     startOccupationShift: number
     endOccupationShift: number
 }
-interface BatchRouteOption { id: string; name: string }
+interface BatchRouteOption { id: string; name: string; type: string }
 interface BatchRouteTypeSummary {
     type: string
     routes: BatchRouteOption[]
 }
 interface BatchRouteTimeSetting {
     type: string
+    selected: boolean
     routeCount: number
     routes: BatchRouteOption[]
     selectedRouteIds: string[]
+    operationTimeS: number | null
     startOccupationShift: number | null
     endOccupationShift: number | null
 }
@@ -567,6 +608,13 @@ function readRouteParameterResponse(data: unknown) {
     return response.times
 }
 const batchRouteTimeSettings = ref<BatchRouteTimeSetting[]>([])
+const selectedBatchRouteSettings = computed(() => batchRouteTimeSettings.value.filter(setting => setting.selected && setting.routeCount > 0 && setting.selectedRouteIds.length > 0))
+const isAllBatchRouteTypesSelected = computed(() => {
+    const available = batchRouteTimeSettings.value.filter(setting => setting.routeCount > 0)
+    return available.length > 0 && available.every(setting => setting.selected)
+})
+const isBatchRouteTypesIndeterminate = computed(() => !isAllBatchRouteTypesSelected.value
+    && batchRouteTimeSettings.value.some(setting => setting.routeCount > 0 && setting.selected))
 const uniformStartOccupationShift = ref<number | null>(0)
 const uniformEndOccupationShift = ref<number | null>(0)
 const occupancyGanttScaleX = ref(1)
@@ -576,9 +624,10 @@ const paramPaneWidth = ref(300)
 const layoutPaneHeight = ref(0)
 
 const routeHighlightColors = { arrival: '#ef4444', departure: '#2563eb', through: '#0891b2', locomotive: '#16a34a', shunting: '#facc15', dwelling: '#a855f7' }
-const routeTypeOptions = ['Arrival', 'Departure', 'Through', 'Shunting', 'Locomotive', 'Dwelling']
+const routeTypeOptions = stationRouteTypes
 const stationRouteTypeLabelKeys: Record<string, string> = {
     arrival: 'routeDesign.stationRoute.types.arrival',
+    arr: 'routeDesign.stationRoute.types.arrival',
     '接车': 'routeDesign.stationRoute.types.arrival',
     '接车进路': 'routeDesign.stationRoute.types.arrival',
     through: 'routeDesign.stationRoute.types.through',
@@ -586,6 +635,7 @@ const stationRouteTypeLabelKeys: Record<string, string> = {
     '通过': 'routeDesign.stationRoute.types.through',
     '通过进路': 'routeDesign.stationRoute.types.through',
     departure: 'routeDesign.stationRoute.types.departure',
+    dep: 'routeDesign.stationRoute.types.departure',
     '发车': 'routeDesign.stationRoute.types.departure',
     '发车进路': 'routeDesign.stationRoute.types.departure',
     locomotive: 'routeDesign.stationRoute.types.locomotive',
@@ -615,10 +665,11 @@ const canCreateRouteTimes = computed(() => Boolean(selectedParameterSetID.value 
 const canSaveRouteTimes = computed(() => Boolean(selectedParameterSetID.value && selectedInstanceId.value && currentStationSchemeId.value.trim() && selectedRouteId.value && routeTimes.value.length > 0 && !loadingRouteTimes.value && !creatingRouteTimes.value && !savingRouteTimes.value))
 const canApplyUniformRouteTimes = computed(() => Boolean(routeTimes.value.length > 0 && !loadingRouteTimes.value && !creatingRouteTimes.value && !savingRouteTimes.value))
 const routeTypeSummaries = computed<BatchRouteTypeSummary[]>(() => {
-    const summaries = new Map<string, BatchRouteTypeSummary>()
+    const summaries = new Map<string, BatchRouteTypeSummary>(routeTypeOptions.map(type => [type, { type, routes: [] }]))
     for (const route of stationRoutes.value) {
-        const type = String(route.type || '').trim()
-        if (!type) continue
+        const originalType = String(route.type || '').trim()
+        if (!originalType) continue
+        const type = routeTypeOptions.find(type => routeTypeValuesMatch(type, originalType)) ?? originalType
         let summary = summaries.get(type)
         if (!summary) {
             summary = { type, routes: [] }
@@ -627,6 +678,7 @@ const routeTypeSummaries = computed<BatchRouteTypeSummary[]>(() => {
         summary.routes.push({
             id: route.id,
             name: route.description ? `${route.id} - ${route.description}` : route.id,
+            type: originalType,
         })
     }
     return [...summaries.values()]
@@ -634,13 +686,12 @@ const routeTypeSummaries = computed<BatchRouteTypeSummary[]>(() => {
             ...summary,
             routes: summary.routes.sort((a, b) => a.id.localeCompare(b.id, undefined, { numeric: true })),
         }))
-        .sort((a, b) => a.type.localeCompare(b.type, undefined, { numeric: true }))
 })
 const canBatchSetRouteTimes = computed(() => Boolean(
     selectedParameterSetID.value &&
     selectedInstanceId.value &&
     currentStationSchemeId.value.trim() &&
-    routeTypeSummaries.value.length > 0 &&
+    routeTypeSummaries.value.some(summary => summary.routes.length > 0) &&
     !loadingRoutes.value &&
     !batchSettingRouteTimes.value
 ))
@@ -780,7 +831,7 @@ function readString(source: any, ...keys: string[]) {
 }
 
 function normalizeStationRouteType(type: string) {
-    return String(type || '').trim().replace(/\s+/g, '').toLowerCase()
+    return String(type || '').trim().replace(/[\s_-]/g, '').toLowerCase()
 }
 
 function getStationRouteTypeLabelKey(type: string): string {
@@ -1199,7 +1250,7 @@ function openBatchSetDialog() {
         ElMessage.warning(t('calculationParameters.batchSet.selectScheme'))
         return
     }
-    if (routeTypeSummaries.value.length === 0) {
+    if (!routeTypeSummaries.value.some(summary => summary.routes.length > 0)) {
         ElMessage.warning(t('calculationParameters.batchSet.empty'))
         return
     }
@@ -1210,16 +1261,23 @@ function openBatchSetDialog() {
         const availableRouteIds = new Set(routes.map((route) => route.id))
         return {
             type,
+            selected: routes.length > 0 && (previous?.selected ?? false),
             routeCount: routes.length,
             routes,
-            selectedRouteIds: previous
+            selectedRouteIds: previous && previous.routeCount > 0
                 ? previous.selectedRouteIds.filter((routeId) => availableRouteIds.has(routeId))
                 : routes.map((route) => route.id),
+            operationTimeS: previous?.operationTimeS ?? null,
             startOccupationShift: previous?.startOccupationShift ?? 0,
             endOccupationShift: previous?.endOccupationShift ?? 0,
         }
     })
     batchSetDialogVisible.value = true
+}
+
+function toggleAllBatchRouteTypes(value: unknown) {
+    if (batchSettingRouteTimes.value) return
+    for (const setting of batchRouteTimeSettings.value) setting.selected = value === true && setting.routeCount > 0
 }
 
 function openBatchRouteList(type: string) {
@@ -1242,6 +1300,7 @@ function readResponseCount(source: any, ...keys: string[]) {
 }
 
 async function applyBatchSetRouteTimes() {
+    if (batchSettingRouteTimes.value) return
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     const calculationParameterSetID = selectedParameterSetID.value
@@ -1253,9 +1312,14 @@ async function applyBatchSetRouteTimes() {
         ElMessage.warning(t('calculationParameters.batchSet.empty'))
         return
     }
-    const selectedSettings = batchRouteTimeSettings.value.filter((setting) => setting.selectedRouteIds.length > 0)
+    const selectedSettings = selectedBatchRouteSettings.value
     if (selectedSettings.length === 0) {
         ElMessage.warning(t('calculationParameters.batchSet.emptySelection'))
+        return
+    }
+    if (selectedSettings.some(setting => setting.operationTimeS != null
+        && (!Number.isFinite(setting.operationTimeS) || setting.operationTimeS < 0))) {
+        ElMessage.warning(t('calculationParameters.batchSet.invalidOperationTime'))
         return
     }
 
@@ -1268,12 +1332,23 @@ async function applyBatchSetRouteTimes() {
             stationSchemeID,
             trainTypeID: '',
             calculationParameterSetID,
-            settings: selectedSettings.map((setting) => ({
-                type: setting.type,
-                routeIDs: setting.selectedRouteIds,
-                startOccupationShift: normalizeNullableInteger(setting.startOccupationShift),
-                endOccupationShift: normalizeNullableInteger(setting.endOccupationShift),
-            })),
+            settings: selectedSettings.flatMap(setting => {
+                // Keep the API's exact stored type when a displayed category combines legacy aliases.
+                const selected = new Set(setting.selectedRouteIds), routesByType = new Map<string, string[]>()
+                for (const route of setting.routes) {
+                    if (!selected.has(route.id)) continue
+                    const routes = routesByType.get(route.type) ?? []
+                    routes.push(route.id)
+                    routesByType.set(route.type, routes)
+                }
+                return [...routesByType].map(([type, routeIDs]) => ({
+                    type,
+                    routeIDs,
+                    ...(setting.operationTimeS == null ? {} : { operationTimeS: setting.operationTimeS }),
+                    startOccupationShift: normalizeNullableInteger(setting.startOccupationShift),
+                    endOccupationShift: normalizeNullableInteger(setting.endOccupationShift),
+                }))
+            }),
         })
         if (loadVersion !== routeTimeLoadVersion || instanceID !== selectedInstanceId.value
             || stationSchemeID !== currentStationSchemeId.value.trim() || calculationParameterSetID !== selectedParameterSetID.value) return
@@ -1884,8 +1959,8 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     width: 100%;
-    height: calc(100dvh - 118px);
-    min-height: 420px;
+    height: 100%;
+    min-height: 0;
     border: 1px solid #d8e2ef;
     background: #fff;
     overflow: hidden;
@@ -2051,6 +2126,10 @@ onBeforeUnmount(() => {
 
 .calc-batch-shift-input {
     width: 116px;
+}
+
+.calc-batch-operation-input {
+    width: 146px;
 }
 
 .calc-batch-route-list {

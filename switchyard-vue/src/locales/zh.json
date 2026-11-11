@@ -2663,13 +2663,17 @@
             "routes": "进路",
             "routeList": "进路列表 {selected}/{total}",
             "routeListTitle": "{type} 进路列表",
+            "keepOperationTime": "保留原值",
+            "operationTimeHint": "对本类型勾选的进路统一设置作业时间，留空时保留原值。",
+            "invalidOperationTime": "作业时间须为大于或等于 0 的有效秒数",
+            "selectAllTypes": "全选进路类型",
             "selectAll": "全选",
             "selectedCount": "已选 {selected}/{total}",
             "confirmRoutes": "确定",
             "apply": "应用设置",
             "cancel": "取消",
             "empty": "暂无可设置的进路类型",
-            "emptySelection": "请至少选择一条进路",
+            "emptySelection": "请选择需要设置的进路类型，并至少勾选一条进路",
             "selectScheme": "请先选择车站方案",
             "success": "已批量设置 {routeCount} 条进路，{rowCount} 条占用时间记录",
             "failed": "批量设置占用时间失败"
@@ -2853,6 +2857,7 @@
                 "selectRouteTags": "选择或输入标签"
             },
             "filter": {
+                "nameOrId": "输入进路名称或 ID 筛选",
                 "type": "按进路类别过滤",
                 "startNode": "按起点ID过滤",
                 "endNode": "按终点ID过滤",

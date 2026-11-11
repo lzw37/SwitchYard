@@ -8,16 +8,22 @@ import sys
 import tempfile
 from pathlib import Path
 
-from .config import normalize_solver_backend
+import psutil
+
+from .config import AgentOptions, SolverOptions
 from .resources import ResourceSampler
 
 PROGRESS_PREFIX = "@@SWITCHYARD_PROGRESS@@"
 
 
 class SolverExecutor:
-    def __init__(self, sampler: ResourceSampler, solver_backend: str = "SCIP"):
+    def __init__(self, sampler: ResourceSampler, solver_backend: str | AgentOptions = "SCIP", gap_tolerance: float = 0.01):
         self.sampler = sampler
-        self.solver_backend = normalize_solver_backend(solver_backend)
+        self.options = solver_backend if isinstance(solver_backend, AgentOptions) else None
+        self.defaults = SolverOptions() if self.options else SolverOptions(solver_backend, gap_tolerance)
+        if self.options:
+            self.options.validate()
+        self.defaults.validate()
 
     async def solve(self, command: dict, resources: dict, progress, log, cancelled: asyncio.Event) -> dict:
         if cancelled.is_set():
@@ -45,6 +51,14 @@ class SolverExecutor:
 
             def stop():
                 if process.returncode is None:
+                    try:
+                        for child in psutil.Process(process.pid).children(recursive=True):
+                            try:
+                                child.kill()
+                            except psutil.Error:
+                                pass
+                    except psutil.Error:
+                        pass
                     try:
                         process.kill()
                     except ProcessLookupError:
@@ -79,7 +93,9 @@ class SolverExecutor:
             try:
                 tasks = [asyncio.create_task(read(process.stdout, True)), asyncio.create_task(read(process.stderr, False))]
                 # The Agent's local configuration owns this choice, even if a command contains the field.
-                payload = {**command, "resources": resources, "solverBackend": self.solver_backend}
+                settings = self.options.get_solver_options(command.get("modelId", "")) if self.options else self.defaults
+                payload = {**command, "resources": resources, "solverBackend": settings.solver_backend,
+                           "gapTolerance": settings.gap_tolerance}
                 process.stdin.write(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode())
                 await process.stdin.drain()
                 process.stdin.close()

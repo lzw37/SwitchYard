@@ -154,6 +154,11 @@ namespace SwitchYard.Capacity
 
     public sealed class StationRouteTimeBatchSetItem
     {
+        private double? operationTimeS;
+        public double? OperationTimeS { get => operationTimeS; set { operationTimeS = value; HasOperationTime = true; } }
+        [System.Text.Json.Serialization.JsonIgnore]
+        public bool HasOperationTime { get; private set; }
+
         public string? Type { get; set; }
 
         public List<string>? RouteIDs { get; set; }

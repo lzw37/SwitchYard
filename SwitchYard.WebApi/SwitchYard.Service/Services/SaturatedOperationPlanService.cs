@@ -41,6 +41,7 @@ public sealed partial class SaturatedOperationPlanService
         ICollection<string>? warnings = null)
     {
         warnings ??= new List<string>();
+        AppendSolverWarnings(resultElement, warnings);
         var result = resultElement.Deserialize<StationCapacitySolveResult>(JsonOptions)
             ?? throw new InvalidOperationException("CapacityAgent 返回的求解结果为空。");
         if (!result.HasSolution ||
@@ -69,6 +70,23 @@ public sealed partial class SaturatedOperationPlanService
         {
             db.Rollback();
             throw;
+        }
+    }
+
+    /// <summary>将代理结果提示带入任务提示；即使结果计划无法生成，也保留可识别的原始提示。</summary>
+    internal static void AppendSolverWarnings(JsonElement resultElement, ICollection<string> warnings)
+    {
+        if (resultElement.ValueKind != JsonValueKind.Object) return;
+        foreach (var property in resultElement.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, "warnings", StringComparison.OrdinalIgnoreCase) ||
+                property.Value.ValueKind != JsonValueKind.Array) continue;
+            foreach (var item in property.Value.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String) continue;
+                var message = item.GetString()?.Trim();
+                if (!string.IsNullOrEmpty(message) && !warnings.Contains(message)) warnings.Add(message);
+            }
         }
     }
 

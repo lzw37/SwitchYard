@@ -1,6 +1,13 @@
 # SwitchYard Python CapacityAgent
 
-独立运行的 Python 能力计算代理，对齐当前仓库中的 `SwitchYard.CapacityAgent` 和 `SwitchYard.CapacitySolver`。注册相同的 `station-capacity-v1` 模型及 `2.5.0` 版本，可供现有 Service 和前端选择。生产运行无需 .NET；使用 Python OR-Tools `9.15.6755`，由 Agent 配置选择 SCIP、CBC 或 CP-SAT。
+独立运行的 Python 能力计算代理，对齐当前仓库中的 `SwitchYard.CapacityAgent` 和 `SwitchYard.CapacitySolver`。Python 包版本为 `2.6.0`，注册下列四个模型，模型 ID、名称、版本和结果协议与 C# 一致，可由现有 Service 和前端选择。生产运行无需 .NET；三个 MIP 模型使用 Python OR-Tools `9.15.6755`，由 Agent 分别配置 SCIP、CBC 或 CP-SAT。
+
+| 模型 ID | 模型版本 | 求解方式 |
+| --- | --- | --- |
+| `station-capacity-v1` | `2.5.0` | 普通 MIP，保持 C# 普通模型的约束和三种目标 |
+| `station-capacity-fast-v1` | `2.6.0` | 固定初始进路和占用顺序，合并严格间隔后拓扑求最长路 |
+| `station-capacity-complex-v1` | `0.1.0` | 复杂作业事件、进路、锚及资源占用联合 MIP |
+| `station-capacity-train-by-train-v1` | `0.1.0` | 按首事件时刻逐列加车，保留前轮离散选择并重排时刻 |
 
 ## 安装与启动
 
@@ -34,17 +41,36 @@ switchyard-capacityagent --check-config
 | --- | --- | --- |
 | `agentName` | 空 | 为空时使用操作系统用户名 |
 | `stateDirectory` | 空 | 状态目录；为空时使用当前工作目录下的 `data` |
-| `solverBackend` | `SCIP` | `SCIP`、`CBC`、`CP-SAT`，不区分大小写；在线和离线求解均生效 |
+| `solvers[模型ID].solverBackend` | `SCIP` | 每模型独立后端：`SCIP`、`CBC`、`CP-SAT`，兼容 `SAT`、`CPSAT`、`CP_SAT` |
+| `solvers[模型ID].gapTolerance` | `0.01` | 每模型相对间隙，0–1；`0.01` 表示 1%，`0` 要求闭合相对间隙 |
 | `maxConcurrentJobs` | 2 | 1–128 |
 | `cpuCoresPerJob` | 2 | 1–128，单任务线程上限 |
 | `memoryLimitMbPerJob` | 2048 | 256–1048576 MiB，SCIP 内部内存限制 |
 | `statusReportIntervalSeconds` | 2 | 1–60 秒 |
+| `connectionTimeoutSeconds` | 30 | 1–300 秒，认证及建立连接的超时 |
+| `hubInvocationTimeoutSeconds` | 30 | 1–300 秒，Hub 调用等待确认的超时 |
+| `reconnectIntervalSeconds` | 5 | 1–60 秒，重连等待间隔 |
 | `allowAllUsers` | false | 仅管理员认证时生效 |
 | `allowedUsers` | [] | 仅管理员生效；最多 500 项，每项不超过 100 个 UTF-16 字符 |
 
 Agent ID 与 C# 版本使用相同算法：`agent-` 加 `SHA256(agentName + "\n" + username)` 的前 16 位小写十六进制。**同时运行 Python 和 C# 版本时，请设置不同的 `agentName`**，避免两个进程注册为同一 Agent。
 
-在 `capacity-agent.json` 中设置 `"solverBackend": "CP-SAT"` 即可使用 CP-SAT，也可改为 `"SCIP"` 或 `"CBC"`。配置在启动时读取，修改后需重启 Agent；每个工作进程使用同一配置，服务端任务字段不能覆盖此选择。未填写时使用 SCIP。未知值在配置校验时拒绝，所选后端不可用时任务明确失败，不会自动换成另一种求解器。启动日志和每个任务的求解日志会记录后端，结果中的 `solver` 记录实际版本。CP-SAT 通过 OR-Tools 的 MPSolver 适配器运行同一模型。
+在 `capacity-agent.json` 的 `solvers` 对象中分别设置各模型参数，例如：
+
+```json
+{
+  "solvers": {
+    "station-capacity-v1": { "solverBackend": "CBC", "gapTolerance": 0.01 },
+    "station-capacity-fast-v1": {},
+    "station-capacity-complex-v1": { "solverBackend": "SCIP", "gapTolerance": 0.005 },
+    "station-capacity-train-by-train-v1": { "solverBackend": "CP-SAT", "gapTolerance": 0.01 }
+  }
+}
+```
+
+缺省模型参数独立采用 SCIP 和 1% 间隙，不继承其他模型。旧顶层 `solverBackend`、`gapTolerance` 需移入相应模型分组，配置校验会提示位置；未知模型、重复模型、未知模型参数和无效数值会被拒绝。配置在启动时读取，修改后需重启 Agent；服务端任务字段不能覆盖本地后端或间隙。所选后端不可用时任务明确失败。启动和任务日志列出实际配置，结果中的 `solver` 记录实际实现。快速模型使用纯图算法，无需创建 OR-Tools 求解器。
+
+SCIP/CBC 使用通用 MIP 相对间隙参数，CP-SAT 使用专用 `relative_gap_limit`；逐列模型每轮应用该模型自身的配置。CP-SAT 通过 MPSolver 适配器求解，含小数秒时可能与连续时间的 SCIP/CBC 得到不同结果，这与 C# 相同。
 
 Python 版默认的 `data` 和 `logs` 基于工作目录，便于在虚拟环境及普通用户账户中部署；C# 版本默认基于程序目录。长期运行时请固定工作目录或设置绝对 `stateDirectory`。SCIP 内存参数不等同于进程工作集硬限制，CBC 和 CP-SAT 当前不应用此内部内存参数。
 
@@ -52,13 +78,17 @@ Python 版默认的 `data` 和 `logs` 基于工作目录，便于在虚拟环境
 
 - 专用 Agent 认证、缓存令牌与重连时重新认证、管理员共享策略。
 - SignalR 注册、资源状态、`Solve` / `CancelJob`、`AcknowledgeJob`、进度、日志及结果回传；优先 WebSocket，自动回退 Long Polling，可用 `--transport long-polling` 强制选择。
-- 并发槽位检查、活动/待确认任务去重、CPU/内存配额限制、独立 Python 求解进程、原生 OR-Tools 日志收集、任务取消及退出清理。
+- 并发槽位检查、活动/待确认任务去重、每任务 CPU/内存参数、独立 Python 求解进程、原生 OR-Tools 日志收集、任务取消及退出清理。内存余量和累计内存配额不阻断任务提交；内存状态用于监控和求解器运行限制。
 - 进路和标签筛选、作业持续时间/移位范围、普通列车的时刻和进路衔接、不同列车的轨道电路占用互斥。
 - 参数集隔离、车种占用参数及默认参数回退、移动级占用覆盖、三种优化目标及能力指标。
 - `operationProcessId` 引用恢复、事件图、固定时刻、精确或最小间隔、地点/锚选择、独立事件、最长七天的过程时域及小数秒结果。
 - 读取旧版 `processConstraints`、`startLocationIdsByRoute` / `endLocationIdsByRoute` 及字符串地点表示。
 
-结果保留相同的 camelCase JSON 结构、状态名、`eventTimes`、`D+天数` 时刻表示和能力计算公式。多个最优解存在时，不同平台或后端可能选择不同但等价的时刻/进路；耗时与完成时间也不会逐字相同。
+快速模型固定 `OriginalRouteId`，缺少该字段且仅有一条候选进路时允许推断。所有不同活动均需满足资源互斥，包括同一列车的不同活动。`IsExact=true` 事件间隔与旧式连续衔接始终满足等式，普通间隔保留最小值；活动最大持续时间超限只加入 `warnings` 并保留结果。固定时刻、绝对时间窗和最小间隔仍须满足。图中有环时返回 `not-solved`，不宣称原问题不可行。
+
+复杂作业及逐列模型按 C# 定义最小化事件时刻总和，包含同车不同活动的资源互斥及锚一致性。逐列模型固定此前选定的进路、锚、事件地点及资源顺序，连续时刻仍可调整；所有轮次共享总时间预算。中途未求得有效解时不返回部分计划，多列完成时返回 `feasible` 及保守下界。
+
+结果保留相同的 camelCase JSON 结构、状态名、`eventTimes`、`warnings`、`D+天数` 时刻表示和能力计算公式。多个最优解存在时，不同平台或后端可能选择不同但等价的时刻/进路；耗时与完成时间也不会逐字相同。
 
 目前面向直接部署的 SwitchYard Hub，支持 WebSocket / Long Polling，不支持 Azure SignalR 的服务重定向，也未实现独立 SSE 传输。
 
@@ -90,9 +120,10 @@ Service 的 `CapacityAgentHub` 单条接收消息上限为 **80 MiB（83,886,080
 
 ```bash
 python -m capacity_agent --solve-input /path/to/input.json --output /path/to/output.json
+python -m capacity_agent --model station-capacity-fast-v1 --solve-input /path/to/input.json --output /path/to/output.json
 ```
 
-这里输入的是原始求解输入对象，而不是包含 `jobId`、`modelId` 和 `input` 的任务信封。输出为原始求解结果；`infeasible` 是有效求解结果，通过 `hasSolution` 判断是否有解。
+输入为原始求解输入对象。`--model` 默认选择 `station-capacity-v1`，在线任务通过协议中的 `modelId` 派发。输出为原始求解结果；`infeasible` 是有效求解结果，通过 `hasSolution` 判断是否有解。
 
 ## 验证
 
@@ -102,7 +133,7 @@ python -m capacity_agent --solve-input /path/to/input.json --output /path/to/out
 python -m unittest discover -s tests -t . -v
 ```
 
-普通测试覆盖模型约束、持久化、调度、进程隔离及取消，以及三种求解器的配置、实际并行工作进程和离线命令行。可选的 .NET 测试夹具引用仓库原有求解库，直接复用生产 Hub 的消息上限配置，并使用真实 ASP.NET SignalR；它仅用于开发验证：
+普通测试覆盖四个模型的约束、持久化、调度、进程隔离及取消，以及按模型配置、三个 OR-Tools 后端、实际并行工作进程和离线命令行。可选的 .NET 测试夹具引用仓库原有求解库，直接复用生产 Hub 的消息上限配置，并使用真实 ASP.NET SignalR；它仅用于开发验证：
 
 ```bash
 dotnet run --project tests/dotnet/ParityHost.csproj
@@ -114,7 +145,16 @@ dotnet run --project tests/dotnet/ParityHost.csproj
 SWITCHYARD_TEST_SERVER=http://127.0.0.1:端口/app/ python -m unittest discover -s tests -t . -v
 ```
 
-测试比较 Python/C# 的求解状态、目标、界、能力值、总占用时间及事件时刻，并注入日志确认/结果确认前断线，检查重连、任务去重、并发拒绝、服务端取消及退出恢复。回传回归覆盖 70 MiB 结果恢复与内容摘要校验、默认 32 KiB 拒绝后的原结果重传、三个任务先后/同时完成、另一个任务运行时确认丢失及 Long Polling 大结果。所有测试队列使用临时目录，不读写运行中 Agent 的待回传结果。不设置 `SWITCHYARD_TEST_SERVER` 时，这组联调测试会明确跳过。
+测试比较 Python/C# 四模型的注册描述、求解状态、目标、界、能力值、总占用时间及约束满足情况；快速模型额外核对事件时刻和提示。通过真实 SignalR 派发四种模型，并注入日志确认/结果确认前断线，检查重连、任务去重、并发拒绝、服务端取消及退出恢复。回传回归覆盖 70 MiB 结果恢复与内容摘要校验、默认 32 KiB 拒绝后的原结果重传、三个任务先后/同时完成、另一个任务运行时确认丢失及 Long Polling 大结果。所有测试队列使用临时目录，不读写运行中 Agent 的待回传结果。不设置 `SWITCHYARD_TEST_SERVER` 时，这组联调测试会明确跳过。
+
+禁止监听本地端口的环境可通过标准输入直接调用同一 C# 求解库，执行模型描述及 36 组求解差分检查：
+
+```bash
+dotnet build tests/dotnet/ParityHost.csproj
+SWITCHYARD_TEST_DOTNET="$PWD/tests/dotnet/bin/Debug/net10.0/ParityHost.dll" python -m unittest tests.test_solver_parity -v
+```
+
+此模式不启动 Web 服务。SignalR 传输和断线恢复的真实连线测试仍需使用上面的 `SWITCHYARD_TEST_SERVER` 模式。
 
 ## 代码入口
 
@@ -125,6 +165,10 @@ SWITCHYARD_TEST_SERVER=http://127.0.0.1:端口/app/ python -m unittest discover 
 | `storage.py`、`resources.py` | 本地队列/历史、资源采样 |
 | `domain.py`、`process.py` | 输入校验、候选资源、过程引用解析 |
 | `solver.py` | Python MIP 变量、约束、目标及结果 |
+| `fast_solver.py` | 固定进路与顺序、严格间隔、DAG 最长路和冲突校验 |
+| `complex_solver.py` | 复杂作业 MIP 与共享事件/锚/资源模型构建 |
+| `sequential_solver.py` | 逐列加车、前轮离散决策固定及总预算控制 |
+| `registry.py` | 四模型描述、按 ID 延迟加载与统一派发 |
 | `executor.py`、`worker.py` | 独立求解进程、原生日志及取消 |
 
 实现对照：[C# Agent](../SwitchYard.WebApi/SwitchYard.CapacityAgent)、[C# Solver](../SwitchYard.WebApi/SwitchYard.CapacitySolver)、[协议 DTO](../SwitchYard.WebApi/SwitchYard.Capacity/Contracts/CapacityAgentContracts.cs)。SignalR 协议依据 ASP.NET 官方的 [Hub Protocol](https://github.com/dotnet/aspnetcore/blob/main/src/SignalR/docs/specs/HubProtocol.md) 和 [Transport Protocols](https://github.com/dotnet/aspnetcore/blob/main/src/SignalR/docs/specs/TransportProtocols.md)。

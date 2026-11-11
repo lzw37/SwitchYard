@@ -1,6 +1,6 @@
 import type { StationLayoutDocument } from '@switchyard/station-layout'
 import { buildRouteProfile, type TractionStationRoute } from './routeProfile.ts'
-import { defaultRunOptions, tractionModeForRoute, type TractionRouteProfile } from './tractionCalculation.ts'
+import { defaultRunOptions, tractionModeForRoute, type TractionMode, type TractionRouteProfile } from './tractionCalculation.ts'
 import { buildTractionApiRequest } from './tractionApi.ts'
 import { applySpeedLimitPoints, pointsFromSegments, setIntervalLimit, validateSpeedLimitPoints } from './speedLimitPoints.ts'
 import { validateTrainPresetCatalog, type TrainPresetCatalog } from './trainPresets.ts'
@@ -37,6 +37,38 @@ export type TractionBatchField = 'train' | 'mode' | 'run' | 'signal' | 'line'
 const pairKey = (routeId: string, continuationId: string) => JSON.stringify([routeId, continuationId])
 const fail = (message: string): never => { throw new Error(message) }
 const inRange = (value: unknown, min: number, max: number): value is number => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+
+/** Common controls expose every parameter used by at least one selected movement. */
+export function tractionBatchRunCapabilities(modes: readonly TractionMode[]) {
+    return {
+        initialSpeed: modes.some(mode => mode !== 'departure'),
+        finalSpeed: modes.some(mode => mode !== 'arrival'),
+        braking: modes.some(mode => mode === 'arrival' || mode === 'through'),
+        departure: modes.some(mode => mode === 'departure' || mode === 'through'),
+    }
+}
+
+/** Start with the selected drafts, taking mode-specific values from an applicable route. */
+export function createTractionBatchCommonWorkspace(workspaces: TractionWorkspaceContent[]): TractionWorkspaceContent {
+    const first = workspaces[0] ?? fail('请先选择已载入参数的进路。')
+    const common = copyWorkspaceContent(first), run = common.settings.run
+    const sources = workspaces.map(workspace => ({ run: workspace.settings.run, capabilities: tractionBatchRunCapabilities([workspace.settings.run.mode]) }))
+    const initial = sources.find(source => source.capabilities.initialSpeed)?.run
+    const final = sources.find(source => source.capabilities.finalSpeed)?.run
+    const braking = sources.find(source => source.capabilities.braking)?.run
+    const departure = sources.find(source => source.capabilities.departure)?.run
+    if (initial) run.initialSpeedKmh = initial.initialSpeedKmh
+    if (final) run.finalSpeedKmh = final.finalSpeedKmh
+    if (braking) {
+        run.brakingDistanceM = braking.brakingDistanceM ?? null
+        run.brakingMaxSpeedKmh = braking.brakingMaxSpeedKmh ?? null
+    }
+    if (departure) {
+        run.departureSectionLengthM = departure.departureSectionLengthM ?? 0
+        run.departureSectionMaxSpeedKmh = departure.departureSectionMaxSpeedKmh ?? null
+    }
+    return common
+}
 
 /** Include uncalculated station routes and existing continuation combinations, once each. */
 export function tractionBatchCandidates(routes: BatchStationRoute[], cases: TractionRouteCase[]): TractionBatchCandidate[] {
@@ -148,7 +180,21 @@ export function applyTractionBatchParameters(target: TractionWorkspaceContent, c
         const defaults = defaultRunOptions(mode)
         next.settings.run = { ...next.settings.run, mode, initialSpeedKmh: defaults.initialSpeedKmh, finalSpeedKmh: defaults.finalSpeedKmh }
     }
-    if (fields.includes('run')) next.settings.run = { ...source.settings.run, mode, stops: next.settings.run.stops.map(stop => ({ ...stop })) }
+    if (fields.includes('run')) {
+        const capabilities = tractionBatchRunCapabilities([mode]), run = next.settings.run, values = source.settings.run
+        run.stepM = values.stepM
+        run.maxPointCount = values.maxPointCount
+        if (capabilities.initialSpeed) run.initialSpeedKmh = values.initialSpeedKmh
+        if (capabilities.finalSpeed) run.finalSpeedKmh = values.finalSpeedKmh
+        if (capabilities.braking) {
+            run.brakingDistanceM = values.brakingDistanceM
+            run.brakingMaxSpeedKmh = values.brakingMaxSpeedKmh
+        }
+        if (capabilities.departure) {
+            run.departureSectionLengthM = values.departureSectionLengthM
+            run.departureSectionMaxSpeedKmh = values.departureSectionMaxSpeedKmh
+        }
+    }
     if (mode === 'arrival') next.settings.run.finalSpeedKmh = 0
     if (mode === 'departure') next.settings.run.initialSpeedKmh = 0
     if (fields.includes('signal')) next.settings.signal = { ...source.settings.signal }

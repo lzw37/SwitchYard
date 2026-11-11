@@ -9,7 +9,7 @@
                 <ActionButton :icon="Plus" :disabled="editingLocked || !hasScope" @click="newTemplate" :label="ui('新建', 'New template')" />
                 <ActionButton variant="icon-text" :icon="DocumentCopy" :disabled="editingLocked || !hasScope || !current" @click="copyTemplate" :label="ui('复制作业过程', 'Duplicate process')" />
                 <ActionButton :icon="DocumentCopy" :disabled="editingLocked || !hasScope" @click="loadExample" :label="ui('加载测试案例', 'Load example')" />
-                <ActionButton type="primary" :icon="Check" :loading="saving" :disabled="loading || connecting || !current" @click="saveTemplate" :label="ui('保存模板', 'Save template')" />
+                <ActionButton type="primary" :icon="Check" :loading="saving" :disabled="editingLocked || !current" @click="saveTemplate" :label="ui('保存模板', 'Save template')" />
                 <ActionButton :icon="Delete" :disabled="editingLocked || !current" @click="deleteTemplate" :label="ui('删除模板', 'Delete template')" />
             </div>
             <el-tag v-if="preview" size="small" effect="plain" type="info">{{ ui('演示模式', 'Demo') }}</el-tag>
@@ -69,7 +69,13 @@
                                     <el-form-item :label="ui('活动名称', 'Activity name')"><el-input :model-value="selectedActivity.name" maxlength="100" @update:model-value="changeActivityName" /></el-form-item>
                                     <el-form-item :label="ui('活动类型', 'Activity type')"><el-select :model-value="selectedActivity.type" @change="changeActivityType"><el-option v-for="type in activityTypes" :key="type" :label="activityLabel(type)" :value="type" /></el-select></el-form-item>
 
-                                    <div class="process-form-pair"><el-form-item :label="ui('最小持续时间（分钟）', 'Minimum duration (min)')"><el-input-number :model-value="selectedActivity.minDuration" :value-on-clear="selectedActivity.minDuration" @change="commitNumber($event, value => { if (selectedActivity) selectedActivity.minDuration = value })" :min="0" :precision="2" controls-position="right" /></el-form-item><el-form-item :label="ui('最大持续时间（分钟）', 'Maximum duration (min)')"><el-input-number :model-value="selectedActivity.maxDuration" :value-on-clear="selectedActivity.maxDuration" @change="commitNumber($event, value => { if (selectedActivity) selectedActivity.maxDuration = value })" :min="0" :precision="2" controls-position="right" /></el-form-item></div>
+                                    <div class="process-form-pair">
+                                        <el-form-item :label="ui('最小持续时间（分钟）', 'Minimum duration (min)')">
+                                            <el-input-number :model-value="Number(selectedActivity.minDuration.toFixed(6))" :value-on-clear="selectedActivity.minDuration" @change="commitNumber($event, value => { if (selectedActivity) selectedActivity.minDuration = value })" :min="0" controls-position="right" />
+                                            <ActionButton class="process-duration-update" variant="text" type="primary" :disabled="editingLocked || preview || !selectedActivity.routeList.length" @click="openDurationDialog" :label="ui('按作业时间更新', 'Use route time')" />
+                                        </el-form-item>
+                                        <el-form-item :label="ui('最大持续时间（分钟）', 'Maximum duration (min)')"><el-input-number :model-value="selectedActivity.maxDuration" :value-on-clear="selectedActivity.maxDuration" @change="commitNumber($event, value => { if (selectedActivity) selectedActivity.maxDuration = value })" :min="0" :precision="2" controls-position="right" /></el-form-item>
+                                    </div>
                                     <el-form-item :label="ui('开始事件', 'Start event')"><el-input :model-value="eventName(selectedActivity.startEvent)" readonly /></el-form-item>
                                     <el-form-item :label="ui('结束事件', 'End event')"><el-input :model-value="eventName(selectedActivity.endEvent)" readonly /></el-form-item>
 
@@ -162,6 +168,22 @@
             </div>
         </template>
         <div v-else-if="!loading" class="process-empty"><h3>{{ hasScope ? ui('从一个作业模板开始', 'Create an operation template') : ui('请先选择车站方案', 'Select a station scheme') }}</h3><div v-if="hasScope"><ActionButton variant="icon-text" type="primary" :icon="DocumentCopy" :disabled="busy" @click="loadExample" :label="ui('查看测试案例', 'View example')" /><ActionButton variant="icon-text" :icon="Plus" :disabled="busy" @click="newTemplate" :label="ui('创建空白模板', 'Create blank template')" /></div></div>
+        <el-dialog v-model="durationDialogVisible" :title="ui('更新最小持续时间', 'Update minimum duration')" width="480px" style="max-width: calc(100vw - 32px)" append-to-body destroy-on-close>
+            <p class="process-duration-help">{{ ui('选择计算参数集，取当前活动备选进路中已配置的最小作业时间，并换算为分钟。未配置作业时间的进路将跳过。', 'Choose a parameter set to use the shortest configured operation time among this activity’s candidate routes, converted to minutes. Routes without an operation time are skipped.') }}</p>
+            <el-form label-position="top" :disabled="durationLoading || durationApplying">
+                <el-form-item :label="ui('计算参数集', 'Calculation parameter set')">
+                    <el-select v-model="durationParameterSetID" :loading="durationLoading" filterable :placeholder="ui('请选择计算参数集', 'Select a parameter set')" style="width: 100%">
+                        <el-option v-for="item in durationParameterSets" :key="item.id" :value="item.id" :label="item.name" />
+                    </el-select>
+                </el-form-item>
+            </el-form>
+            <el-alert v-if="durationError" :title="durationError" type="warning" show-icon :closable="false" />
+            <template #footer>
+                <ActionButton v-if="durationError" variant="text" :disabled="durationLoading || durationApplying" @click="loadDurationParameterSets" :label="ui('重新加载参数集', 'Reload parameter sets')" />
+                <ActionButton variant="text" @click="closeDurationDialog" :label="ui('取消', 'Cancel')" />
+                <ActionButton variant="text" type="primary" :loading="durationApplying" :disabled="durationLoading || durationApplying || !durationParameterSetID" @click="applyRouteMinimumDuration" :label="ui('更新最小持续时间', 'Update minimum duration')" />
+            </template>
+        </el-dialog>
     </section>
 </template>
 
@@ -172,9 +194,11 @@ import PaneDivider from '@/components/ui/PaneDivider.vue'
 import ProcessDiagram from './ProcessDiagram.vue'
 import { processTypeColors as typeColors } from './processDiagram'
 import { useI18n } from 'vue-i18n'
+import axios from 'axios'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useDeferredTabRefresh } from '../useDeferredTabRefresh'
 import { mergeProcessTemplateRefresh } from '../processTemplateRefresh'
+import { normalizeCalculationParameterSet, type CalculationParameterSet } from '../calculationParameterSets'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { Edit, Refresh, CirclePlus, Check, Close, Connection, Delete, DocumentCopy, List, Location, Plus, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import { activityLabels, activityTypes, anchorConnectsNodes, api, createEmptyTemplate, createExampleTemplate, createDemoCatalog, deriveEventNodeLists, getPrecedenceEndCandidates, getPrecedenceStartCandidates, makeID, removeActivity, removeAnchor, removeEvent, renameActivity, syncDwellingAnchors, syncEventNodeLists, validateTemplate, type ActivityType, type PrecedenceEndpoint, type ProcessActivity, type ProcessCatalog, type ProcessEvent, type ProcessScope, type ProcessTemplate, type ProcessTranslate } from '../operationProcess'
@@ -253,10 +277,17 @@ const saving = ref(false)
 const loadError = ref('')
 const conflictMessage = ref('')
 const busy = computed(() => loading.value || saving.value)
+const durationDialogVisible = ref(false)
+const durationParameterSets = ref<CalculationParameterSet[]>([])
+const durationParameterSetID = ref('')
+const durationLoading = ref(false)
+const durationApplying = ref(false)
+const durationError = ref('')
+let durationRequestVersion = 0
 const connecting = ref(false)
 const precedenceSource = ref<PrecedenceEndpoint | null>(null)
 const precedenceTarget = ref<PrecedenceEndpoint | null>(null)
-const editingLocked = computed(() => busy.value || connecting.value)
+const editingLocked = computed(() => busy.value || connecting.value || durationDialogVisible.value)
 const precedenceCandidates = computed(() => current.value ? (precedenceSource.value
     ? getPrecedenceStartCandidates(current.value, precedenceSource.value.activityID)
     : getPrecedenceEndCandidates(current.value)) : [])
@@ -308,6 +339,84 @@ function nodeName(id: string | null) { return catalog.value.nodes.find(item => i
 function routeName(id: string | null) { return catalog.value.routes.find(item => item.id === id)?.name || (id ? ui('进路不可用', 'Route unavailable') : ui('未选择进路', 'No route selected')) }
 function eventNodeSummary(eventID: string) { return `${ui('备选节点', 'Candidate nodes')}: ${(eventNodeLists.value.get(eventID) || []).map(nodeName).join('、') || ui('暂无', 'None')}` }
 function isUnsaved(template: ProcessTemplate) { return saved.value.get(template.id) !== JSON.stringify(template) }
+function closeDurationDialog() {
+    durationRequestVersion++
+    durationDialogVisible.value = false
+    durationLoading.value = false
+    durationApplying.value = false
+}
+async function openDurationDialog() {
+    if (editingLocked.value || props.preview || !hasScope.value || !selectedActivity.value?.routeList.length) return
+    durationParameterSets.value = []
+    durationParameterSetID.value = ''
+    durationError.value = ''
+    durationDialogVisible.value = true
+    await loadDurationParameterSets()
+}
+async function loadDurationParameterSets() {
+    if (!durationDialogVisible.value || durationApplying.value) return
+    const version = ++durationRequestVersion, capturedKey = scopeKey.value
+    durationLoading.value = true
+    durationError.value = ''
+    durationParameterSets.value = []
+    try {
+        const response = await axios.get('/StationLayout/GetCalculationParameterSets', { params: { ...scope.value } })
+        if (version !== durationRequestVersion || capturedKey !== scopeKey.value || !durationDialogVisible.value) return
+        durationParameterSets.value = response.data.map(normalizeCalculationParameterSet)
+        if (!durationParameterSets.value.some(item => item.id === durationParameterSetID.value)) {
+            durationParameterSetID.value = (durationParameterSets.value.find(item => item.isDefault) || durationParameterSets.value[0])?.id || ''
+        }
+        if (!durationParameterSets.value.length) durationError.value = ui('当前车站方案没有计算参数集，请先在计算参数页面创建。', 'This station scheme has no parameter sets. Create one in Calculation Parameters first.')
+    } catch (error) {
+        if (version === durationRequestVersion) {
+            durationParameterSetID.value = ''
+            durationError.value = errorMessage(error, ui('读取计算参数集失败，请重试。', 'Could not load parameter sets. Try again.'))
+        }
+    } finally { if (version === durationRequestVersion) durationLoading.value = false }
+}
+async function applyRouteMinimumDuration() {
+    const model = current.value, activity = selectedActivity.value, parameterSetID = durationParameterSetID.value
+    if (!durationDialogVisible.value || durationLoading.value || durationApplying.value || busy.value || !model || !activity
+        || !activity.routeList.length || !durationParameterSets.value.some(item => item.id === parameterSetID)) return
+    const version = ++durationRequestVersion, capturedKey = scopeKey.value, capturedScope = { ...scope.value }
+    const routeIDs = [...new Set(activity.routeList)], routeSnapshot = JSON.stringify(activity.routeList), previousMinimum = activity.minDuration
+    const isCurrent = () => version === durationRequestVersion && durationDialogVisible.value && capturedKey === scopeKey.value
+        && current.value === model && selectedActivity.value === activity && JSON.stringify(activity.routeList) === routeSnapshot
+        && activity.minDuration === previousMinimum && durationParameterSetID.value === parameterSetID
+    durationApplying.value = true
+    durationError.value = ''
+    try {
+        const operationTimes = await Promise.all(routeIDs.map(async routeID => {
+            const response = await axios.get('/StationLayout/GetStationRouteTimes', {
+                params: { ...capturedScope, routeID, trainTypeID: '', calculationParameterSetID: parameterSetID, includeOperationTime: true },
+            })
+            const value: unknown = response.data?.operationTimeS
+            if (value === null) return null
+            if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+                throw new Error(ui('进路作业时间数据无效，请检查计算参数后重试。', 'Invalid route operation time. Check the calculation parameters and retry.'))
+            }
+            return value
+        }))
+        if (!isCurrent()) return
+        const configuredTimes = operationTimes.filter((value): value is number => value !== null)
+        if (!configuredTimes.length) {
+            durationError.value = ui('这些备选进路均未配置作业时间，已保留原最小持续时间。', 'None of these candidate routes has an operation time. The minimum duration is unchanged.')
+            return
+        }
+        // Retain the exact seconds-to-minutes conversion; the input only formats its displayed value.
+        activity.minDuration = Math.min(...configuredTimes) / 60
+        const missingCount = operationTimes.length - configuredTimes.length
+        const message = ui(`最小持续时间已更新为 ${Number(activity.minDuration.toFixed(6))} 分钟，请保存模板。`, `Minimum duration updated to ${Number(activity.minDuration.toFixed(6))} min. Save the template to keep it.`)
+        const warnings: string[] = []
+        if (missingCount) warnings.push(ui(`已跳过 ${missingCount} 条未配置作业时间的进路。`, `Skipped ${missingCount} routes without an operation time.`))
+        if (activity.minDuration > activity.maxDuration) warnings.push(ui('更新后的最小持续时间超过最大持续时间，请检查最大值。', 'The new minimum exceeds the maximum duration. Check the maximum value.'))
+        closeDurationDialog()
+        if (warnings.length) ElMessage.warning([message, ...warnings].join(' '))
+        else ElMessage.success(message)
+    } catch (error) {
+        if (isCurrent()) durationError.value = errorMessage(error, ui('读取进路作业时间失败，已保留原最小持续时间。', 'Could not load route operation times. The minimum duration is unchanged.'))
+    } finally { if (version === durationRequestVersion) durationApplying.value = false }
+}
 function selectObject(kind: ObjectKind | 'template', id: string) { if (connecting.value) return; selection.value = { kind, id }; if (kind !== 'template') listTab.value = kind }
 function selectListRow(row: ListRow) { selectObject(listTab.value, row.id) }
 function selectTemplate(id: string) { if (busy.value) return; current.value = templates.value.find(item => item.id === id) || null; selection.value = current.value ? { kind: 'template', id } : null; conflictMessage.value = '' }
@@ -353,7 +462,7 @@ async function loadScope() {
 useDeferredTabRefresh({
     active: () => props.active,
     scope: () => scopeKey.value,
-    blocked: () => saving.value || connecting.value,
+    blocked: () => saving.value || connecting.value || durationDialogVisible.value,
     refresh: async isCurrent => {
         if (!hasScope.value || props.preview) return
         const epoch = ++requestEpoch, capturedKey = scopeKey.value, capturedScope = { ...scope.value }
@@ -591,6 +700,11 @@ function protectDrafts(event: BeforeUnloadEvent) {
 }
 window.addEventListener('beforeunload', protectDrafts)
 window.addEventListener('keydown', handleConnectionEscape)
+watch(durationDialogVisible, value => { if (!value) closeDurationDialog() }, { flush: 'sync' })
+watch([scopeKey, () => current.value?.id, () => selection.value?.kind, () => selection.value?.id,
+    () => JSON.stringify(selectedActivity.value?.routeList), () => props.active], () => {
+    if (durationDialogVisible.value) closeDurationDialog()
+}, { flush: 'sync' })
 watch([scopeKey, () => current.value?.id], cancelPrecedence)
 watch(busy, value => { if (value) cancelPrecedence() })
 watch([() => current.value?.activities.map(activity => `${activity.id}:${activity.startEvent}:${activity.endEvent}`).join('|'), () => current.value?.events.map(event => event.id).join('|')], () => { if (connecting.value) cancelPrecedence() })
@@ -605,7 +719,7 @@ function getReportSnapshot(caption = current.value?.name || '', namesOnly = fals
     return { model: clone(current.value), catalog: clone(catalog.value), figure: canvasRef.value?.exportReportFigure(caption, namesOnly) || null, zoom: zoom.value }
 }
 defineExpose({ getReportSnapshot, getReportViewState: () => ({ zoom: zoom.value }) })
-onBeforeUnmount(() => { requestEpoch++; cancelPrecedence(); endDrag(); window.removeEventListener('beforeunload', protectDrafts); window.removeEventListener('keydown', handleConnectionEscape) })
+onBeforeUnmount(() => { requestEpoch++; closeDurationDialog(); cancelPrecedence(); endDrag(); window.removeEventListener('beforeunload', protectDrafts); window.removeEventListener('keydown', handleConnectionEscape) })
 </script>
 
 <style scoped>
@@ -664,6 +778,8 @@ onBeforeUnmount(() => { requestEpoch++; cancelPrecedence(); endDrag(); window.re
 .process-inspector :deep(.el-select), .process-inspector :deep(.el-input-number) { width: 100%; }
 .process-inspector :deep(.el-input-number .el-input__inner) { text-align: left; }
 .process-form-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.process-form-pair :deep(.process-duration-update) { margin-top: 6px; }
+.process-duration-help { margin: 0 0 18px; color: #6b7b91; line-height: 1.7; }
 .process-class-note { font-size: 10px; color: #8c9aaf; padding: 0 0 18px; margin-top: -8px; }
 .process-section-label { font-size: 12px; font-weight: 650; color: #526780; border-top: 1px solid #edf1f6; padding-top: 18px; margin: 21px 0 15px; }
 .process-section-label span { font-size: 10px; font-weight: 400; color: #9aa7b9; margin-left: 8px; }

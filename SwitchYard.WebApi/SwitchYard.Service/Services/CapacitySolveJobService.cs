@@ -484,6 +484,8 @@ public sealed class CapacitySolveJobService
             job.Error = null;
             if (!completion.Success)
                 job.Warnings.Add(completion.Error ?? "CapacityAgent 未标记为成功，已保留返回的数据。");
+            SaturatedOperationPlanService.AppendSolverWarnings(completion.Result!.Value, job.Warnings);
+            if (job.Warnings.Count > 0) job.ProgressMessage = $"求解完成；存在 {job.Warnings.Count} 条提示";
             try
             {
                 candidate.SaturatedPlanContext = PreparePlanContext(job, record.Request, record.SaturatedPlanContext, false);

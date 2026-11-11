@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { parse, compileScript } from '@vue/compiler-sfc'
+import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
 import * as routeTypes from './routeTypes.ts'
@@ -23,7 +23,7 @@ function compile(name) {
 }
 
 function fixture(t, name, options = {}) {
-    const scheme = vue.ref(options.stationSchemeId ?? 'S'), parameterSet = vue.ref('P'), requests = [], unmount = [], errors = []
+    const scheme = vue.ref(options.stationSchemeId ?? 'S'), parameterSet = vue.ref('P'), requests = [], unmount = [], errors = [], warnings = []
     let hold = false
     const db = {
         schemes: [{ id: 'S', name: 'Original station' }],
@@ -34,6 +34,7 @@ function fixture(t, name, options = {}) {
             trainTypes: ['PassengerTrain', 'FreightTrain'], nodeList: 'N,N2', linkList: 'L', cellList: 'C', startNodeID: 'N', endNodeID: 'N2' }],
         ends: [{ instanceID: 'I', stationSchemeID: 'S', id: 'E', bindingNodeID: 'N', type: 'StationEntrance', segmentTag: 'Original end', sidingTag: '' }],
         times: { operationTimeS: 10, times: [{ instanceID: 'I', stationSchemeID: 'S', routeID: 'R', trainTypeID: '', cellID: 'C', startOccupationShift: -10, endOccupationShift: 10 }] },
+        batchResult: { routeCount: 0, rowCount: 0 },
     }
     const read = url => {
         if (url.endsWith('/GetStationSchemes')) return db.schemes
@@ -42,6 +43,7 @@ function fixture(t, name, options = {}) {
         if (url.endsWith('/GetStationRouteEnds')) return db.ends
         if (url.endsWith('/GetStationRouteTimes')) return db.times
         if (url.endsWith('/SaveStationRouteTimes')) return db.times
+        if (url.endsWith('/BatchSetStationRouteTimes')) return db.batchResult
         if (url.endsWith('/SearchRoutes')) return { routes: [{ nodeIDs: ['N', 'N2'], linkIDs: ['L'], cellIDs: ['C'] }] }
         throw new Error(`Unexpected API ${url}`)
     }
@@ -62,10 +64,17 @@ function fixture(t, name, options = {}) {
         require(id) {
             if (id === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { unmount.push(fn) } }
             if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
-            if (id === 'element-plus') return { ElMessage: { error: message => errors.push(message), warning() {}, info() {}, success() {} }, ElMessageBox: {} }
+            if (id === 'element-plus') return { ElMessage: { error: message => errors.push(message), warning: message => warnings.push(message), info() {}, success() {} }, ElMessageBox: {} }
             if (id === '@/utils/axios') return { default: { get: request, post: (url, _data, config) => request(url, config), put: (url, data, config) => {
-                db.times = { operationTimeS: data.operationTimeS, times: data.times.map(row => ({ ...row, routeID: data.routeID })) }
-                return request(url, config)
+                if (url.endsWith('/BatchSetStationRouteTimes')) {
+                    const setting = data.settings.find(setting => setting.type === db.routes[0].type && setting.routeIDs.includes(db.routes[0].id))
+                    if (setting) {
+                        if ('operationTimeS' in setting) db.times.operationTimeS = setting.operationTimeS
+                        db.times.times = db.times.times.map(row => ({ ...row, startOccupationShift: setting.startOccupationShift, endOccupationShift: setting.endOccupationShift }))
+                    }
+                    db.batchResult = { routeCount: data.settings.reduce((sum, setting) => sum + setting.routeIDs.length, 0), rowCount: db.times.times.length }
+                } else db.times = { operationTimeS: data.operationTimeS, times: data.times.map(row => ({ ...row, routeID: data.routeID })) }
+                return request(url, { ...config, data: plain(data) })
             } } }
             if (id === '@/stores/capacity') return { useCapacityStore: () => store }
             if (id === './useStationSchemeSelection') return { useStationSchemeSelection: () => scheme }
@@ -83,11 +92,309 @@ function fixture(t, name, options = {}) {
     const props = vue.reactive({ selectedInstanceId: 'I', active: true })
     const state = scope.run(() => exports.default.setup(props, { expose() {} }))
     t.after(() => { unmount.forEach(fn => fn()); scope.stop() })
-    return { state, props, scheme, parameterSet, store, db, requests, errors,
+    return { state, props, scheme, parameterSet, store, db, requests, errors, warnings,
         hold(value) { hold = value },
         async reenter() { props.active = false; props.active = true; await flush() },
     }
 }
+
+function renderCalculationControl(f, matches, locals = {}) {
+    const { descriptor } = parse(readFileSync(new URL('./CalculationParameters.vue', import.meta.url), 'utf8'))
+    const find = node => matches(node) ? node : (node.children || []).map(find).find(Boolean)
+    const control = find(descriptor.template.ast)
+    assert.ok(control, 'The requested calculation parameter control must exist')
+    const template = compileTemplate({ source: control.loc.source, filename: 'CalculationParameters.vue', id: 'calculation-control' })
+    assert.deepEqual(template.errors, [])
+    const exports = {}
+    runInNewContext(ts.transpileModule(template.code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
+        { exports, require: () => ({ ...vue, resolveComponent: name => ({ name }) }) })
+    return () => exports.render(vue.proxyRefs({ ...f.state, ...locals }), [])
+}
+
+test('batch operation-time column edits selected routes and refreshes the saved duration', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.db.routes.push({ ...f.db.routes[0], id: 'R2' }, { ...f.db.routes[0], id: 'D', type: 'Departure' })
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    const row = f.state.batchRouteTimeSettings.value.find(row => row.type === 'Arrival')
+    assert.equal(row.operationTimeS, null, 'New batch settings keep existing durations by default')
+    row.selected = true
+    row.selectedRouteIds = ['R']
+    row.startOccupationShift = -18
+    row.endOccupationShift = 5
+    f.state.batchRouteTimeSettings.value.find(row => row.type === 'Departure').selectedRouteIds = []
+
+    const render = renderCalculationControl(f, node => node.tag === 'el-input-number' && node.loc.source.includes('row.operationTimeS'), { row })
+    assert.equal(render().props['model-value'], undefined)
+    assert.equal(render().props.min, 0)
+    assert.equal(render().props.precision, 3)
+    assert.equal(render().props.placeholder, 'calculationParameters.batchSet.keepOperationTime')
+    render().props['onUpdate:modelValue'](42.125)
+    assert.equal(row.operationTimeS, 42.125)
+    f.state.batchSettingRouteTimes.value = true
+    assert.equal(render().props.disabled, true)
+    f.state.batchSettingRouteTimes.value = false
+    f.state.batchSetDialogVisible.value = false
+    f.state.openBatchSetDialog()
+    assert.equal(f.state.batchRouteTimeSettings.value.find(row => row.type === 'Arrival').operationTimeS, 42.125)
+    await f.state.applyBatchSetRouteTimes()
+    const saved = f.requests.find(request => request.url.endsWith('/BatchSetStationRouteTimes')).config.data
+    assert.deepEqual(saved, { instanceID: 'I', stationSchemeID: 'S', calculationParameterSetID: 'P', trainTypeID: '',
+        settings: [{ type: 'Arrival', routeIDs: ['R'], operationTimeS: 42.125, startOccupationShift: -18, endOccupationShift: 5 }] })
+    assert.equal(f.state.routeOperationTimeS.value, 42.125)
+    assert.equal(f.state.routeTimes.value[0].startOccupationShift, -18)
+    assert.equal(f.state.batchSetDialogVisible.value, false)
+    assert.deepEqual(f.errors, [])
+})
+
+test('batch operation time accepts zero and leaves existing values unchanged when blank', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.state.openBatchSetDialog()
+    f.state.batchRouteTimeSettings.value[0].selected = true
+    await f.state.applyBatchSetRouteTimes()
+    const calls = () => f.requests.filter(request => request.url.endsWith('/BatchSetStationRouteTimes'))
+    assert.equal(Object.hasOwn(calls().at(-1).config.data.settings[0], 'operationTimeS'), false)
+    assert.equal(f.state.routeOperationTimeS.value, 10)
+    f.state.openBatchSetDialog()
+    f.state.batchRouteTimeSettings.value[0].operationTimeS = 0
+    await f.state.applyBatchSetRouteTimes()
+    assert.equal(calls().at(-1).config.data.settings[0].operationTimeS, 0)
+    assert.equal(f.state.routeOperationTimeS.value, 0)
+    assert.deepEqual(f.errors, [])
+})
+
+test('invalid batch operation times are rejected before any route is submitted', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.state.openBatchSetDialog()
+    f.state.batchRouteTimeSettings.value[0].selected = true
+    const count = f.requests.length
+    for (const invalid of [-1, NaN, Infinity]) {
+        f.state.batchRouteTimeSettings.value[0].operationTimeS = invalid
+        await f.state.applyBatchSetRouteTimes()
+        assert.equal(f.requests.length, count)
+        assert.equal(f.state.batchSetDialogVisible.value, true)
+        assert.equal(f.warnings.at(-1), 'calculationParameters.batchSet.invalidOperationTime')
+    }
+    assert.equal(f.state.routeOperationTimeS.value, 10)
+})
+
+test('batch settings always show all six standard types and disable empty categories without submitting them', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.state.openBatchSetDialog()
+    assert.deepEqual(plain(f.state.batchRouteTimeSettings.value.map(row => [row.type, row.routeCount])),
+        routeTypes.stationRouteTypes.map(type => [type, type === 'Arrival' ? 1 : 0]))
+    const locals = { row: vue.ref(f.state.batchRouteTimeSettings.value.find(row => row.type === 'Departure')) }
+    const controls = [
+        renderCalculationControl(f, node => node.tag === 'ActionButton' && node.loc.source.includes('openBatchRouteList(row.type)'), locals),
+        renderCalculationControl(f, node => node.tag === 'el-input-number' && node.loc.source.includes('row.operationTimeS'), locals),
+        ...['row.startOccupationShift', 'row.endOccupationShift'].map(field => renderCalculationControl(f,
+            node => node.tag === 'el-input-number' && node.loc.source.includes('calc-batch-shift-input') && node.loc.source.includes(field), locals)),
+    ]
+    for (const render of controls) assert.equal(render().props.disabled, true, 'Empty categories cannot select routes or edit times')
+    locals.row.value = f.state.batchRouteTimeSettings.value.find(row => row.type === 'Arrival')
+    for (const render of controls) assert.equal(render().props.disabled, true, 'Populated categories remain disabled until checked')
+    locals.row.value.selected = true
+    for (const render of controls) assert.equal(render().props.disabled, false, 'Checked populated categories become editable')
+    await f.state.applyBatchSetRouteTimes()
+    const saved = f.requests.find(request => request.url.endsWith('/BatchSetStationRouteTimes')).config.data.settings
+    assert.deepEqual(saved, [{ type: 'Arrival', routeIDs: ['R'], startOccupationShift: 0, endOccupationShift: 0 }])
+
+    f.db.routes.push({ ...f.db.routes[0], id: 'D', type: 'Departure' })
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    assert.deepEqual(plain(f.state.batchRouteTimeSettings.value.find(row => row.type === 'Departure').selectedRouteIds), ['D'],
+        'A newly populated category selects its available route after being an empty category')
+    assert.deepEqual(f.errors, [])
+})
+
+test('all standard and custom route types have selectable counts and submit their own time settings', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    const types = [...routeTypes.stationRouteTypes, 'Custom movement']
+    const base = f.db.routes[0]
+    f.db.routes = types.map((type, index) => ({ ...base, id: index === 0 ? 'R' : `T${index}`, type }))
+    f.db.routes.push({ ...base, id: 'L2', type: 'Locomotive' })
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    const rows = f.state.batchRouteTimeSettings.value
+    assert.deepEqual(plain(rows.map(row => row.type)), types)
+    assert.deepEqual(plain(rows.map(row => row.routeCount)), [1, 1, 1, 1, 2, 1, 1])
+    rows.forEach((row, index) => {
+        assert.equal(row.selectedRouteIds.length, row.routeCount)
+        row.selected = true
+        row.operationTimeS = index + 20.125
+        row.startOccupationShift = -index - 1
+        row.endOccupationShift = index + 2
+    })
+    const typeColumn = renderCalculationControl(f,
+        node => node.tag === 'el-table-column' && node.loc.source.includes('calculationParameters.batchSet.routeType'))()
+    const text = node => Array.isArray(node) ? node.map(text).join('') : typeof node.children === 'string' ? node.children : text(node.children || [])
+    for (const row of rows) {
+        assert.equal(text(typeColumn.children.default({ row })), row.type === 'Custom movement' ? row.type
+            : `routeDesign.stationRoute.types.${row.type.toLowerCase()}`)
+    }
+    await f.state.applyBatchSetRouteTimes()
+    const saved = f.requests.find(request => request.url.endsWith('/BatchSetStationRouteTimes')).config.data
+    assert.equal(saved.calculationParameterSetID, 'P')
+    assert.equal(saved.settings.length, types.length)
+    for (let index = 0; index < types.length; index++) {
+        assert.deepEqual(saved.settings[index], { type: types[index], routeIDs: plain(rows[index].selectedRouteIds),
+            operationTimeS: index + 20.125, startOccupationShift: -index - 1, endOccupationShift: index + 2 })
+    }
+    assert.deepEqual(f.errors, [])
+})
+
+test('legacy aliases share standard categories while requests keep exact stored types and selected route IDs', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    const base = f.db.routes[0]
+    const additions = [
+        ['A1', 'arr'], ['A2', 'ARR'], ['A3', '接车进路'], ['A4', 'Ar_ri-val'], ['A5', 'arr'],
+        ['D1', 'dep'], ['D2', '发车'], ['P1', 'pass'], ['P2', '通过进路'],
+        ['S1', '调车进路'], ['L1', '机车走行'], ['W1', '停留进路'],
+    ]
+    f.db.routes.push(...additions.map(([id, type]) => ({ ...base, id, type })))
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    const rows = f.state.batchRouteTimeSettings.value
+    assert.deepEqual(plain(rows.map(row => [row.type, row.routeCount])), [
+        ['Arrival', 6], ['Departure', 2], ['Through', 2], ['Shunting', 1], ['Locomotive', 1], ['Dwelling', 1],
+    ])
+    const excluded = new Set(['A2', 'A5', 'D2', 'P2'])
+    for (const row of rows) {
+        row.selected = true
+        row.selectedRouteIds = row.selectedRouteIds.filter(id => !excluded.has(id))
+        row.operationTimeS = 35.5
+        row.startOccupationShift = -8
+        row.endOccupationShift = 4
+    }
+    await f.state.applyBatchSetRouteTimes()
+    const saved = f.requests.find(request => request.url.endsWith('/BatchSetStationRouteTimes')).config.data.settings
+    const pairs = saved.flatMap(setting => setting.routeIDs.map(id => [id, setting.type])).sort((a, b) => a[0].localeCompare(b[0]))
+    const expected = [['R', 'Arrival'], ...additions].filter(([id]) => !excluded.has(id)).sort((a, b) => a[0].localeCompare(b[0]))
+    assert.deepEqual(pairs, expected)
+    assert.ok(saved.every(setting => setting.operationTimeS === 35.5 && setting.startOccupationShift === -8 && setting.endOccupationShift === 4))
+    assert.deepEqual(f.errors, [])
+})
+
+test('batch type checkboxes enable only checked rows and retain their route choices and time parameters', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.db.routes.push({ ...f.db.routes[0], id: 'D1', type: 'Departure' }, { ...f.db.routes[0], id: 'D2', type: 'Departure' })
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    assert.ok(f.state.batchRouteTimeSettings.value.every(row => row.selected === false), 'Types start unchecked')
+    const rows = f.state.batchRouteTimeSettings.value
+    const departure = rows.find(row => row.type === 'Departure')
+    departure.selectedRouteIds = ['D2']
+    departure.operationTimeS = 26.125
+    departure.startOccupationShift = -9
+    departure.endOccupationShift = 4
+    rows.find(row => row.type === 'Arrival').operationTimeS = NaN
+    const select = renderCalculationControl(f, node => node.tag === 'el-checkbox' && node.loc.source.includes('row.selected'), { row: departure })
+    const controls = [
+        renderCalculationControl(f, node => node.tag === 'ActionButton' && node.loc.source.includes('openBatchRouteList(row.type)'), { row: departure }),
+        renderCalculationControl(f, node => node.tag === 'el-input-number' && node.loc.source.includes('row.operationTimeS'), { row: departure }),
+        ...['row.startOccupationShift', 'row.endOccupationShift'].map(field => renderCalculationControl(f,
+            node => node.tag === 'el-input-number' && node.loc.source.includes('calc-batch-shift-input') && node.loc.source.includes(field), { row: departure })),
+    ]
+    const apply = renderCalculationControl(f, node => node.tag === 'ActionButton' && node.loc.source.includes('@click="applyBatchSetRouteTimes"'))
+    assert.equal(select().props.modelValue, false)
+    assert.equal(select().props.disabled, false, 'The type checkbox remains usable while its row is unchecked')
+    for (const render of controls) assert.equal(render().props.disabled, true, 'Unchecked types disable their route list and all three time inputs')
+    assert.equal(apply().props.disabled, true)
+    const before = f.requests.length
+    await f.state.applyBatchSetRouteTimes()
+    assert.equal(f.requests.length, before, 'Unchecked types never send a batch request')
+    select().props['onUpdate:modelValue'](true)
+    assert.equal(departure.selected, true)
+    assert.equal(apply().props.disabled, false)
+    for (const render of controls) assert.equal(render().props.disabled, false, 'Checking a type enables every editable control in that row')
+    f.state.batchSettingRouteTimes.value = true
+    assert.equal(select().props.disabled, true)
+    assert.equal(apply().props.disabled, true)
+    for (const render of controls) assert.equal(render().props.disabled, true, 'Submitting disables the entire checked row')
+    f.state.batchSettingRouteTimes.value = false
+    select().props['onUpdate:modelValue'](false)
+    for (const render of controls) assert.equal(render().props.disabled, true, 'Unchecking disables the row again')
+    select().props['onUpdate:modelValue'](true)
+    for (const render of controls) assert.equal(render().props.disabled, false)
+    assert.deepEqual(plain(departure.selectedRouteIds), ['D2'])
+    assert.equal(departure.operationTimeS, 26.125)
+    assert.equal(departure.startOccupationShift, -9)
+    assert.equal(departure.endOccupationShift, 4)
+    await f.state.applyBatchSetRouteTimes()
+    const saved = f.requests.find(request => request.url.endsWith('/BatchSetStationRouteTimes')).config.data
+    assert.deepEqual(saved.settings, [{ type: 'Departure', routeIDs: ['D2'], operationTimeS: 26.125,
+        startOccupationShift: -9, endOccupationShift: 4 }])
+    assert.equal(f.state.routeOperationTimeS.value, 10, 'The unchecked arrival route retains its saved duration')
+    assert.deepEqual(f.errors, [])
+})
+
+test('batch type header selects available types, shows partial selection and preserves route choices', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.db.routes.push({ ...f.db.routes[0], id: 'D1', type: 'Departure' }, { ...f.db.routes[0], id: 'D2', type: 'Departure' })
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    const rows = f.state.batchRouteTimeSettings.value
+    const arrival = rows.find(row => row.type === 'Arrival'), departure = rows.find(row => row.type === 'Departure')
+    departure.selectedRouteIds = ['D2']
+    const header = renderCalculationControl(f, node => node.tag === 'el-checkbox' && node.loc.source.includes('toggleAllBatchRouteTypes'))
+    const locals = { row: vue.ref(arrival) }
+    const select = renderCalculationControl(f, node => node.tag === 'el-checkbox' && node.loc.source.includes('row.selected'), locals)
+    assert.equal(header().props['model-value'], false)
+    assert.equal(header().props.indeterminate, false)
+    select().props['onUpdate:modelValue'](true)
+    assert.equal(header().props['model-value'], false)
+    assert.equal(header().props.indeterminate, true)
+    header().props.onChange(true)
+    assert.equal(header().props['model-value'], true)
+    assert.equal(header().props.indeterminate, false)
+    assert.deepEqual(plain(rows.filter(row => row.selected).map(row => row.type)), ['Arrival', 'Departure'])
+    locals.row.value = rows.find(row => row.type === 'Through')
+    assert.equal(select().props.disabled, true, 'An empty category cannot be selected')
+    assert.equal(select().props.modelValue, false)
+    header().props.onChange(false)
+    assert.ok(rows.every(row => !row.selected))
+    assert.equal(header().props.indeterminate, false)
+    assert.deepEqual(plain(departure.selectedRouteIds), ['D2'], 'Clearing types keeps the per-type route choices')
+    f.state.batchSettingRouteTimes.value = true
+    assert.equal(header().props.disabled, true)
+})
+
+test('reopening batch settings preserves type choices and cannot submit checked types without routes', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.db.routes.push({ ...f.db.routes[0], id: 'D', type: 'Departure' })
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    let departure = f.state.batchRouteTimeSettings.value.find(row => row.type === 'Departure')
+    departure.selected = true
+    departure.operationTimeS = 61.5
+    f.state.batchSetDialogVisible.value = false
+    f.state.openBatchSetDialog()
+    departure = f.state.batchRouteTimeSettings.value.find(row => row.type === 'Departure')
+    assert.equal(departure.selected, true)
+    assert.equal(departure.operationTimeS, 61.5)
+    assert.equal(f.state.batchRouteTimeSettings.value.find(row => row.type === 'Arrival').selected, false)
+    departure.selectedRouteIds = []
+    const apply = renderCalculationControl(f, node => node.tag === 'ActionButton' && node.loc.source.includes('@click="applyBatchSetRouteTimes"'))
+    assert.equal(apply().props.disabled, true)
+    const before = f.requests.length
+    await f.state.applyBatchSetRouteTimes()
+    assert.equal(f.requests.length, before)
+    f.db.routes = f.db.routes.filter(row => row.type !== 'Departure')
+    await f.state.loadStationRoutes()
+    f.state.openBatchSetDialog()
+    departure = f.state.batchRouteTimeSettings.value.find(row => row.type === 'Departure')
+    assert.equal(departure.routeCount, 0)
+    assert.equal(departure.selected, false, 'A type that lost its routes is no longer selected')
+})
 
 for (const page of ['RouteDesign', 'CalculationParameters']) {
     test(`${page}: background deletion keeps the shared station selection even when this editor is clean`, async t => {

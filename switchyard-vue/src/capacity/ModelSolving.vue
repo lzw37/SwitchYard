@@ -94,10 +94,11 @@
                 <el-table
                     :data="agents"
                     row-key="agentId"
+                    :current-row-key="selectedAgentId"
                     size="small"
                     highlight-current-row
                     :empty-text="t('modelSolving.empty.noAgents')"
-                    @current-change="selectAgent"
+                    @row-click="selectAgent"
                 >
                     <el-table-column :label="t('modelSolving.fields.status')" width="118">
                         <template #default="scope">

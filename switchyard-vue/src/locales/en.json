@@ -2663,13 +2663,17 @@
             "routes": "Routes",
             "routeList": "Route List {selected}/{total}",
             "routeListTitle": "{type} Route List",
+            "keepOperationTime": "Keep existing",
+            "operationTimeHint": "Set operation time for the selected routes of this type. Leave blank to keep existing values.",
+            "invalidOperationTime": "Operation time must be a finite, nonnegative number of seconds",
+            "selectAllTypes": "Select all route types",
             "selectAll": "Select All",
             "selectedCount": "Selected {selected}/{total}",
             "confirmRoutes": "OK",
             "apply": "Apply",
             "cancel": "Cancel",
             "empty": "No route types available",
-            "emptySelection": "Select at least one route",
+            "emptySelection": "Select at least one route type and one route within it",
             "selectScheme": "Select a station scheme first",
             "success": "{routeCount} routes and {rowCount} occupancy time records updated",
             "failed": "Failed to batch set occupancy time"
@@ -2853,6 +2857,7 @@
                 "selectRouteTags": "Select or enter tags"
             },
             "filter": {
+                "nameOrId": "Filter by route name or ID",
                 "type": "Filter by Route Type",
                 "startNode": "Filter by Start Node ID",
                 "endNode": "Filter by End Node ID",

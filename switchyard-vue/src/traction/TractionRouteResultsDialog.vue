@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { copyWorkspaceContent, workspaceFingerprint, type TractionRouteCase, type TractionWorkspaceContent } from './tractionWorkspace'
+import { workspaceFingerprint, type TractionRouteCase, type TractionWorkspaceContent } from './tractionWorkspace'
 import { tractionModeForRoute } from './tractionCalculation'
-import { tractionBatchCandidates, loadTractionBatchJob, tractionBatchIssues, applyTractionBatchParameters, runTractionBatch, batchFailureMessage,
+import { tractionBatchCandidates, loadTractionBatchJob, tractionBatchIssues, createTractionBatchCommonWorkspace, applyTractionBatchParameters, runTractionBatch, batchFailureMessage,
     type TractionBatchContext, type TractionBatchCandidate, type TractionBatchJob, type TractionBatchReport, type TractionBatchField } from './tractionBatch'
 import TractionBatchParameters from './TractionBatchParameters.vue'
 import { useProjectTrains, rebaseProjectTrainSource, type ProjectTrains } from './projectTrains'
@@ -65,6 +65,7 @@ let generation = 0, loaders = 0
 const loadingQueue: Array<{ candidate: TractionBatchCandidate; caseId: string; context: TractionBatchContext; generation: number }> = []
 const candidates = computed(() => context.value ? tractionBatchCandidates(context.value.routes, context.value.cases) : [])
 const selectedJobs = computed(() => selectedKeys.value.map(key => jobs[key]).filter((job): job is TractionBatchJob => !!job))
+const selectedModes = computed(() => [...new Set(selectedJobs.value.flatMap(job => job.workspace ? [job.workspace.settings.run.mode] : []))])
 const activeJob = computed(() => jobs[activeKey.value])
 const loadingCount = computed(() => selectedJobs.value.filter(job => job.status === 'loading').length)
 const issueByKey = computed(() => Object.fromEntries(selectedJobs.value.map(job => [job.candidate.key,
@@ -109,7 +110,7 @@ async function initialize() {
     try {
         const next = await props.prepareBatch()
         if (version !== generation || !props.modelValue) return
-        context.value = next; commonWorkspace.value = copyWorkspaceContent(next.seed)
+        context.value = next
     } catch (error) { if (version === generation) batchError.value = batchFailureMessage(error) }
     finally { initializing.value = false }
 }
@@ -141,6 +142,15 @@ function activateRow(row: TractionBatchCandidate, column?: { type?: string } | n
     if (!row.available || column?.type === 'selection') return
     activeKey.value = row.key
     if (!running.value && !selectedKeys.value.includes(row.key)) table.value?.toggleRowSelection(row, true)
+}
+function openCommon() {
+    const selected = selectedJobs.value
+    if (!context.value || running.value || props.busy || !selected.length || selected.length !== selectedKeys.value.length
+        || selected.some(job => !job.workspace || job.status === 'loading')) return
+    const active = selected.find(job => job.candidate.key === activeKey.value)
+    const ordered = active ? [active, ...selected.filter(job => job !== active)] : selected
+    commonWorkspace.value = createTractionBatchCommonWorkspace(ordered.map(job => job.workspace!))
+    batchError.value = ''; commonVisible.value = true
 }
 function applyCommon() {
     if (!commonWorkspace.value || !commonFields.value.length || !selectedJobs.value.length) return
@@ -234,7 +244,7 @@ onBeforeUnmount(() => { generation++; stopRequested.value = true; loadingQueue.l
                     <el-input v-model="search" clearable :disabled="running" :placeholder="ui('搜索进路编号或名称', 'Search route ID or name')" :aria-label="ui('搜索批量进路', 'Search batch routes')" />
                     <el-select v-model="filter" :disabled="running" :aria-label="ui('筛选进路状态', 'Filter route status')"><el-option value="all" :label="ui('全部进路', 'All routes')" /><el-option value="pending" :label="ui('未计算 / 待计算', 'Not calculated / pending')" /><el-option value="failed" :label="ui('失败项', 'Failed items')" /></el-select>
                     <span>{{ ui('已选', 'Selected') }} <strong>{{ selectedKeys.length }}</strong> / {{ candidates.filter(row => row.available).length }}<template v-if="loadingCount"> · {{ ui('载入参数', 'Loading') }} {{ loadingCount }}</template></span>
-                    <el-button :disabled="running || busy || !selectedJobs.length || !!loadingCount || selectedJobs.some(job => !job.workspace)" @click="commonVisible = true">{{ ui('统一设置已选进路', 'Set selected parameters') }}</el-button>
+                    <el-button :disabled="running || busy || !selectedJobs.length || !!loadingCount || selectedJobs.some(job => !job.workspace)" @click="openCommon">{{ ui('统一设置已选进路', 'Set selected parameters') }}</el-button>
                 </div>
                 <div class="batch-layout">
                     <div class="batch-route-list">
@@ -275,7 +285,7 @@ onBeforeUnmount(() => { generation++; stopRequested.value = true; loadingQueue.l
             <el-alert v-if="batchError" :title="batchError" type="error" :closable="false" />
             <p class="batch-caption">{{ ui('仅应用勾选项目；停车点和分段线路参数仍由各进路单独维护。', 'Only checked groups are applied. Stops and section overrides remain specific to each route.') }}</p>
             <el-checkbox-group v-model="commonFields" class="batch-common-fields"><el-checkbox value="train">{{ ui('列车', 'Train') }}</el-checkbox><el-checkbox value="mode">{{ ui('作业类型', 'Movement') }}</el-checkbox><el-checkbox value="run">{{ ui('运行参数', 'Run') }}</el-checkbox><el-checkbox value="signal">{{ ui('信号时间', 'Signal timing') }}</el-checkbox><el-checkbox value="line">{{ ui('距离标尺与缺省限速', 'Distance scale and default limit') }}</el-checkbox></el-checkbox-group>
-            <div class="batch-common-form"><TractionBatchParameters v-model="commonWorkspace" :context="context" :fields="commonFields" common @trains-updated="projectTrainsUpdated" /></div>
+            <div class="batch-common-form"><TractionBatchParameters v-model="commonWorkspace" :context="context" :fields="commonFields" :modes="selectedModes" common @trains-updated="projectTrainsUpdated" /></div>
         </template>
         <template #footer><el-button @click="commonVisible = false">{{ ui('取消', 'Cancel') }}</el-button><el-button type="primary" :disabled="!commonFields.length" @click="applyCommon">{{ ui('应用至已选进路', 'Apply to selected') }} ({{ selectedKeys.length }})</el-button></template>
     </el-dialog>

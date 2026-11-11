@@ -5,7 +5,7 @@ import { createDefaultTrainPresetCatalog, validateTrainPresetCatalog } from './t
 import { defaultRunOptions, defaultSignalParameters } from './tractionCalculation.ts'
 import { overrideKey } from './tractionWorkspace.ts'
 import { tractionBatchCandidates, loadTractionBatchJob, tractionBatchProfile, tractionBatchIssues, setBatchLineParameter,
-    setBatchLineLimit, applyTractionBatchParameters, runTractionBatch } from './tractionBatch.ts'
+    setBatchLineLimit, createTractionBatchCommonWorkspace, applyTractionBatchParameters, runTractionBatch } from './tractionBatch.ts'
 
 function fixture() {
     const routes = [
@@ -157,6 +157,95 @@ test('common train selection uses the project library and preserves route-specif
     assert.throws(()=>applyTractionBatchParameters(target,changed,['train']),/项目列车参数已更新/)
     const modeChanged = applyTractionBatchParameters(target, { ...common, settings:{...common.settings,run:defaultRunOptions('shunting')} }, ['mode'])
     assert.equal(modeChanged.settings.run.mode,'shunting'); assert.equal(modeChanged.settings.run.initialSpeedKmh,0); assert.equal(modeChanged.settings.run.finalSpeedKmh,0)
+})
+
+test('common defaults come from selected routes that use each parameter, without changing their drafts', () => {
+    const arrival = fixture().seed, departure = clone(arrival)
+    Object.assign(arrival.settings.run, { initialSpeedKmh: 65, brakingDistanceM: 450, brakingMaxSpeedKmh: 85,
+        departureSectionLengthM: 999, departureSectionMaxSpeedKmh: 10 })
+    departure.settings.run = { ...defaultRunOptions('departure'), finalSpeedKmh: 110,
+        departureSectionLengthM: 1200, departureSectionMaxSpeedKmh: 100, brakingDistanceM: 999, brakingMaxSpeedKmh: 10 }
+    const before = clone([arrival, departure])
+    for (const selected of [[arrival, departure], [departure, arrival]]) {
+        const common = createTractionBatchCommonWorkspace(selected)
+        assert.equal(common.settings.run.mode, selected[0].settings.run.mode)
+        assert.equal(common.settings.run.initialSpeedKmh, 65)
+        assert.equal(common.settings.run.finalSpeedKmh, 110)
+        assert.equal(common.settings.run.brakingDistanceM, 450)
+        assert.equal(common.settings.run.brakingMaxSpeedKmh, 85)
+        assert.equal(common.settings.run.departureSectionLengthM, 1200)
+        assert.equal(common.settings.run.departureSectionMaxSpeedKmh, 100)
+        common.settings.run.finalSpeedKmh = 42
+    }
+    assert.deepEqual([arrival, departure], before)
+})
+
+test('mixed movements apply only their applicable common run parameters and keep route-specific settings', () => {
+    const common = fixture().seed
+    Object.assign(common.settings.run, { initialSpeedKmh: 70, finalSpeedKmh: 95, brakingDistanceM: 650,
+        brakingMaxSpeedKmh: 90, departureSectionLengthM: 1400, departureSectionMaxSpeedKmh: 120, stepM: 2, maxPointCount: 20001 })
+    for (const [mode, initial, final, brakingDistance, brakingSpeed, departureLength, departureSpeed] of [
+        ['arrival', 70, 0, 650, 90, 400, 75],
+        ['departure', 0, 95, 250, 60, 1400, 120],
+        ['through', 70, 95, 650, 90, 1400, 120],
+        ['shunting', 70, 95, 250, 60, 400, 75],
+    ]) {
+        const target = clone(common)
+        target.settings.run = { ...defaultRunOptions(mode), brakingDistanceM: 250, brakingMaxSpeedKmh: 60,
+            departureSectionLengthM: 400, departureSectionMaxSpeedKmh: 75, stops: [{ positionM: 35, dwellS: 15 }] }
+        target.speedLimitPoints = [{ positionM: 0, speedLimitKmh: 25 }]
+        const before = clone(target), next = applyTractionBatchParameters(target, common, ['run'])
+        assert.deepEqual(next.settings.run, { ...target.settings.run, initialSpeedKmh: initial, finalSpeedKmh: final,
+            brakingDistanceM: brakingDistance, brakingMaxSpeedKmh: brakingSpeed,
+            departureSectionLengthM: departureLength, departureSectionMaxSpeedKmh: departureSpeed, stepM: 2, maxPointCount: 20001 }, mode)
+        assert.deepEqual(next.speedLimitPoints, target.speedLimitPoints)
+        assert.deepEqual(next.overrides, target.overrides)
+        assert.deepEqual(target, before)
+        assert.deepEqual(applyTractionBatchParameters(target, common, ['signal']).settings.run, target.settings.run,
+            'unchecked run group leaves all run settings intact')
+    }
+})
+
+test('explicit movement changes apply the new movement rules together with common run settings', () => {
+    const target = fixture().seed, common = clone(target)
+    target.settings.run.stops = [{ positionM: 40, dwellS: 10 }]
+    common.settings.run = { ...defaultRunOptions('departure'), finalSpeedKmh: 105,
+        departureSectionLengthM: 1600, departureSectionMaxSpeedKmh: 115, stepM: 3, maxPointCount: 30001 }
+    const result = applyTractionBatchParameters(target, common, ['mode', 'run'])
+    assert.equal(result.settings.run.mode, 'departure')
+    assert.equal(result.settings.run.initialSpeedKmh, 0)
+    assert.equal(result.settings.run.finalSpeedKmh, 105)
+    assert.equal(result.settings.run.departureSectionLengthM, 1600)
+    assert.equal(result.settings.run.departureSectionMaxSpeedKmh, 115)
+    assert.deepEqual(result.settings.run.stops, target.settings.run.stops)
+})
+
+test('all common departure parameters persist and reach calculation, including zero and cleared extension limits', async t => {
+    const context = fixture(), server = mockServer(t, context)
+    const candidate = tractionBatchCandidates(context.routes, [])[1]
+    const job = await loadTractionBatchJob(context, candidate)
+    assert.equal(context.seed.settings.run.mode, 'arrival')
+    const common = createTractionBatchCommonWorkspace([job.workspace])
+    common.catalog.selectedId = common.catalog.presets[1].id
+    Object.assign(common.settings, { distanceMode: 'manual', metersPerUnit: 2, defaultLimit: 95 })
+    common.settings.signal = { routeSettingS: 12, reactionS: 6, clearanceS: 4 }
+    Object.assign(common.settings.run, { finalSpeedKmh: 100, departureSectionLengthM: 1500,
+        departureSectionMaxSpeedKmh: 110, stepM: 2, maxPointCount: 20001 })
+    for (const [length, speed] of [[1500, 110], [0, null]]) {
+        common.settings.run.departureSectionLengthM = length
+        common.settings.run.departureSectionMaxSpeedKmh = speed
+        job.workspace = applyTractionBatchParameters(job.workspace, common, ['train', 'run', 'signal', 'line'])
+        assert.deepEqual(tractionBatchIssues(context, job.workspace), [])
+        await runTractionBatch(context, [job], () => false)
+        assert.equal(job.status, 'success', job.error)
+        const request = server.calls.filter(call => call.url.endsWith('/calculate')).at(-1).body.request
+        assert.deepEqual(request.options, { ...common.settings.run, initialSpeedKmh: 0 })
+        assert.deepEqual(request.signal, common.settings.signal)
+        assert.deepEqual(request.train, common.catalog.presets[1].parameters)
+        const reloaded = await loadTractionBatchJob(context, { ...candidate, record: { id: job.caseId } })
+        assert.deepEqual(reloaded.workspace.settings, job.workspace.settings)
+        assert.equal(reloaded.workspace.catalog.selectedId, common.catalog.selectedId)
+    }
 })
 
 test('batch commits selected routes in order and a failed calculation does not stop other routes', async t => {

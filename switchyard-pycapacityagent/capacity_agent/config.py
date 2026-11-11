@@ -3,10 +3,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
+
+from . import MODEL_DESCRIPTORS, MODEL_ID
 
 MIB = 1024 * 1024
 
@@ -45,18 +48,59 @@ def loads_jsonc(text: str):
     text = re.sub(tokens, lambda m: m[0] if m[0].startswith('"') else " ", text)
     text = re.sub(r'"(?:\\.|[^"\\])*"|,\s*(?=[}\]])',
                   lambda m: m[0] if m[0].startswith('"') else "", text)
-    return json.loads(text)
+    def unique_object(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError(f"JSON 配置重复字段：{key}")
+            result[key] = value
+        return result
+    return json.loads(text, object_pairs_hook=unique_object)
+
+
+@dataclass
+class SolverOptions:
+    solver_backend: str = "SCIP"
+    gap_tolerance: float = 0.01
+
+    @classmethod
+    def load(cls, value, location: str = "solvers") -> SolverOptions:
+        if not isinstance(value, dict):
+            raise ValueError(f"{location} 的参数必须为对象。")
+        fields = {"solverbackend": "solver_backend", "gaptolerance": "gap_tolerance"}
+        normalized = {}
+        for key, item in value.items():
+            name = fields.get(key.lower())
+            if name is None:
+                raise ValueError(f"{location}.{key} 不是支持的求解参数。")
+            if name in normalized:
+                raise ValueError(f"{location}.{key} 重复配置了同一参数。")
+            normalized[name] = item
+        result = cls(**normalized)
+        result.validate(location)
+        return result
+
+    def validate(self, location: str = "solvers") -> None:
+        try:
+            self.solver_backend = normalize_solver_backend(self.solver_backend)
+        except ValueError as exc:
+            raise ValueError(f"{location}.{exc}") from exc
+        if type(self.gap_tolerance) not in (int, float) or not math.isfinite(self.gap_tolerance) or not 0 <= self.gap_tolerance <= 1:
+            raise ValueError(f"{location}.gapTolerance 必须为 0 到 1 之间的有限数值，例如 0.01 表示 1%。")
 
 
 @dataclass
 class AgentOptions:
     agent_name: str = ""
     state_directory: str = ""
-    solver_backend: str = "SCIP"
+    solvers: dict[str, SolverOptions] = field(default_factory=dict)
     max_concurrent_jobs: int = 2
     cpu_cores_per_job: int = 2
     memory_limit_mb_per_job: int = 2048
     status_report_interval_seconds: int = 2
+    connection_timeout_seconds: int = 30
+    hub_invocation_timeout_seconds: int = 30
+    reconnect_interval_seconds: int = 5
     allow_all_users: bool = False
     allowed_users: list[str] = field(default_factory=list)
 
@@ -69,16 +113,36 @@ class AgentOptions:
         data = loads_jsonc(Path(path).read_text(encoding="utf-8-sig"))
         if not isinstance(data, dict):
             raise ValueError(f"CapacityAgent 配置必须为 JSON 对象：{path}")
+        for key in data:
+            if key.lower() in ("solverbackend", "gaptolerance"):
+                raise ValueError(f'{path} 中 {key} 已改为按模型配置，请移入 solvers[模型ID]，例如 solvers["{MODEL_ID}"].{key}。')
         names = {key.replace("_", "").lower(): key for key in cls.__dataclass_fields__}
         options = cls(**{names[key.lower()]: val for key, val in data.items() if key.lower() in names})
         options.validate()
         return options
 
     def validate(self) -> None:
-        self.solver_backend = normalize_solver_backend(self.solver_backend)
+        if not isinstance(self.solvers, dict):
+            raise ValueError("solvers 必须为按模型 ID 索引的对象。")
+        known = {model["id"] for model in MODEL_DESCRIPTORS}
+        normalized = {}
+        for model_id, settings in self.solvers.items():
+            if not isinstance(model_id, str) or model_id.lower() not in known:
+                raise ValueError(f"solvers[{model_id}] 不是已注册的求解模型 ID。")
+            key = model_id.lower()
+            if key in normalized:
+                raise ValueError(f"solvers[{model_id}] 重复配置了同一求解器。")
+            if not isinstance(settings, SolverOptions):
+                settings = SolverOptions.load(settings, f"solvers[{model_id}]")
+            settings.validate(f"solvers[{model_id}]")
+            normalized[key] = settings
+        self.solvers = normalized
         for name, low, high in (("max_concurrent_jobs", 1, 128), ("cpu_cores_per_job", 1, 128),
                                 ("memory_limit_mb_per_job", 256, 1_048_576),
-                                ("status_report_interval_seconds", 1, 60)):
+                                ("status_report_interval_seconds", 1, 60),
+                                ("connection_timeout_seconds", 1, 300),
+                                ("hub_invocation_timeout_seconds", 1, 300),
+                                ("reconnect_interval_seconds", 1, 60)):
             value = getattr(self, name)
             if type(value) is not int or not low <= value <= high:
                 raise ValueError(f"{name} 必须为 {low} 到 {high} 之间的整数。")
@@ -101,6 +165,10 @@ class AgentOptions:
         self.allowed_users = list(users.values())
         if len(users) > 500 or any(len(user.encode("utf-16-le")) // 2 > 100 for user in users.values()):
             raise ValueError("allowedUsers 最多包含 500 个用户名，且每项不能超过 100 个字符。")
+
+    def get_solver_options(self, model_id: str) -> SolverOptions:
+        # Each omitted model uses independent defaults, never another model's configuration.
+        return next((value for key, value in self.solvers.items() if key.lower() == model_id.lower()), SolverOptions())
 
     def task_resources(self, requested: dict | None) -> dict:
         requested = requested or {}

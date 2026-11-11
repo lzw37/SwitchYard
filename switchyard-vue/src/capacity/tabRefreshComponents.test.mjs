@@ -5,7 +5,7 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import ts from 'typescript'
-import { compileScript, parse } from '@vue/compiler-sfc'
+import { compileScript, compileTemplate, parse } from '@vue/compiler-sfc'
 import * as vue from 'vue'
 import { useDeferredTabRefresh } from './useDeferredTabRefresh.ts'
 import { mergeProcessTemplateRefresh } from './processTemplateRefresh.ts'
@@ -40,7 +40,8 @@ function componentFixture(filename, overrides = {}) {
         const special = intercept?.(method, url, config)
         if (special) return special
         let data
-        if (url.endsWith('/GetStationSchemes')) data = backend.schemes
+        if (url === '/api/capacity-agents') data = backend.agents || []
+        else if (url.endsWith('/GetStationSchemes')) data = backend.schemes
         else if (url.endsWith('/GetOperationPlans')) data = backend.plans
         else if (url.endsWith('/GetStationRoutes')) data = backend.routes
         else if (url.endsWith('/GetTrainOperationPlan')) data = { trains: backend.trains, movements: [], processConstraints: [] }
@@ -99,6 +100,22 @@ function componentFixture(filename, overrides = {}) {
     const state = scope.run(() => component.setup(props, { expose() {}, emit() {} }))
     return { state, props, backend, requests, errors, capacity, intercept: handler => { intercept = handler },
         stop() { cleanup.forEach(fn => fn()); scope.stop() } }
+}
+
+// Compile the real control bindings, so tests exercise template event wiring as well as setup state.
+function renderControl(filename, fixture, matches) {
+    const file = fileURLToPath(new URL(filename, import.meta.url))
+    const descriptor = parse(fs.readFileSync(file, 'utf8'), { filename: file }).descriptor
+    const find = node => matches(node) ? node : (node.children || []).map(find).find(Boolean)
+    const control = find(descriptor.template.ast)
+    assert.ok(control, 'The requested control must exist in the component template')
+    const template = compileTemplate({ source: control.loc.source, filename: file, id: 'control-test' })
+    assert.deepEqual(template.errors, [])
+    const compiled = ts.transpileModule(template.code, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText
+    const mod = { exports: {} }
+    new Function('require', 'module', 'exports', compiled)(() => ({ ...vue, resolveComponent: name => ({ name }) }), mod, mod.exports)
+    const context = vue.proxyRefs({ ...fixture.props, ...fixture.state })
+    return () => mod.exports.render(context, [])
 }
 
 test('deferred refresh coalesces returns and waits for editing, rejecting obsolete in-flight responses', async t => {
@@ -327,6 +344,66 @@ test('late agent polling responses cannot overwrite the newer list loaded on ret
     assert.equal(f.state.agents.value[0].models[0].id, 'new-model')
 })
 
+test('agent selection remains on the chosen dropdown value when polling replaces the previously clicked table row', async t => {
+    const agent = (id, models) => ({ agentId: id, name: id, isConnected: true, canUse: true, isAvailable: true,
+        models: models.map(id => ({ id, name: id, version: '1' })) })
+    const f = componentFixture('./ModelSolving.vue', { agents: [agent('a', ['m']), agent('b', ['m', 'b-model'])] })
+    t.after(f.stop); await settle()
+    await f.state.selectJob('j'); await f.state.loadAgents(true); await settle()
+    const table = renderControl('./ModelSolving.vue', f, node => node.tag === 'el-table')
+    const dropdown = renderControl('./ModelSolving.vue', f, node => node.tag === 'el-select' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'model' && prop.exp?.content === 'selectedAgentId'))
+    const clickRow = row => {
+        // Element Plus emits both events on a user click; only a user action may change the Agent.
+        table().props.onCurrentChange?.(row)
+        table().props.onRowClick?.(row)
+    }
+    f.state.agentManagerVisible.value = true
+    clickRow(f.state.agents.value[0])
+    dropdown().props['onUpdate:modelValue']('b')
+    dropdown().props.onChange('b')
+    assert.equal(f.state.selectedModelId.value, 'm', 'A model supported by both Agents stays selected')
+    f.state.selectedModelId.value = 'b-model'
+    f.state.agentManagerVisible.value = false
+    for (let i = 0; i < 3; i++) {
+        const oldRow = f.state.agents.value[0]
+        await f.state.loadAgents(true); await settle()
+        const refreshedOldRow = f.state.agents.value[0]
+        assert.notEqual(refreshedOldRow, oldRow, 'Polling replaces row objects')
+        // A retained table instance can emit this programmatic event after the dialog closes.
+        table().props.onCurrentChange?.(refreshedOldRow, oldRow)
+        assert.equal(f.state.selectedAgentId.value, 'b')
+        assert.equal(f.state.selectedModelId.value, 'b-model')
+        assert.equal(table().props['current-row-key'], 'b')
+    }
+    await f.state.flushDraft()
+    const saved = f.requests.filter(request => request.method === 'put').at(-1).config
+    assert.equal(saved.agentId, 'b')
+    assert.equal(saved.modelId, 'b-model')
+    clickRow(f.state.agents.value[0])
+    assert.equal(f.state.selectedAgentId.value, 'a', 'An explicit table row click still switches Agent')
+    assert.equal(f.state.selectedModelId.value, 'm', 'An incompatible model is replaced on explicit selection')
+})
+
+test('agent table clicks respect connection, access, availability and locked task state', async t => {
+    const agent = id => ({ agentId: id, name: id, isConnected: true, canUse: true, isAvailable: true,
+        models: [{ id: 'm', name: 'Model', version: '1' }] })
+    const f = componentFixture('./ModelSolving.vue', { agents: [agent('a'), agent('b')] })
+    t.after(f.stop); await settle()
+    await f.state.selectJob('j'); await f.state.loadAgents(true); await settle()
+    const table = renderControl('./ModelSolving.vue', f, node => node.tag === 'el-table')
+    const click = row => { table().props.onCurrentChange?.(row); table().props.onRowClick?.(row) }
+    for (const flag of ['isConnected', 'canUse', 'isAvailable']) {
+        click({ ...f.state.agents.value[1], [flag]: false })
+        assert.equal(f.state.selectedAgentId.value, 'a')
+        assert.equal(f.state.selectedModelId.value, 'm')
+    }
+    f.state.currentJob.value = { ...f.state.currentJob.value, status: 'running' }
+    click(f.state.agents.value[1])
+    assert.equal(f.state.selectedAgentId.value, 'a')
+    assert.equal(f.state.selectedModelId.value, 'm')
+})
+
 test('an analysis queue save failure keeps dirty analysis settings from being replaced on return', async t => {
     t.mock.method(console, 'error', () => {})
     const f = componentFixture('./OperationPlan.vue'); t.after(f.stop); await settle()
@@ -342,4 +419,221 @@ test('an analysis queue save failure keeps dirty analysis settings from being re
     assert.equal(f.state.analysisDraftDirty.value, true)
     assert.equal(f.state.planRefreshBlocked.value, true)
     assert.equal(f.requests.filter(request => request.url.endsWith('/GetTrainOperationPlan')).length, before)
+})
+
+async function processDurationFixture(t, values = {}) {
+    const activity = (id, routeList) => ({ id, name: id, type: 'Arrival', minDuration: 5, maxDuration: 15,
+        startEvent: `${id}-start`, endEvent: `${id}-end`, routeList, selectedRoute: routeList.at(-1), x: 85, y: 140 })
+    const activities = [activity('activity', ['r1', 'r2', 'r3']), activity('other', ['r2'])]
+    const data = {
+        sets: [{ id: 'alternate', name: 'Alternative', isDefault: false }, { id: 'default', name: 'Default', isDefault: true }],
+        times: { r1: 100, r2: 180, r3: 120 },
+        ...values,
+    }
+    const f = componentFixture('./components/OperationProcessEditor.vue', {
+        templates: [{ id: 'template', instanceID: 'i', stationSchemeID: 's', name: 'Template', revision: 1,
+            description: '', activities, events: activities.flatMap(item => [item.startEvent, item.endEvent]
+                .map(id => ({ id, name: id, time: null, nodeID: null, nodeList: [], anchorList: [], automaticAnchorIDs: [], selectedAnchor: null }))),
+            precedences: [], anchors: [], routeAnchors: [] }],
+        catalog: { nodes: [], routes: ['r1', 'r2', 'r3'].map(id => ({ id, name: id, type: 'Arrival', startNodeID: null, endNodeID: null })) },
+    })
+    t.after(f.stop)
+    let intercept
+    f.intercept((method, url, config) => {
+        const special = intercept?.(method, url, config)
+        if (special) return special
+        if (url.endsWith('/GetCalculationParameterSets')) return Promise.resolve({ data: structuredClone(data.sets) })
+        if (url.endsWith('/GetStationRouteTimes')) return Promise.resolve({ data: { times: [], operationTimeS: data.times[config.params.routeID] } })
+        if (method === 'put' && url.endsWith('/UpdateTemplate')) return Promise.resolve({ data: { ...structuredClone(config), revision: config.revision + 1 } })
+    })
+    await settle()
+    f.state.selectObject('activity', 'activity')
+    await settle()
+    return { ...f, data, intercept: handler => { intercept = handler } }
+}
+
+test('process minimum duration button chooses a parameter set, uses all candidate routes and persists only on save', async t => {
+    const f = await processDurationFixture(t)
+    const button = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ActionButton' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'on' && prop.exp?.content === 'openDurationDialog'))
+    assert.equal(button().props.disabled, false)
+    await button().props.onClick(); await settle()
+    assert.equal(f.state.durationDialogVisible.value, true)
+    assert.equal(f.state.durationParameterSetID.value, 'default')
+    assert.deepEqual(f.requests.find(request => request.url.endsWith('/GetCalculationParameterSets')).config.params,
+        { instanceID: 'i', stationSchemeID: 's' })
+    const selector = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-select' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'model' && prop.exp?.content === 'durationParameterSetID'))
+    selector().props['onUpdate:modelValue']('alternate')
+    const apply = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ActionButton' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'on' && prop.exp?.content === 'applyRouteMinimumDuration'))
+    await apply().props.onClick(); await settle()
+    assert.equal(f.state.selectedActivity.value.minDuration, 100 / 60)
+    assert.equal(f.state.selectedActivity.value.maxDuration, 15)
+    assert.equal(f.state.current.value.activities[1].minDuration, 5)
+    const minimumInput = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-input-number' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'bind' && prop.arg?.content === 'model-value' &&
+            prop.exp?.content.includes('selectedActivity.minDuration')))
+    const renderedInput = minimumInput()
+    assert.equal(renderedInput.props['model-value'], 1.666667)
+    renderedInput.props['onUpdate:modelValue']?.(1.666667)
+    assert.equal(f.state.selectedActivity.value.minDuration, 100 / 60, 'Formatting the input cannot round the stored duration')
+    assert.equal(f.state.durationDialogVisible.value, false)
+    assert.equal(f.state.dirty.value, true)
+    const lookups = f.requests.filter(request => request.url.endsWith('/GetStationRouteTimes'))
+    assert.deepEqual(lookups.map(request => request.config.params.routeID).sort(), ['r1', 'r2', 'r3'])
+    for (const request of lookups) assert.deepEqual(request.config.params, {
+        instanceID: 'i', stationSchemeID: 's', routeID: request.config.params.routeID,
+        trainTypeID: '', calculationParameterSetID: 'alternate', includeOperationTime: true,
+    })
+    assert.equal(f.requests.filter(request => request.method !== 'get').length, 0)
+    await f.state.saveTemplate(); await settle()
+    const saved = f.requests.find(request => request.url.endsWith('/UpdateTemplate')).config
+    assert.equal(saved.activities[0].minDuration, 100 / 60)
+    assert.equal(saved.activities[0].maxDuration, 15)
+    assert.equal(f.state.dirty.value, false)
+})
+
+test('process route time import accepts zero, skips unconfigured candidates and reports incomplete data', async t => {
+    const f = await processDurationFixture(t, { times: { r1: null, r2: 0, r3: 90 } })
+    await f.state.openDurationDialog()
+    await f.state.applyRouteMinimumDuration(); await settle()
+    assert.equal(f.state.selectedActivity.value.minDuration, 0)
+    assert.equal(f.state.selectedActivity.value.maxDuration, 15)
+    assert.ok(f.errors.some(error => error.kind === 'warning'), 'Missing candidate times are reported')
+})
+
+test('process route time import leaves duration unchanged when no candidate has an operation time', async t => {
+    const f = await processDurationFixture(t, { times: { r1: null, r2: null, r3: null } })
+    await f.state.openDurationDialog()
+    await f.state.applyRouteMinimumDuration(); await settle()
+    assert.equal(f.state.selectedActivity.value.minDuration, 5)
+    assert.equal(f.state.dirty.value, false)
+    assert.ok(f.state.durationError.value || f.errors.some(error => error.kind === 'warning'))
+})
+
+test('importing a minimum greater than the maximum keeps the maximum and exposes the duration conflict', async t => {
+    const f = await processDurationFixture(t, { times: { r1: 1000, r2: 1200, r3: 1500 } })
+    await f.state.openDurationDialog()
+    await f.state.applyRouteMinimumDuration(); await settle()
+    assert.equal(f.state.selectedActivity.value.minDuration, 1000 / 60)
+    assert.equal(f.state.selectedActivity.value.maxDuration, 15)
+    assert.ok(f.state.validationErrors.value.some(error => /minimum.*maximum/.test(error)))
+    assert.ok(f.errors.some(error => error.kind === 'warning'))
+})
+
+test('a failed or malformed candidate time response cannot partially update a process activity', async t => {
+    for (const response of [() => Promise.reject(new Error('offline')),
+        () => Promise.resolve({ data: { times: [], operationTimeS: -1 } }),
+        () => Promise.resolve({ data: { times: [], operationTimeS: '30' } }),
+        () => Promise.resolve({ data: { times: [] } })]) {
+        const f = await processDurationFixture(t)
+        f.intercept((_method, url, config) => url.endsWith('/GetStationRouteTimes') && config.params.routeID === 'r2' ? response() : undefined)
+        await f.state.openDurationDialog()
+        await f.state.applyRouteMinimumDuration(); await settle()
+        assert.equal(f.state.selectedActivity.value.minDuration, 5)
+        assert.equal(f.state.dirty.value, false)
+        assert.equal(f.state.durationApplying.value, false)
+        assert.ok(f.state.durationError.value || f.errors.some(error => error.kind === 'error'))
+        f.stop()
+    }
+})
+
+test('cancelled route time requests cannot overwrite a later dialog or the activity draft', async t => {
+    const f = await processDurationFixture(t)
+    const pending = defer()
+    await f.state.openDurationDialog()
+    f.intercept((_method, url) => url.endsWith('/GetStationRouteTimes') ? pending.promise : undefined)
+    const oldApply = f.state.applyRouteMinimumDuration(); await settle()
+    f.state.closeDurationDialog(); await settle()
+    f.intercept(undefined)
+    await f.state.openDurationDialog()
+    pending.resolve({ data: { times: [], operationTimeS: 1 } })
+    await oldApply; await settle()
+    assert.equal(f.state.selectedActivity.value.minDuration, 5)
+    assert.equal(f.state.durationDialogVisible.value, true)
+    assert.equal(f.state.durationApplying.value, false)
+    await f.state.applyRouteMinimumDuration(); await settle()
+    assert.equal(f.state.selectedActivity.value.minDuration, 100 / 60)
+})
+
+test('changing activity, scope or tab invalidates a pending process duration import', async t => {
+    for (const change of [f => f.state.selectObject('activity', 'other'),
+        f => { f.props.stationSchemeID = 'other-station' }, f => { f.props.active = false }]) {
+        const f = await processDurationFixture(t)
+        const original = f.state.selectedActivity.value
+        const pending = defer()
+        await f.state.openDurationDialog()
+        f.intercept((_method, url) => url.endsWith('/GetStationRouteTimes') ? pending.promise : undefined)
+        const importing = f.state.applyRouteMinimumDuration(); await settle()
+        change(f); await settle()
+        pending.resolve({ data: { times: [], operationTimeS: 1 } })
+        await importing; await settle()
+        assert.equal(original.minDuration, 5)
+        assert.equal(f.state.durationDialogVisible.value, false)
+        assert.equal(f.state.durationApplying.value, false)
+        f.stop()
+    }
+})
+
+test('a cancelled parameter set lookup cannot replace the choices of a reopened duration dialog', async t => {
+    const f = await processDurationFixture(t)
+    const pending = defer()
+    f.intercept((_method, url) => url.endsWith('/GetCalculationParameterSets') ? pending.promise : undefined)
+    const opening = f.state.openDurationDialog(); await settle()
+    f.state.closeDurationDialog(); await settle()
+    f.intercept(undefined)
+    await f.state.openDurationDialog()
+    pending.resolve({ data: [{ id: 'obsolete', name: 'Obsolete', isDefault: true }] })
+    await opening; await settle()
+    assert.deepEqual(f.state.durationParameterSets.value.map(item => item.id), ['alternate', 'default'])
+    assert.equal(f.state.durationParameterSetID.value, 'default')
+    assert.equal(f.state.durationLoading.value, false)
+})
+
+test('process duration import is unavailable without candidate routes or in demo mode', async t => {
+    const f = await processDurationFixture(t)
+    const button = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ActionButton' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'on' && prop.exp?.content === 'openDurationDialog'))
+    f.state.selectedActivity.value.routeList = []; await settle()
+    assert.equal(button().props.disabled, true)
+    await f.state.openDurationDialog()
+    assert.equal(f.state.durationDialogVisible.value, false)
+    f.props.preview = true; await settle()
+    f.state.selectObject('activity', f.state.current.value.activities[0].id); await settle()
+    const demoButton = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ActionButton' &&
+        node.props.some(prop => prop.type === 7 && prop.name === 'on' && prop.exp?.content === 'openDurationDialog'))
+    assert.equal(demoButton().props.disabled, true)
+    await f.state.openDurationDialog()
+    assert.equal(f.state.durationDialogVisible.value, false)
+    assert.equal(f.requests.filter(request => request.url.endsWith('/GetCalculationParameterSets')).length, 0)
+})
+
+test('process duration import cannot run without parameter sets or after their lookup fails', async t => {
+    for (const fail of [false, true]) {
+        const f = await processDurationFixture(t, { sets: [] })
+        if (fail) f.intercept((_method, url) => url.endsWith('/GetCalculationParameterSets') ? Promise.reject(new Error('offline')) : undefined)
+        await f.state.openDurationDialog(); await settle()
+        assert.equal(f.state.durationParameterSetID.value, '')
+        assert.equal(f.state.durationLoading.value, false)
+        assert.ok(f.state.durationError.value)
+        const apply = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ActionButton' &&
+            node.props.some(prop => prop.type === 7 && prop.name === 'on' && prop.exp?.content === 'applyRouteMinimumDuration'))
+        assert.equal(apply().props.disabled, true)
+        await f.state.applyRouteMinimumDuration()
+        assert.equal(f.state.selectedActivity.value.minDuration, 5)
+        assert.equal(f.requests.filter(request => request.url.endsWith('/GetStationRouteTimes') || request.method !== 'get').length, 0)
+        f.stop()
+    }
+})
+
+test('process duration dialog falls back to the first parameter set when none is marked default', async t => {
+    const f = await processDurationFixture(t, { sets: [{ ID: 'first', Name: 'First', IsDefault: false },
+        { ID: 'second', Name: 'Second', IsDefault: false }] })
+    await f.state.openDurationDialog()
+    assert.equal(f.state.durationParameterSetID.value, 'first')
+    await f.state.applyRouteMinimumDuration()
+    assert.equal(f.state.selectedActivity.value.minDuration, 100 / 60)
+    assert.ok(f.requests.filter(request => request.url.endsWith('/GetStationRouteTimes'))
+        .every(request => request.config.params.calculationParameterSetID === 'first'))
 })

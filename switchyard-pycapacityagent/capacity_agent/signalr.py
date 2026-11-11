@@ -36,10 +36,13 @@ def describe_error(error: Exception) -> str:
 class SignalRConnection:
     def __init__(self, session: aiohttp.ClientSession, url: str,
                  token_provider: Callable[[], Awaitable[str]],
-                 handler: Callable[[str, list], Awaitable[None]], *, transport: str = "auto"):
+                 handler: Callable[[str, list], Awaitable[None]], *, transport: str = "auto",
+                 connection_timeout: float = 30, invocation_timeout: float = 30):
         self.session, self.url = session, url
         self.token_provider, self.handler = token_provider, handler
         self.transport = transport
+        self.connection_timeout = connection_timeout
+        self.invocation_timeout = invocation_timeout
         self.closed = asyncio.Event()
         self.closed.set()
         self._pending: dict[str, asyncio.Future] = {}
@@ -73,6 +76,10 @@ class SignalRConnection:
         return result
 
     async def connect(self) -> None:
+        async with asyncio.timeout(self.connection_timeout):
+            await self._connect()
+
+    async def _connect(self) -> None:
         self._handshake = asyncio.get_running_loop().create_future()
         self._buffer = ""
         self._websocket = None
@@ -109,7 +116,7 @@ class SignalRConnection:
             self._last_received = time.monotonic()
             self._tasks = [asyncio.create_task(self._reader())]
             await self._send({"protocol": "json", "version": 1})
-            await asyncio.wait_for(self._handshake, 15)
+            await self._handshake
             self._tasks.append(asyncio.create_task(self._keepalive()))
         except BaseException:
             await self.close()
@@ -124,16 +131,16 @@ class SignalRConnection:
                 await self._websocket.send_str(payload)
             else:
                 async with self.session.post(self._poll_url, headers={**self._headers, "Content-Type": "text/plain;charset=UTF-8"},
-                                             data=payload.encode()) as response:
+                                             data=payload.encode(), timeout=aiohttp.ClientTimeout(total=self.invocation_timeout)) as response:
                     response.raise_for_status()
 
-    async def invoke(self, target: str, *arguments, timeout: float = 15):
+    async def invoke(self, target: str, *arguments, timeout: float | None = None):
         self._counter += 1
         invocation_id = str(self._counter)
         future = asyncio.get_running_loop().create_future()
         self._pending[invocation_id] = future
         try:
-            async with asyncio.timeout(timeout):
+            async with asyncio.timeout(self.invocation_timeout if timeout is None else timeout):
                 await self._send({"type": 1, "invocationId": invocation_id, "target": target, "arguments": list(arguments)})
                 return await future
         finally:
@@ -201,6 +208,10 @@ class SignalRConnection:
         for future in self._pending.values():
             if not future.done():
                 future.set_exception(error)
+
+    def invalidate(self, error: Exception) -> None:
+        """Wake the Agent's reconnect loop after a Hub call has timed out."""
+        self._disconnect(error)
 
     async def _reader(self) -> None:
         try:

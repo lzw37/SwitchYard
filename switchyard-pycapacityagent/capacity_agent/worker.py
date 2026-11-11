@@ -11,7 +11,6 @@ from pathlib import Path
 
 import psutil
 
-from . import MODEL_ID
 from .executor import PROGRESS_PREFIX
 from .storage import atomic_write
 
@@ -45,13 +44,12 @@ def main() -> int:
     try:
         command = json.load(sys.stdin)
         completion["jobId"] = command["jobId"]
-        if command.get("modelId", "").lower() != MODEL_ID:
-            raise ValueError(f"不支持求解器 {command.get('modelId')}。")
-        from .solver import solve
+        from .registry import get_solver
+        solve = get_solver(command.get("modelId", ""))
         def report(percent, message):
             print(PROGRESS_PREFIX + json.dumps({"percent": percent, "message": message}, ensure_ascii=False), flush=True)
         completion["result"] = solve(command["input"], command.get("resources"), report, lambda line: print(line, flush=True),
-                                     solver_backend=command["solverBackend"])
+                                     solver_backend=command["solverBackend"], gap_tolerance=command.get("gapTolerance", 0.01))
         completion["success"] = True
     except Exception as exc:
         completion["error"] = str(exc)

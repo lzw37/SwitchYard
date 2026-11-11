@@ -19,7 +19,7 @@ public sealed class FastCapacitySolver : ICapacitySolver
         Id = ModelId,
         Name = "铁路车站通过能力启发式求解器",
         Version = "2.6.0",
-        Description = "固定初始进路与资源占用顺序，通过事件活动网络拓扑排序及最长路径求解，并校验时间约束与资源冲突。"
+        Description = "固定初始进路与资源占用顺序，保持严格事件间隔，按最小时间间隔进行拓扑最长路求解；普通持续时间超出原上限时返回提示，并校验资源冲突。"
     };
 
     public async Task<StationCapacitySolveResult> SolveAsync(CapacityProblem problem,
@@ -34,7 +34,9 @@ public sealed class FastCapacitySolver : ICapacitySolver
         await reportProgress(10, "输入数据校验完成");
         var result = await Task.Run(() => Solve(problem, executionContext, reportProgress, cancellationToken), cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
-        await reportProgress(100, result.HasSolution ? "冲突校验通过，标准求解结果已生成" : $"求解结束：{result.Status}");
+        await reportProgress(100, result.HasSolution
+            ? result.Warnings.Count == 0 ? "冲突校验通过，标准求解结果已生成" : $"标准求解结果已生成，含 {result.Warnings.Count} 项时长上限提示"
+            : $"求解结束：{result.Status}");
         cancellationToken.ThrowIfCancellationRequested();
         return result;
     }
@@ -66,13 +68,22 @@ public sealed class FastCapacitySolver : ICapacitySolver
             Report(35, $"已固定 {network.Movements.Count} 项作业的初始进路和资源占用顺序");
             var times = LongestPaths(network, Check);
             Report(75, $"事件活动网络求解完成：{network.Nodes.Count} 个节点、{network.Constraints.Count} 项时间约束");
-            // 校验实际输出精度的时刻，禁止将未经验证的部分计划作为可行结果返回。
+            // 严格间隔、下限、时间窗和资源互斥必须满足；普通持续时间上限仅用于结果提示。
             times = times.Select(value => Math.Round(value, 7)).ToArray();
-            ValidateSolution(network, times, Check);
+            var warnings = ValidateSolution(network, times, Check);
             BuildResult(problem, settings, network, times, result);
-            Report(95, "事件、持续时间、固定顺序及轨道电路冲突校验通过");
+            result.Warnings.AddRange(warnings);
+            foreach (var warning in warnings)
+            {
+                Check();
+                Logger.Warning("快速能力求解提示：{Reason}", warning);
+                context.Log?.Invoke(warning);
+            }
+            Report(95, warnings.Count == 0
+                ? "事件、严格间隔、最小间隔、固定顺序及轨道电路冲突校验通过"
+                : $"事件、严格间隔、最小间隔及资源冲突校验通过，{warnings.Count} 项原时长上限未满足，详见结果提示");
             result.HasSolution = true;
-            // 固定进路和顺序只得到受限问题的解，不声明原始 MIP 的全局最优性。
+            // feasible 表示含严格间隔的快速模型可行；普通时长上限的违约随 Warnings 返回。
             result.Status = "feasible";
         }
         catch (SolveFailure failure)
@@ -80,6 +91,7 @@ public sealed class FastCapacitySolver : ICapacitySolver
             result.Status = failure.Status;
             result.HasSolution = false;
             result.Trains.Clear();
+            result.Warnings.Clear();
             result.ObjectiveValue = result.BestBound = result.MipGap = 0;
             result.TotalOccupationTimeSeconds = result.CapacityValue = 0;
             Logger.Warning("快速能力求解停止：{Reason}", failure.Message);
@@ -130,11 +142,13 @@ public sealed class FastCapacitySolver : ICapacitySolver
                 ApplyWindow(network.Nodes[end], source.OriginalEndSeconds, null, settings);
                 var current = new Movement(movement, option, start, end, network.Movements.Count);
                 network.Movements.Add(current);
-                network.AddConstraint(start, end, source.MinDurationSeconds, source.MaxDurationSeconds, $"{train.Id}/{movement.Id} 持续时间");
+                network.AddConstraint(start, end, source.MinDurationSeconds, source.MaxDurationSeconds,
+                    $"列车 {train.Input.TrainNumber ?? train.Id} 的活动 {source.Name}（{movement.Id}）持续时间");
                 if (train.Process is null && previous is not null)
-                    network.AddConstraint(previous.End, start, 0, 0, $"{train.Id} 相邻作业衔接");
+                    network.AddConstraint(previous.End, start, 0, 0, $"{train.Id} 相邻作业衔接", isExact: true);
                 previous = current;
-                foreach (var window in option.Occupations)
+                // 同一活动在同一电路上的重复资源引用只建一次占用，避免与自身建立互斥边。
+                foreach (var window in option.Occupations.DistinctBy(window => window.Cell))
                 {
                     if (!double.IsFinite(window.StartOccupationShiftSeconds) || !double.IsFinite(window.EndOccupationShiftSeconds))
                         throw new InvalidOperationException($"{train.Id}/{movement.Id}/{window.Cell.Id} 占用偏移无效。");
@@ -150,7 +164,7 @@ public sealed class FastCapacitySolver : ICapacitySolver
                 foreach (var precedence in execution.Precedences)
                     network.AddConstraint(network.Events[precedence.LeadingEvent], network.Events[precedence.FollowingEvent],
                         precedence.IntervalSeconds, precedence.IsExact ? precedence.IntervalSeconds : null,
-                        $"{train.Id}/{precedence.LeadingEvent.Id}/{precedence.FollowingEvent.Id} 事件间隔");
+                        $"{train.Id}/{precedence.LeadingEvent.Id}/{precedence.FollowingEvent.Id} 事件间隔", precedence.IsExact);
         }
         if (!ValidateRoutes(problem, choices, check))
             throw new SolveFailure("infeasible", "初始进路与事件地点、锚或相邻作业衔接约束不一致。");
@@ -164,76 +178,72 @@ public sealed class FastCapacitySolver : ICapacitySolver
                 var order = left.OriginalStart.CompareTo(right.OriginalStart);
                 return order != 0 ? order : left.Movement.Index.CompareTo(right.Movement.Index);
             });
-            // 同一列车的连续占用组成一组。组间汇合节点表达所有前组结束 <= 所有后组开始，
-            // 保留同车可重叠的 MIP 语义，同时将逐电路的资源边数控制为线性规模。
-            var runs = new List<List<Occupation>>();
-            foreach (var occupation in occupations)
-            {
-                if (runs.Count == 0 || !ReferenceEquals(runs[^1][0].Movement.Source.Train, occupation.Movement.Source.Train)) runs.Add([]);
-                runs[^1].Add(occupation);
-            }
-            for (var index = 1; index < runs.Count; index++)
+            // 同车和跨车的不同活动统一互斥。占用区间已保证非负，连接相邻占用即可
+            // 通过传递关系保持全部活动的资源顺序，每个电路只需线性数量的边。
+            for (var index = 1; index < occupations.Count; index++)
             {
                 check();
-                var boundary = network.AddNode($"{cell.Id}/order/{index}", double.NegativeInfinity, double.PositiveInfinity);
-                foreach (var occupation in runs[index - 1])
-                    network.AddConstraint(occupation.Movement.End, boundary, occupation.Window.EndOccupationShiftSeconds, null, $"{cell.Id} 前序释放");
-                foreach (var occupation in runs[index])
-                    network.AddConstraint(boundary, occupation.Movement.Start, -occupation.Window.StartOccupationShiftSeconds, null, $"{cell.Id} 后序占用");
+                var leading = occupations[index - 1];
+                var following = occupations[index];
+                network.AddConstraint(leading.Movement.End, following.Movement.Start,
+                    leading.Window.EndOccupationShiftSeconds - following.Window.StartOccupationShiftSeconds,
+                    null, $"{cell.Id} 资源占用先后");
             }
         }
         return network;
     }
 
-    /// <summary>合并精确间隔，拓扑求最长路；有限持续时间上界通过反向下界传播保留。</summary>
+    /// <summary>合并严格间隔关联的事件，再按下限计算 DAG 最长路径；普通持续时间上限仅用于结果检查。</summary>
     private static double[] LongestPaths(Network network, Action check)
     {
         var union = new TimeComponents(network.Nodes.Count);
         foreach (var constraint in network.Constraints)
         {
             check();
-            if (constraint.Maximum == constraint.Minimum && !union.Join(constraint.From, constraint.To, constraint.Minimum))
-                throw new SolveFailure("infeasible", $"精确时间关系矛盾：{constraint.Label}。");
+            // 仅显式严格间隔和旧式连续衔接是硬等式，普通活动 min == max 仍按上限提示处理。
+            if (constraint.IsExact && !union.Join(constraint.From, constraint.To, constraint.Minimum))
+                throw new SolveFailure("infeasible", $"严格时间间隔矛盾：{constraint.Label}。");
         }
         var roots = new Dictionary<int, int>();
         var components = new int[network.Nodes.Count];
         var offsets = new double[network.Nodes.Count];
         var lower = new List<double>();
         var upper = new List<double>();
-        var labels = new List<string>();
-        for (var i = 0; i < network.Nodes.Count; i++)
+        var upperLabels = new List<string>();
+        for (var index = 0; index < network.Nodes.Count; index++)
         {
             check();
-            var (root, offset) = union.Find(i);
+            var (root, offset) = union.Find(index);
             if (!roots.TryGetValue(root, out var component))
             {
                 roots.Add(root, component = roots.Count);
-                lower.Add(double.NegativeInfinity); upper.Add(double.PositiveInfinity); labels.Add(network.Nodes[i].Label);
+                lower.Add(double.NegativeInfinity);
+                upper.Add(double.PositiveInfinity);
+                upperLabels.Add(network.Nodes[index].Label);
             }
-            components[i] = component; offsets[i] = offset;
-            lower[component] = Math.Max(lower[component], network.Nodes[i].Lower - offset);
-            upper[component] = Math.Min(upper[component], network.Nodes[i].Upper - offset);
+            components[index] = component;
+            offsets[index] = offset;
+            lower[component] = Math.Max(lower[component], network.Nodes[index].Lower - offset);
+            var bound = network.Nodes[index].Upper - offset;
+            if (bound < upper[component])
+            {
+                upper[component] = bound;
+                upperLabels[component] = network.Nodes[index].Label;
+            }
         }
         var edges = Enumerable.Range(0, roots.Count).Select(_ => new Dictionary<int, double>()).ToArray();
-        var maximumEdges = new List<Edge>();
         foreach (var constraint in network.Constraints)
         {
             check();
-            AddEdge(constraint.From, constraint.To, constraint.Minimum, false, constraint.Label);
-            if (constraint.Maximum is double maximum && maximum != constraint.Minimum)
-                AddEdge(constraint.To, constraint.From, -maximum, true, constraint.Label);
-        }
-        void AddEdge(int from, int to, double weight, bool maximum, string label)
-        {
-            weight += offsets[from] - offsets[to];
-            var source = components[from]; var target = components[to];
+            var source = components[constraint.From];
+            var target = components[constraint.To];
+            var weight = constraint.Minimum + offsets[constraint.From] - offsets[constraint.To];
             if (source == target)
             {
-                if (weight > Epsilon) throw new SolveFailure("infeasible", $"时间关系矛盾：{label}。");
-                return;
+                if (weight > Epsilon) throw new SolveFailure("infeasible", $"时间关系与严格间隔矛盾：{constraint.Label}。");
+                continue;
             }
-            if (maximum) maximumEdges.Add(new(source, target, weight));
-            else edges[source][target] = Math.Max(edges[source].GetValueOrDefault(target, double.NegativeInfinity), weight);
+            edges[source][target] = Math.Max(edges[source].GetValueOrDefault(target, double.NegativeInfinity), weight);
         }
         var degrees = new int[roots.Count];
         foreach (var outgoing in edges)
@@ -248,48 +258,33 @@ public sealed class FastCapacitySolver : ICapacitySolver
         }
         if (order.Count != roots.Count)
         {
-            var blocked = string.Join("、", Enumerable.Range(0, degrees.Length).Where(index => degrees[index] > 0).Take(5).Select(index => labels[index]));
+            var blocked = string.Join("、", Enumerable.Range(0, degrees.Length).Where(index => degrees[index] > 0).Take(5).Select(index => upperLabels[index]));
             throw new SolveFailure("not-solved", $"固定资源顺序的事件网络含环，无法进行 DAG 拓扑求解；相关节点：{blocked}。");
         }
         var times = lower.ToArray();
         for (var index = 0; index < times.Length; index++) CheckUpper(index);
-        // 每轮沿 DAG 一次传播。上界要求 t_start >= t_end - maxDuration，可反向推迟起点，
-        // 再沿拓扑序传播。最多 |V| 轮仍有提升说明完整差分约束存在正环。
-        for (var pass = 0; pass < roots.Count; pass++)
+        foreach (var source in order)
         {
-            foreach (var source in order)
+            check();
+            foreach (var (target, weight) in edges[source])
             {
-                check();
-                foreach (var (target, weight) in edges[source]) Relax(source, target, weight);
+                var candidate = times[source] + weight;
+                if (candidate <= times[target] + Epsilon) continue;
+                times[target] = candidate;
+                CheckUpper(target);
             }
-            var changed = false;
-            foreach (var edge in maximumEdges)
-            {
-                check();
-                changed |= Relax(edge.From, edge.To, edge.Weight);
-            }
-            if (!changed) break;
-            if (pass == roots.Count - 1)
-                throw new SolveFailure("infeasible", "持续时间上界与固定事件、资源顺序形成矛盾的时间约束。");
-        }
-        bool Relax(int source, int target, double weight)
-        {
-            var candidate = times[source] + weight;
-            if (candidate <= times[target] + Epsilon) return false;
-            times[target] = candidate;
-            CheckUpper(target);
-            return true;
         }
         void CheckUpper(int index)
         {
             if (times[index] > upper[index] + Epsilon)
-                throw new SolveFailure("infeasible", $"事件 {labels[index]} 超出允许时间窗或固定时刻。");
+                throw new SolveFailure("infeasible", $"事件 {upperLabels[index]} 超出允许时间窗或固定时刻。");
         }
         return Enumerable.Range(0, network.Nodes.Count).Select(index => times[components[index]] + offsets[index]).ToArray();
     }
 
-    private static void ValidateSolution(Network network, double[] times, Action check)
+    private static List<string> ValidateSolution(Network network, double[] times, Action check)
     {
+        var warnings = new List<string>();
         for (var index = 0; index < network.Nodes.Count; index++)
         {
             check();
@@ -301,32 +296,30 @@ public sealed class FastCapacitySolver : ICapacitySolver
         {
             check();
             var elapsed = times[constraint.To] - times[constraint.From];
-            if (elapsed < constraint.Minimum - 2 * Epsilon || constraint.Maximum is double maximum && elapsed > maximum + 2 * Epsilon)
+            if (constraint.IsExact && Math.Abs(elapsed - constraint.Minimum) > 2 * Epsilon)
+                throw new SolveFailure("abnormal", $"结果严格时间间隔校验失败：{constraint.Label}。");
+            if (elapsed < constraint.Minimum - 2 * Epsilon)
                 throw new SolveFailure("abnormal", $"结果时间约束校验失败：{constraint.Label}。");
+            if (!constraint.IsExact && constraint.Maximum is double maximum && elapsed > maximum + 2 * Epsilon)
+                warnings.Add(FormattableString.Invariant(
+                    $"{constraint.Label}：实际 {elapsed:0.#######} 秒，超过原上限 {maximum:0.#######} 秒，超出 {elapsed - maximum:0.#######} 秒；已保留求解结果。"));
         }
         foreach (var (cell, occupations) in network.Occupations)
         {
-            // 按初始顺序扫描每列车已释放的最晚时刻。前两名即可在 O(1) 时间排除本车。
-            CapacityTrain? firstTrain = null, secondTrain = null;
-            var firstEnd = double.NegativeInfinity; var secondEnd = double.NegativeInfinity;
+            // 按初始资源顺序检查全部活动，同一列车的其他活动同样必须先释放资源。
+            var priorEnd = double.NegativeInfinity;
             foreach (var occupation in occupations)
             {
                 check();
                 var train = occupation.Movement.Source.Train;
                 var start = Math.Round(times[occupation.Movement.Start] + occupation.Window.StartOccupationShiftSeconds, 7);
                 var end = Math.Round(times[occupation.Movement.End] + occupation.Window.EndOccupationShiftSeconds, 7);
-                var priorEnd = ReferenceEquals(firstTrain, train) ? secondEnd : firstEnd;
                 if (!double.IsFinite(start) || !double.IsFinite(end) || end < start - 2 * Epsilon || start < priorEnd - 2 * Epsilon)
                     throw new SolveFailure("abnormal", $"轨道电路 {cell.Id} 的结果存在占用冲突或顺序改变：{train.Id}/{occupation.Movement.Source.Id}。");
-                if (ReferenceEquals(firstTrain, train)) firstEnd = Math.Max(firstEnd, end);
-                else if (end > firstEnd)
-                {
-                    secondTrain = firstTrain; secondEnd = firstEnd; firstTrain = train; firstEnd = end;
-                }
-                else if (ReferenceEquals(secondTrain, train)) secondEnd = Math.Max(secondEnd, end);
-                else if (end > secondEnd) { secondTrain = train; secondEnd = end; }
+                priorEnd = Math.Max(priorEnd, end);
             }
         }
+        return warnings;
     }
 
     private static void BuildResult(CapacityProblem problem, StationCapacitySolveSettings settings, Network network,
@@ -528,8 +521,8 @@ public sealed class FastCapacitySolver : ICapacitySolver
         {
             Nodes.Add(new(label, lower, upper)); return Nodes.Count - 1;
         }
-        public void AddConstraint(int from, int to, double minimum, double? maximum, string label) =>
-            Constraints.Add(new(from, to, minimum, maximum, label));
+        public void AddConstraint(int from, int to, double minimum, double? maximum, string label, bool isExact = false) =>
+            Constraints.Add(new(from, to, minimum, maximum, label, isExact));
     }
     private sealed class Node(string label, double lower, double upper)
     {
@@ -542,33 +535,42 @@ public sealed class FastCapacitySolver : ICapacitySolver
     {
         public double OriginalStart => (Movement.Source.StartEvent?.OriginalTimeSeconds ?? Movement.Source.Input.OriginalStartSeconds) + Window.StartOccupationShiftSeconds;
     }
-    private sealed record TimeConstraint(int From, int To, double Minimum, double? Maximum, string Label);
-    private readonly record struct Edge(int From, int To, double Weight);
+    private sealed record TimeConstraint(int From, int To, double Minimum, double? Maximum, string Label, bool IsExact);
     private sealed class SolveFailure(string status, string message) : Exception(message)
     {
         public string Status { get; } = status;
     }
 
-    /// <summary>带相对时刻偏移的并查集，将精确间隔的事件合并，避免等式形成伪循环。</summary>
+    /// <summary>保存事件相对组基准的时刻偏移，使严格间隔在整体推迟后仍保持不变。</summary>
     private sealed class TimeComponents(int count)
     {
         private readonly int[] parents = Enumerable.Range(0, count).ToArray();
         private readonly int[] sizes = Enumerable.Repeat(1, count).ToArray();
         private readonly double[] offsets = new double[count];
+
         public (int Root, double Offset) Find(int node)
         {
             if (parents[node] == node) return (node, 0);
             var (root, offset) = Find(parents[node]);
-            offsets[node] += offset; parents[node] = root;
+            offsets[node] += offset;
+            parents[node] = root;
             return (root, offsets[node]);
         }
+
         public bool Join(int from, int to, double difference)
         {
-            var (a, offsetA) = Find(from); var (b, offsetB) = Find(to);
+            var (a, offsetA) = Find(from);
+            var (b, offsetB) = Find(to);
             if (a == b) return Math.Abs(offsetB - offsetA - difference) <= Epsilon;
             var delta = offsetA + difference - offsetB;
-            if (sizes[a] >= sizes[b]) { parents[b] = a; offsets[b] = delta; sizes[a] += sizes[b]; }
-            else { parents[a] = b; offsets[a] = -delta; sizes[b] += sizes[a]; }
+            if (sizes[a] >= sizes[b])
+            {
+                parents[b] = a; offsets[b] = delta; sizes[a] += sizes[b];
+            }
+            else
+            {
+                parents[a] = b; offsets[a] = -delta; sizes[b] += sizes[a];
+            }
             return true;
         }
     }

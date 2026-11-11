@@ -4,7 +4,7 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { defaultRunOptions, type TractionMode } from './tractionCalculation'
 import type { TractionWorkspaceContent } from './tractionWorkspace'
-import { tractionBatchProfile, setBatchLineParameter, setBatchLineLimit, type TractionBatchContext, type TractionBatchField } from './tractionBatch'
+import { tractionBatchProfile, tractionBatchRunCapabilities, setBatchLineParameter, setBatchLineLimit, type TractionBatchContext, type TractionBatchField } from './tractionBatch'
 import { cloneTrainPresetCatalog, type TrainPresetCatalog } from './trainPresets'
 import { useProjectTrains, type ProjectTrains } from './projectTrains'
 import TrainParametersDialog from './TrainParametersDialog.vue'
@@ -12,7 +12,7 @@ import LineParametersDialog from './LineParametersDialog.vue'
 import { commitSignalTime } from './signalParameters'
 
 const workspace = defineModel<TractionWorkspaceContent>({ required: true })
-const props = defineProps<{ context: TractionBatchContext; disabled?: boolean; common?: boolean; fields?: TractionBatchField[] }>()
+const props = defineProps<{ context: TractionBatchContext; disabled?: boolean; common?: boolean; fields?: TractionBatchField[]; modes?: TractionMode[] }>()
 const emit = defineEmits<{ 'trains-updated': [ProjectTrains] }>()
 const { locale } = useI18n()
 const ui = (zh: string, en: string) => locale.value.startsWith('zh') ? zh : en
@@ -22,6 +22,9 @@ const trainVisible = ref(false), lineVisible = ref(false)
 const savingTrains = ref(false), trainError = ref('')
 const settings = computed(() => workspace.value.settings)
 const run = computed(() => settings.value.run)
+const runModes = computed(() => props.common && !show('mode') && props.modes?.length ? props.modes : [run.value.mode])
+const runCapabilities = computed(() => tractionBatchRunCapabilities(runModes.value))
+const modeLabel = (mode: TractionMode) => ({ arrival: ui('接车', 'Arrival'), departure: ui('发车', 'Departure'), through: ui('通过', 'Through'), shunting: ui('调车', 'Shunting') })[mode]
 const selectedTrain = computed(() => workspace.value.catalog.presets.find(p => p.id === workspace.value.catalog.selectedId))
 const geometry = computed(() => {
     if (props.common) return null
@@ -68,15 +71,16 @@ function addStop() {
                     </el-select>
                 </label>
                 <template v-if="show('run')">
+                <p v-if="common && !show('mode')" class="batch-run-help">{{ ui('保留已选进路的作业类型：', 'Keep selected movement types: ') }}{{ runModes.map(modeLabel).join(' / ') }}{{ ui('。参数仅应用于适用的作业类型。', '. Parameters apply only to applicable movement types.') }}</p>
                 <div class="batch-grid">
-                    <label class="batch-field">{{ ui('期望起点速度 (km/h)', 'Desired entry speed (km/h)') }}<el-input-number :model-value="run.initialSpeedKmh" :value-on-clear="run.initialSpeedKmh" @change="commitNumber($event, value => { run.initialSpeedKmh = value })" :min="0" :max="500" :disabled="disabled || run.mode === 'departure'" controls-position="right" /></label>
-                    <label class="batch-field">{{ ui('期望终点速度 (km/h)', 'Desired exit speed (km/h)') }}<el-input-number :model-value="run.finalSpeedKmh" :value-on-clear="run.finalSpeedKmh" @change="commitNumber($event, value => { run.finalSpeedKmh = value })" :min="0" :max="500" :disabled="disabled || run.mode === 'arrival'" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('期望起点速度 (km/h)', 'Desired entry speed (km/h)') }}<el-input-number :model-value="runCapabilities.initialSpeed ? run.initialSpeedKmh : 0" :value-on-clear="run.initialSpeedKmh" @change="commitNumber($event, value => { run.initialSpeedKmh = value })" :min="0" :max="500" :disabled="disabled || !runCapabilities.initialSpeed" controls-position="right" /></label>
+                    <label class="batch-field">{{ ui('期望终点速度 (km/h)', 'Desired exit speed (km/h)') }}<el-input-number :model-value="runCapabilities.finalSpeed ? run.finalSpeedKmh : 0" :value-on-clear="run.finalSpeedKmh" @change="commitNumber($event, value => { run.finalSpeedKmh = value })" :min="0" :max="500" :disabled="disabled || !runCapabilities.finalSpeed" controls-position="right" /></label>
                 </div>
-                <div v-if="run.mode === 'arrival' || run.mode === 'through'" class="batch-grid">
+                <div v-if="runCapabilities.braking" class="batch-grid">
                     <label class="batch-field">{{ ui('制动距离 (m)', 'Braking distance (m)') }}<el-input-number v-model="run.brakingDistanceM" :min="0" :max="10000000" :precision="2" :step="100" :value-on-clear="null" :placeholder="ui('留空自动计算', 'Automatic when blank')" controls-position="right" /></label>
                     <label class="batch-field">{{ ui('制动段最高速度 (km/h)', 'Braking range max speed (km/h)') }}<el-input-number v-model="run.brakingMaxSpeedKmh" :min=".1" :max="1000" :precision="1" :step="10" :value-on-clear="null" :placeholder="ui('列车最高速度', 'Train maximum')" controls-position="right" /></label>
                 </div>
-                <div v-if="run.mode === 'departure' || run.mode === 'through'" class="batch-grid">
+                <div v-if="runCapabilities.departure" class="batch-grid">
                     <label class="batch-field">{{ ui('一离去长度 (m)', 'First departure length (m)') }}<el-input-number :model-value="run.departureSectionLengthM" :value-on-clear="run.departureSectionLengthM" @change="commitNumber($event, value => { run.departureSectionLengthM = value })" :min="0" :max="100000" :precision="1" :step="100" controls-position="right" /></label>
                     <label class="batch-field">{{ ui('一离去最高速度 (km/h)', 'First departure max speed (km/h)') }}<el-input-number v-model="run.departureSectionMaxSpeedKmh" :min=".1" :max="1000" :precision="1" :step="10" :value-on-clear="null" :placeholder="ui('列车最高速度', 'Train maximum')" controls-position="right" /></label>
                 </div>
@@ -124,6 +128,7 @@ function addStop() {
 .batch-field :deep(.el-input-number),.batch-field :deep(.el-select) { width:100%; }
 .batch-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:12px; margin-top:12px; }
 .batch-train-summary { margin:8px 0; color:var(--el-text-color-secondary); font-size:12px; }
+.batch-run-help { margin:8px 0; color:var(--el-text-color-secondary); font-size:12px; line-height:1.6; }
 .batch-parameter-form :deep(.el-collapse-item__content) { padding:4px 0 16px; }
 .batch-parameter-form :deep(.el-collapse-item__header) { font-size:13px; font-weight:600; }
 .batch-stop { display:flex; gap:8px; align-items:flex-end; margin-bottom:12px; }.batch-stop>.batch-grid { flex:1; }.batch-stop>.el-button { margin-bottom:6px; }

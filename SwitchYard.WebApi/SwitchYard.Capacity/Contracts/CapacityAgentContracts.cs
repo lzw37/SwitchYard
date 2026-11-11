@@ -403,6 +403,8 @@ public sealed class StationCapacitySolveResult
     public double TotalOccupationTimeSeconds { get; set; }
     public double CapacityValue { get; set; }
     public DateTimeOffset CompletedAt { get; set; }
+    /// <summary>求解结果的提示信息；允许返回计划时仍保留未满足的软约束说明。</summary>
+    public List<string> Warnings { get; set; } = new();
     public List<StationCapacityTrainResult> Trains { get; set; } = new();
 }
 

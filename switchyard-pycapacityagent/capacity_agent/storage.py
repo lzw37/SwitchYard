@@ -49,19 +49,48 @@ class ResultStore(ScopedStore):
         super().__init__(root, "pending-results", server, agent_id)
 
     def load(self) -> dict[str, dict]:
-        result = {}
-        for path in self.directory.glob("*.json"):
-            value = json.loads(path.read_text(encoding="utf-8-sig"))
-            if not isinstance(value, dict) or path.stem != job_key(value.get("jobId")):
-                raise ValueError(f"待回传结果的任务标识无效：{path}")
-            result[value["jobId"].lower()] = value
-        return result
+        return {job_id.lower(): self.load_job(job_id) for job_id in self.load_job_ids()}
+
+    @staticmethod
+    def _read(path: Path) -> dict:
+        with path.open(encoding="utf-8-sig") as stream:
+            value = json.load(stream)
+        if not isinstance(value, dict) or path.stem != job_key(value.get("jobId")):
+            raise ValueError(f"待回传结果的任务标识无效：{path}")
+        return value
+
+    def load_job_ids(self) -> list[str]:
+        # Inspect one completion at a time and retain IDs only. Large queued results
+        # are never accumulated in the agent's long-lived in-memory dictionary.
+        return [self._read(path)["jobId"] for path in self.directory.glob("*.json")]
+
+    def load_job(self, job_id: str) -> dict:
+        return self._read(self.directory / (job_key(job_id) + ".json"))
 
     def save(self, completion: dict) -> None:
         atomic_write(self.directory / (job_key(completion["jobId"]) + ".json"), completion)
 
     def delete(self, job_id: str) -> None:
         (self.directory / (job_key(job_id) + ".json")).unlink(missing_ok=True)
+
+
+class PendingResult:
+    """Keep the task identity after a successful write, or the data until disk recovers."""
+    def __init__(self, store: ResultStore, job_id: str, unpersisted: dict | None = None):
+        self.store, self.job_id, self.unpersisted = store, job_id, unpersisted
+
+    def read(self) -> dict:
+        if self.unpersisted is None:
+            return self.store.load_job(self.job_id)
+        completion = self.unpersisted
+        self.store.save(completion)
+        self.unpersisted = None
+        return completion
+
+    def __getitem__(self, key):
+        if key == "jobId":
+            return self.job_id
+        return (self.unpersisted if self.unpersisted is not None else self.read())[key]
 
 
 class JsonHistory(ScopedStore):

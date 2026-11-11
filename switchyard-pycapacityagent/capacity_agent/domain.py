@@ -13,7 +13,7 @@ calculationParameterSetId routeId trainTypeId cellId startOccupationShiftSeconds
 trainNumber trainType operationProcessId processOriginSeconds movements processConstraints originSeconds
 events precedences anchors routeIds movementId anchorId fixedTimeSeconds originalTimeSeconds locationIds
 anchorChoicesByLocation leadingEventId followingEventId intervalSeconds isExact activityId sequence
-candidateRouteIds requiredRouteTags cellOccupationOverrides originalStartSeconds originalEndSeconds
+candidateRouteIds originalRouteId requiredRouteTags cellOccupationOverrides originalStartSeconds originalEndSeconds
 minDurationSeconds maxDurationSeconds startEventId endEventId startLocationsByRoute endLocationsByRoute
 startLocationIdsByRoute endLocationIdsByRoute activities routeAnchors type minDuration maxDuration
 startEvent endEvent routeList selectedRoute x y time nodeId nodeList anchorList selectedAnchor
@@ -97,18 +97,14 @@ class CapacityProblem:
             raise ValueError("时间移位容差不能为负数。")
         if not isinstance(settings["objective"], str):
             raise ValueError("objective 必须为字符串。")
-        if not finite(data["horizonSeconds"]) or not 0 < data["horizonSeconds"] <= MAX_HORIZON:
-            raise ValueError("求解时间范围无效，最长支持七天。")
-        if not data["routes"] or not data["trains"]:
-            raise ValueError("输入中没有进路或列车数据。")
+        if not finite(data["horizonSeconds"]) or data["horizonSeconds"] <= 0:
+            raise ValueError("求解时间范围必须为正的有限秒数。")
         index_by_id(data["routes"], "进路", ignore_case=True)
         index_by_id(data["trains"], "列车", ignore_case=True)
         for process in data["operationProcesses"]:
             defaults(process, activities=[], events=[], anchors=[], precedences=[])
         for train in data["trains"]:
             defaults(train, trainType="", calculationParameterSetId="", movements=[])
-            if not train["movements"]:
-                raise ValueError(f"列车 {train['id']} 必须包含至少一个作业。")
             index_by_id(train["movements"], "移动")
             for movement in train["movements"]:
                 # Legacy aliases have the same setter semantics as the C# DTO.
@@ -116,7 +112,7 @@ class CapacityProblem:
                     legacy = side + "LocationIdsByRoute"
                     if movement.get(legacy) is not None:
                         movement[side + "LocationsByRoute"] = movement[legacy]
-                defaults(movement, name="", sequence=0, candidateRouteIds=[], requiredRouteTags=[],
+                defaults(movement, name="", sequence=0, candidateRouteIds=[], originalRouteId=None, requiredRouteTags=[],
                          cellOccupationOverrides=[], originalStartSeconds=0, originalEndSeconds=0,
                          minDurationSeconds=0, maxDurationSeconds=86400, startLocationsByRoute={}, endLocationsByRoute={})
                 for key in ("originalStartSeconds", "originalEndSeconds", "minDurationSeconds", "maxDurationSeconds"):
@@ -157,8 +153,8 @@ class CapacityProblem:
         routes = {}
         for item in data["routes"]:
             defaults(item, cellIds=[], tags=[])
-            if not item["cellIds"] or any(not isinstance(cell, str) or not cell.strip() for cell in item["cellIds"]):
-                raise ValueError("每条进路都必须包含 ID 和至少一个轨道电路。")
+            if not isinstance(item["cellIds"], list) or any(not isinstance(cell, str) or not cell.strip() for cell in item["cellIds"]):
+                raise ValueError("进路包含无效轨道电路 ID。")
             route_id = route_names.setdefault(item["id"].lower(), item["id"])
             cells = [cell_names.setdefault(cell.lower(), cell) for cell in item["cellIds"]]
             routes[item["id"].lower()] = Route(route_id, cells, item["tags"] or [], item)
@@ -215,25 +211,25 @@ def prepare_process(train: dict) -> None:
         defaults(precedence, intervalSeconds=0, isExact=False)
 
 
-def validate_process(train: dict, routes: dict[str, Route], horizon: float) -> None:
+def validate_process(train: dict, routes: dict[str, Route], horizon: float, *, strict_mip: bool = False) -> None:
     process = train.get("processConstraints")
     if process is None:
         return
     origin = process["originSeconds"]
-    if not finite(origin) or not 0 <= origin <= horizon or not process["events"]:
+    if not finite(origin) or origin < 0 or (strict_mip and (origin > horizon or not process["events"])):
         raise ValueError(f"列车 {train['id']} 的过程事件图无效。")
     events = index_by_id(process["events"], "过程事件")
     anchors = index_by_id(process["anchors"], "过程锚")
     for anchor in anchors.values():
-        ids = anchor.get("routeIds")
-        if not ids or len(set(ids)) != len(ids) or any(not isinstance(r, str) or r.lower() not in routes for r in ids):
+        ids = anchor.setdefault("routeIds", [])
+        if not isinstance(ids, list) or (strict_mip and not ids) or any(not isinstance(r, str) or r.lower() not in routes for r in ids) or len({r.lower() for r in ids}) != len(ids):
             raise ValueError("锚地点约束包含无效进路。")
         if anchor.get("movementId") is not None and not any(m["id"] == anchor["movementId"] for m in train["movements"]):
             raise ValueError("锚地点约束包含无效移动。")
     for event in events.values():
         for key in ("originalTimeSeconds", "fixedTimeSeconds"):
             value = event.get(key)
-            if value is not None and (not finite(value) or not 0 <= value <= horizon):
+            if value is not None and (not finite(value) or value < 0 or (strict_mip and value > horizon)):
                 raise ValueError(f"事件 {event['id']} 时刻无效。")
         if len(set(event["locationIds"])) != len(event["locationIds"]):
             raise ValueError(f"事件 {event['id']} 地点重复。")
@@ -248,12 +244,27 @@ def validate_process(train: dict, routes: dict[str, Route], horizon: float) -> N
                 raise ValueError(f"事件 {event['id']} 引用了不存在的锚进路。")
     for movement in train["movements"]:
         start, end = movement.get("startEventId"), movement.get("endEventId")
-        if start not in events or end not in events or start == end or not movement["candidateRouteIds"] or any(r.lower() not in routes for r in movement["candidateRouteIds"]):
+        if start not in events or end not in events or (strict_mip and (start == end or not movement["candidateRouteIds"] or any(r.lower() not in routes for r in movement["candidateRouteIds"]))):
             raise ValueError(f"过程移动 {movement['id']} 缺少有效事件或候选进路。")
-        for side in ("start", "end"):
-            if events[movement[side + "EventId"]]["locationIds"] and any(not movement[side + "LocationsByRoute"].get(r) for r in movement["candidateRouteIds"]):
+        for side in ("start", "end") if strict_mip else ():
+            choices = {route.lower(): locations for route, locations in movement[side + "LocationsByRoute"].items()}
+            if events[movement[side + "EventId"]]["locationIds"] and any(not choices.get(r.lower()) for r in movement["candidateRouteIds"]):
                 raise ValueError(f"过程移动 {movement['id']} 地点候选不完整。")
     for precedence in process["precedences"]:
         first, second = precedence.get("leadingEventId"), precedence.get("followingEventId")
-        if first not in events or second not in events or first == second or not finite(precedence["intervalSeconds"]) or precedence["intervalSeconds"] < 0:
+        if first not in events or second not in events or (strict_mip and first == second) or not finite(precedence["intervalSeconds"]) or precedence["intervalSeconds"] < 0:
             raise ValueError("过程次序约束无效。")
+
+
+def validate_mip_problem(problem: CapacityProblem) -> None:
+    """Keep ordinary MIP's stricter input requirements separate from shared graph assembly."""
+    if not 0 < problem.input["horizonSeconds"] <= MAX_HORIZON:
+        raise ValueError("求解时间范围无效，最长支持七天。")
+    if not problem.routes or not problem.trains:
+        raise ValueError("输入中没有进路或列车数据。")
+    if any(not route.cells for route in problem.routes.values()):
+        raise ValueError("每条进路都必须包含 ID 和至少一个轨道电路。")
+    for train in problem.trains:
+        if not train.movements:
+            raise ValueError(f"列车 {train.input['id']} 必须包含至少一个作业。")
+        validate_process(train.input, problem.routes, problem.horizon, strict_mip=True)

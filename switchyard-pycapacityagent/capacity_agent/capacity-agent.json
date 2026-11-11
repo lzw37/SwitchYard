@@ -1,11 +1,31 @@
 {
   "agentName": "",
   "stateDirectory": "",
-  "solverBackend": "SCIP",
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 2,
   "memoryLimitMbPerJob": 2048,
   "statusReportIntervalSeconds": 2,
   "allowAllUsers": false,
-  "allowedUsers": []
+  "allowedUsers": [],
+  "solvers": {
+    "station-capacity-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    },
+    "station-capacity-fast-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    },
+    "station-capacity-complex-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    },
+    "station-capacity-train-by-train-v1": {
+      "solverBackend": "SCIP",
+      "gapTolerance": 0.01
+    }
+  },
+  "connectionTimeoutSeconds": 30,
+  "hubInvocationTimeoutSeconds": 30,
+  "reconnectIntervalSeconds": 5
 }
