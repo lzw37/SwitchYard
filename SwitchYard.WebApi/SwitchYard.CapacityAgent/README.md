@@ -28,6 +28,10 @@ Communication DTOs and JSON converters live in [SwitchYard.Capacity/Contracts](.
 
 Start with `CapacityAgentClient.ProcessJobAsync`, which delegates the command and backend to `CapacitySolverProcessExecutor`. Inside the worker, `InProcessCapacitySolverExecutor` assembles the domain objects and solves them. Cancellation terminates the job's worker; direct library calls also support cancellation tokens.
 
+任务解析完成后，先释放原生模型并回收建模临时对象，再上报最终完成进度。工作进程模式在返回结果或取消前等待进程真正退出及输出管道结束，以释放任务的原生内存。Agent 将结果与输入归档后解除大对象引用并回收内存，随后释放并发槽位；已落盘的待确认结果仅保留任务 ID，回传时逐项读盘，发送作用域退出后再次回收。只有落盘失败才保留结果的内存副本，重试落盘成功后释放，确保断线或磁盘暂时不可写时不丢结果。
+
+Parsed models are disposed and temporary modeling objects reclaimed before final progress reporting. Worker execution waits for process exit and output-pipe completion before returning or completing cancellation. After persistence and archival, the Agent releases input/result references and reclaims memory before freeing the job slot. Persisted pending results retain only job IDs and are loaded one at a time for delivery. A memory copy is retained only when persistence fails, then released after a successful retry.
+
 | 文件 / File | 职责 / Responsibility |
 | --- | --- |
 | `Program.cs` | 启动、登录输入及退出信号 / Startup, login input, and shutdown |
@@ -36,6 +40,7 @@ Start with `CapacityAgentClient.ProcessJobAsync`, which delegates the command an
 | `CapacitySolverExecutor.cs` | 工作进程、配置后端传递、原生日志和取消 / Worker execution, backend propagation, native logs, and cancellation |
 | `CapacityAgentClient.cs` | 连接循环、对象组装调用、直接求解及结果回传 / Connection loop, domain assembly, direct solving, and result delivery |
 | `CapacityAgentResources.cs` | CPU、内存与任务配额采样 / CPU, memory, and allocation sampling |
+| `CapacitySystemMemory.cs` | 操作系统物理内存实时采样 / Live OS physical memory sampling |
 | `CapacityAgentResultStore.cs` | 待回传结果原子落盘与启动恢复 / Atomic result outbox and startup recovery |
 | `CapacityAgentJsonHistory.cs` | 最近 100 个任务的输入输出 JSON 归档 / Bounded input/output JSON history for the latest 100 tasks |
 
@@ -45,7 +50,11 @@ Native OR-Tools output is enabled by default. The Agent captures each worker's s
 
 内存配置传给 SCIP 作为求解器内部限制，不执行进程工作集硬限制；CBC 和 CP-SAT 当前不应用此内部内存参数。
 
+服务端仅按并发上限和 CPU 配额计算可用槽位。每任务内存配额用于求解器运行时限制，不预留物理内存；系统可用内存、总内存与累计内存配额均不作为提交条件。这一规则统一适用于 .NET 和 Python Agent。系统内存仅供监控展示，每次状态上报直接读取操作系统：Windows 使用 `GlobalMemoryStatusEx`，Linux 使用 `/proc/meminfo` 的 `MemAvailable`，macOS 使用空闲页与 inactive 页之和（与 Python Agent 的 psutil 口径一致）。不使用历史 GC 快照或堆预算；采样失败时记录警告并上报未知容量，下次心跳重试。
+
 The memory allowance is passed to SCIP as its internal limit. There is no process working-set hard limit; CBC and CP-SAT currently do not apply this internal memory parameter.
+
+Job slots depend only on concurrency and CPU quotas for both .NET and Python agents. Memory quotas are solver runtime limits, not physical reservations. Neither system memory availability nor accumulated memory quotas can block submissions. System memory is sampled directly from the OS for monitoring only, independently of garbage collection.
 
 | 内容 / Topic | 中文 | English |
 | --- | --- | --- |

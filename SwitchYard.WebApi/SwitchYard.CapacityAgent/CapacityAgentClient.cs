@@ -71,9 +71,9 @@ internal sealed class CapacityAgentClient
     /// </summary>
     private readonly ConcurrentDictionary<string, ActiveJob> _activeJobs = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>
-    /// 按任务标识缓存待确认结果，并在本地落盘；启动恢复，连接恢复后重发，确认后删除。
+    /// 按任务标识保存已落盘结果的索引；仅写盘失败时保留完整结果，确认后删除。
     /// </summary>
-    private readonly ConcurrentDictionary<string, CapacitySolveJobCompletion> _pendingCompletions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, CapacityAgentPendingResult> _pendingCompletions = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>
     /// 保护结果回传流程的互斥信号量，避免状态上报、任务完成和重新注册同时发送队列中的结果。
     /// </summary>
@@ -138,7 +138,7 @@ internal sealed class CapacityAgentClient
         _resultStore = new CapacityAgentResultStore(serverUri, agentId, options.StateDirectory);
         _jsonHistory = new CapacityAgentJsonHistory(serverUri, agentId, options.StateDirectory);
         Logger.Information("本地输入输出 JSON 目录：{HistoryDirectory}，保留最近 {RetentionLimit} 个任务", _jsonHistory.DirectoryPath, CapacityAgentJsonHistory.RetentionLimit);
-        foreach (var completion in _resultStore.Load()) _pendingCompletions[completion.JobId] = completion;
+        foreach (var jobId in _resultStore.LoadJobIds()) _pendingCompletions[jobId] = new(jobId);
         Logger.Information("本地待回传结果目录：{ResultDirectory}，已恢复 {ResultCount} 项结果", _resultStore.DirectoryPath, _pendingCompletions.Count);
         _httpClient = new HttpClient { BaseAddress = serverUri, Timeout = TimeSpan.FromSeconds(options.ConnectionTimeoutSeconds) };
     }
@@ -327,8 +327,27 @@ internal sealed class CapacityAgentClient
         }
     }
 
-    /// <summary>解析输入、调用共享领域层组装对象，直接求解并统一处理结果。</summary>
+    /// <summary>完成求解及持久化后，先解除输入和临时结果引用，再回收并回传。</summary>
     private async Task ProcessJobAsync(CapacitySolveCommand command, ActiveJob job)
+    {
+        try { await SolveAndQueueJobAsync(command, job); }
+        finally
+        {
+            // 输入已由 JSON history 归档；此时所有求解回调均已结束。
+            command.Input = default;
+            try { CapacitySolverMemory.ReleaseUnusedMemory(); }
+            finally
+            {
+                _activeJobs.TryRemove(command.JobId, out _);
+                job.Dispose();
+            }
+        }
+        await FlushCompletionsAsync();
+        await TryReportStatusAsync(CancellationToken.None);
+    }
+
+    /// <summary>独立的任务作用域，返回后不再持有领域对象或完整结果。</summary>
+    private async Task SolveAndQueueJobAsync(CapacitySolveCommand command, ActiveJob job)
     {
         using var jobContext = LogContext.PushProperty("JobId", command.JobId);
         var completion = new CapacitySolveJobCompletion { JobId = command.JobId };
@@ -364,14 +383,9 @@ internal sealed class CapacityAgentClient
         finally
         {
             // 先保存结果再移除运行标记，避免重复指令在任务状态切换时被再次接受。
-            RecordLog(command.JobId, completion.Cancelled ? "求解任务已取消" : completion.Success ? "求解任务已完成" : "求解任务失败：" + completion.Error);
-            QueueCompletion(completion, command);
-            _activeJobs.TryRemove(command.JobId, out _);
-            job.Dispose();
+            try { RecordLog(command.JobId, completion.Cancelled ? "求解任务已取消" : completion.Success ? "求解任务已完成" : "求解任务失败：" + completion.Error); }
+            finally { QueueCompletion(completion, command); }
         }
-
-        await FlushCompletionsAsync();
-        await TryReportStatusAsync(CancellationToken.None);
     }
 
     private void RecordLog(string jobId, string text)
@@ -528,12 +542,13 @@ internal sealed class CapacityAgentClient
     /// </summary>
     private void QueueCompletion(CapacitySolveJobCompletion completion, CapacitySolveCommand command)
     {
-        try { _resultStore.Save(completion); }
+        var persisted = false;
+        try { _resultStore.Save(completion); persisted = true; }
         catch (Exception exception)
         {
             Logger.Error(exception, "任务 {JobId} 结果落盘失败，暂保留在内存并重试；请检查 {ResultDirectory}", completion.JobId, _resultStore.DirectoryPath);
         }
-        _pendingCompletions[completion.JobId] = completion;
+        _pendingCompletions[completion.JobId] = new(completion.JobId, persisted ? null : completion);
         TryArchive(() => _jsonHistory.SaveOutput(command, completion), completion.JobId);
     }
 
@@ -547,32 +562,44 @@ internal sealed class CapacityAgentClient
     private async Task FlushCompletionsAsync()
     {
         if (!await _completionLock.WaitAsync(0)) return;
+        var attempted = false;
         try
         {
             var connection = Volatile.Read(ref _registeredConnection);
             if (connection?.State != HubConnectionState.Connected) return;
-            foreach (var completion in _pendingCompletions.Values)
+            foreach (var pending in _pendingCompletions.Values)
             {
                 try
                 {
-                    if (_logOutbox.HasPending(completion.JobId)) continue;
-                    _resultStore.Save(completion);
-                    await InvokeAsync(connection, "CompleteJob", completion);
-                    _resultStore.Delete(completion.JobId);
-                    _logOutbox.Forget(completion.JobId);
-                    _pendingCompletions.TryRemove(completion.JobId, out _);
+                    if (_logOutbox.HasPending(pending.JobId)) continue;
+                    attempted = true;
+                    await SendPendingCompletionAsync(connection, pending);
                 }
                 catch (OperationCanceledException) when (_shutdownToken.IsCancellationRequested) { return; }
                 catch (Exception exception)
                 {
-                    Logger.Warning(exception, "任务 {JobId} 结果尚未确认，将在连接恢复后继续回传", completion.JobId);
+                    Logger.Warning(exception, "任务 {JobId} 结果尚未确认，将在连接恢复后继续回传", pending.JobId);
                     if (exception is TimeoutException || connection.State != HubConnectionState.Connected)
                         RequestReconnect(connection, exception, "结果回传");
                     break;
                 }
             }
         }
-        finally { _completionLock.Release(); }
+        finally
+        {
+            // 发送作用域已退出，断线时也不把本轮读出的完整 JSON 留在堆中等待下次重试。
+            try { if (attempted) CapacitySolverMemory.ReleaseUnusedMemory(); }
+            finally { _completionLock.Release(); }
+        }
+    }
+
+    private async Task SendPendingCompletionAsync(HubConnection connection, CapacityAgentPendingResult pending)
+    {
+        var completion = pending.Read(_resultStore);
+        await InvokeAsync(connection, "CompleteJob", completion);
+        _resultStore.Delete(pending.JobId);
+        _logOutbox.Forget(pending.JobId);
+        _pendingCompletions.TryRemove(pending.JobId, out _);
     }
 
     /// <summary>

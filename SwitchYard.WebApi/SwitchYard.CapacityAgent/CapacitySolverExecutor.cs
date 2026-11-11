@@ -71,6 +71,7 @@ internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
         start.ArgumentList.Add("--solver-worker"); start.ArgumentList.Add(resultPath); start.ArgumentList.Add(Environment.ProcessId.ToString());
         using var process = new Process { StartInfo = start };
         int? workerId = null;
+        Task output = Task.CompletedTask, error = Task.CompletedTask;
         void Stop() { try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } }
         try
         {
@@ -102,16 +103,18 @@ internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
                 }
                 catch { Stop(); throw; }
             }
-            var output = ReadAsync(process.StandardOutput, true);
-            var error = ReadAsync(process.StandardError, false);
+            output = ReadAsync(process.StandardOutput, true);
+            error = ReadAsync(process.StandardError, false);
             command.Resources = context.Resources;
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(new WorkerRequest(command, _backendForModel(command.ModelId), context.GapTolerance), JsonOptions));
+            await JsonSerializer.SerializeAsync(process.StandardInput.BaseStream,
+                new WorkerRequest(command, _backendForModel(command.ModelId), context.GapTolerance), JsonOptions, token);
             process.StandardInput.Close();
             await process.WaitForExitAsync();
             await Task.WhenAll(output, error);
             token.ThrowIfCancellationRequested();
             if (!File.Exists(resultPath)) throw new InvalidOperationException($"求解进程异常退出（{process.ExitCode}），请查看求解日志。");
-            var completion = JsonSerializer.Deserialize<CapacitySolveJobCompletion>(await File.ReadAllTextAsync(resultPath), JsonOptions);
+            await using var resultStream = File.OpenRead(resultPath);
+            var completion = await JsonSerializer.DeserializeAsync<CapacitySolveJobCompletion>(resultStream, JsonOptions, token);
             if (completion?.Success != true) throw new InvalidOperationException(completion?.Error ?? "求解进程未返回结果。");
             return completion.Result!.Value.Deserialize<StationCapacitySolveResult>(JsonOptions) ?? throw new InvalidOperationException("求解结果为空。");
         }
@@ -119,9 +122,19 @@ internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
         finally
         {
             Stop();
-            lock (WorkerGate)
-                if (workerId.HasValue && Workers.Remove(workerId.Value)) { try { FinishedCpu += process.TotalProcessorTime; } catch (InvalidOperationException) { } }
-            if (File.Exists(resultPath)) File.Delete(resultPath);
+            // Kill 只发出终止请求；等进程真正退出后再释放任务配额，确保原生内存已归还操作系统。
+            try
+            {
+                if (workerId.HasValue) await process.WaitForExitAsync();
+                // 输入写入或取消失败也要等待读取回调结束，不把任务上下文挂在后台管道任务上。
+                try { await Task.WhenAll(output, error); } catch { /* 主路径保留原始错误或取消状态。 */ }
+            }
+            finally
+            {
+                lock (WorkerGate)
+                    if (workerId.HasValue && Workers.Remove(workerId.Value)) { try { FinishedCpu += process.TotalProcessorTime; } catch (InvalidOperationException) { } }
+                if (File.Exists(resultPath)) File.Delete(resultPath);
+            }
         }
     }
 
@@ -146,7 +159,8 @@ internal sealed class CapacitySolverProcessExecutor : ICapacitySolverExecutor
         }
         catch (Exception exception) { completion.Error = exception.Message; Console.Error.WriteLine(exception); }
         finally { FlushNative(); Log.CloseAndFlush(); }
-        await File.WriteAllTextAsync(resultPath, JsonSerializer.Serialize(completion, JsonOptions));
+        await using var resultStream = File.Create(resultPath);
+        await JsonSerializer.SerializeAsync(resultStream, completion, JsonOptions);
         return completion.Success ? 0 : 1;
     }
     private static void FlushNative()

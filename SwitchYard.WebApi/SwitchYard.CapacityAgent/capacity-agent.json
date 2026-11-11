@@ -17,7 +17,7 @@
   },
   "maxConcurrentJobs": 2,
   "cpuCoresPerJob": 12,
-  "memoryLimitMbPerJob": 20480,
+  "memoryLimitMbPerJob": 5120,
   "statusReportIntervalSeconds": 2,
   "allowAllUsers": false,
   "allowedUsers": []

@@ -193,6 +193,7 @@
                         <span>{{ t('modelSolving.resources.memoryUsage') }}</span>
                         <strong>{{ formatBytes(selectedAgent.resources.processWorkingSetBytes) }}</strong>
                         <el-progress :percentage="clampPercent(selectedAgent.resources.memoryUsagePercent)" :show-text="false" :stroke-width="6" />
+                        <small>{{ agentSystemMemorySummary(selectedAgent) }}</small>
                     </div>
                     <div class="resource-card">
                         <span>{{ t('modelSolving.resources.perJob') }}</span>
@@ -792,8 +793,6 @@ function agentSlotLimitText(agent: CapacityAgent) {
     const labels: Record<string, string> = {
         concurrency: t('modelSolving.resources.slotFactors.concurrency'),
         cpu: t('modelSolving.resources.slotFactors.cpu'),
-        memoryReservation: t('modelSolving.resources.slotFactors.memoryReservation'),
-        physicalMemory: t('modelSolving.resources.slotFactors.physicalMemory'),
     }
     const factors = agent.resources.jobSlotLimitingFactors
         .map(factor => labels[factor]).filter((label): label is string => Boolean(label))
@@ -808,6 +807,16 @@ function agentCpuSummary(agent: CapacityAgent) {
 
 function agentMemorySummary(agent: CapacityAgent) {
     return `${formatBytes(agent.resources.processWorkingSetBytes)} · ${formatPercent(agent.resources.memoryUsagePercent)}`
+}
+
+function agentSystemMemorySummary(agent: CapacityAgent) {
+    const { totalMemoryBytes, memoryLoadBytes } = agent.resources
+    return totalMemoryBytes > 0
+        ? t('modelSolving.resources.systemMemoryAvailable', {
+            available: formatBytes(Math.max(0, totalMemoryBytes - memoryLoadBytes)),
+            total: formatBytes(totalMemoryBytes),
+        })
+        : t('modelSolving.resources.systemMemoryUnknown')
 }
 
 function normalizeAgent(value: CapacityAgent): CapacityAgent {

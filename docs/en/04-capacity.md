@@ -259,7 +259,7 @@ For arrival and through results, yellow rectangles in the track circuit occupanc
 | No dwelling candidate or track change fails | Create actual dwelling routes and check types and associated arrival/departure/shunting routes |
 | Changed parameters do not change occupations | Saved Cell times are retained; use recalculation after reviewing its overwrite effect |
 | The next solve returns to an older reference | Movement editing and process snapshots are separate; check the source and snapshot |
-| Agent unavailable | Check connection, authorization, slots, CPU/memory availability, and model version |
+| Agent unavailable | Check connection, authorization, slots, remaining CPU quota, and model version; memory does not restrict submission |
 | No feasible solution | Check tolerances, durations, exact precedences, route candidates, anchors, and offsets |
 | Simulation unchanged after solving | Use View plan in task information to open the generated plan chart |
 | Utilization differs from the Operation plan report | Check the window. Results analysis measures occupied time. The report adjusts for fixed work and its allowance coefficient. |

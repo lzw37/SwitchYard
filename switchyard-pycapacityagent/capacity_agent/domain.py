@@ -140,6 +140,9 @@ class CapacityProblem:
         reference_times = [event[key] for train in data["trains"] if train.get("processConstraints")
                            for event in train["processConstraints"]["events"]
                            for key in ("originalTimeSeconds", "fixedTimeSeconds") if event.get(key) is not None]
+        reference_times.extend(movement[key] for train in data["trains"] if train.get("processConstraints")
+                               for movement in train["movements"] for key in ("originalStartSeconds", "originalEndSeconds"))
+        reference_times.extend(train["processConstraints"]["originSeconds"] for train in data["trains"] if train.get("processConstraints"))
         if any(not finite(value) for value in reference_times):
             raise ValueError("过程事件时刻无效。")
         horizon = max(data["horizonSeconds"], min(MAX_HORIZON, max(reference_times, default=0) + settings["rightShiftToleranceSeconds"]))
@@ -230,7 +233,7 @@ def validate_process(train: dict, routes: dict[str, Route], horizon: float) -> N
     for event in events.values():
         for key in ("originalTimeSeconds", "fixedTimeSeconds"):
             value = event.get(key)
-            if value is not None and (not finite(value) or not origin <= value <= horizon):
+            if value is not None and (not finite(value) or not 0 <= value <= horizon):
                 raise ValueError(f"事件 {event['id']} 时刻无效。")
         if len(set(event["locationIds"])) != len(event["locationIds"]):
             raise ValueError(f"事件 {event['id']} 地点重复。")

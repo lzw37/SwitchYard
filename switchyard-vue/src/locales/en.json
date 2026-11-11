@@ -1584,12 +1584,12 @@
             "factorSeparator": ", ",
             "slotFactors": {
                 "concurrency": "Concurrency limit",
-                "cpu": "CPU cores",
-                "memoryReservation": "Remaining memory quota",
-                "physicalMemory": "Available system memory"
+                "cpu": "CPU cores"
             },
             "cpuUsage": "Agent CPU Usage",
             "memoryUsage": "Agent Working Set",
+            "systemMemoryAvailable": "System available {available} / total {total}",
+            "systemMemoryUnknown": "System memory sample unavailable",
             "perJob": "Per-job Limits",
             "allocated": "Allocated {cpu} CPU / {memory}"
         },

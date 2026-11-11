@@ -75,7 +75,11 @@ public sealed class MIPCapacitySolver : ICapacitySolver
 
         return await Task.Run(async () =>
         {
-            var result = Solve(problem, executionContext, reportProgress, cancellationToken);
+            StationCapacitySolveResult result;
+            try { result = Solve(problem, executionContext, reportProgress, cancellationToken); }
+            finally { CapacitySolverMemory.ReleaseUnusedMemory(); }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (result.HasSolution) await reportProgress(90, "求解结果已解析，模型资源已释放");
             await reportProgress(100, "求解结果已生成");
             return result;
         }, cancellationToken);
@@ -89,6 +93,7 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     /// <param name="reportProgress">在建模、求解和结果解析阶段报告进度的回调。</param>
     /// <param name="cancellationToken">取消时中断 OR-Tools 求解并抛出取消异常。</param>
     /// <returns>包含求解状态的结果；存在可行解时还包含时刻、资源占用及能力值。</returns>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
     private StationCapacitySolveResult Solve(
         CapacityProblem problem,
         CapacitySolverExecutionContext executionContext,
@@ -140,8 +145,11 @@ public sealed class MIPCapacitySolver : ICapacitySolver
         foreach (var movement in movements)
         {
             var movementHorizon = movement.Train.Process is null ? Math.Min(DaySeconds, horizon) : horizon;
-            startVariables[movement.Key] = solver.MakeNumVar(0, movementHorizon, $"a_{movement.VariableId}");
-            endVariables[movement.Key] = solver.MakeNumVar(0, movementHorizon, $"d_{movement.VariableId}");
+            // 原始事件时刻可能来自已提前的结果计划；过程基准不再作为变量下界。
+            startVariables[movement.Key] = MakeTimeVariable(solver, 0, movementHorizon,
+                movement.Movement.Input.OriginalStartSeconds, null, settings, $"a_{movement.VariableId}");
+            endVariables[movement.Key] = MakeTimeVariable(solver, 0, movementHorizon,
+                movement.Movement.Input.OriginalEndSeconds, null, settings, $"d_{movement.VariableId}");
 
             foreach (var route in movement.CandidateRoutes)
             {
@@ -161,7 +169,7 @@ public sealed class MIPCapacitySolver : ICapacitySolver
 
         reportProgress(30, "决策变量创建完成").GetAwaiter().GetResult();
 
-        BuildMovementConstraints(settings, solver, movements, startVariables, endVariables, routeVariables, horizon);
+        BuildMovementConstraints(solver, movements, startVariables, endVariables, routeVariables);
         var eventVariables = BuildProcessConstraints(settings, solver, movements, startVariables, endVariables, routeVariables, horizon);
         BuildTrainConservationConstraints(solver, movements, startVariables, endVariables);
         BuildRouteConnectionConstraints(solver, movements, routeVariables);
@@ -297,7 +305,6 @@ public sealed class MIPCapacitySolver : ICapacitySolver
             result.BestBound,
             result.MipGap,
             result.CapacityValue);
-        reportProgress(90, "求解完成，正在解析结果").GetAwaiter().GetResult();
         return result;
     }
 
@@ -346,30 +353,23 @@ public sealed class MIPCapacitySolver : ICapacitySolver
     }
 
     /// <summary>
-    /// 为每个作业添加持续时间上下限、相对原始时刻的移位范围，以及恰好选择一条候选进路的约束。
+    /// 为每个作业添加持续时间上下限及恰好选择一条候选进路的约束；移位范围由变量边界限定。
     /// </summary>
     /// <remarks>未使用过程事件图的列车，作业时间上界同时受一天时长限制；所有时间量均以秒为单位。</remarks>
     private static void BuildMovementConstraints(
-        StationCapacitySolveSettings settings,
         Solver solver,
         IEnumerable<MovementContext> movements,
         IReadOnlyDictionary<string, Variable> starts,
         IReadOnlyDictionary<string, Variable> ends,
-        IReadOnlyDictionary<(string MovementKey, string RouteId), Variable> routeVariables,
-        double horizon)
+        IReadOnlyDictionary<(string MovementKey, string RouteId), Variable> routeVariables)
     {
         foreach (var context in movements)
         {
             var movement = context.Movement.Input;
             var start = starts[context.Key];
             var end = ends[context.Key];
-            var movementHorizon = context.Train.Process is null ? Math.Min(DaySeconds, horizon) : horizon;
             solver.Add(end - start >= movement.MinDurationSeconds);
             solver.Add(end - start <= movement.MaxDurationSeconds);
-            solver.Add(start >= Math.Max(0, movement.OriginalStartSeconds - settings.LeftShiftToleranceSeconds));
-            solver.Add(start <= Math.Min(movementHorizon, movement.OriginalStartSeconds + settings.RightShiftToleranceSeconds));
-            solver.Add(end >= Math.Max(0, movement.OriginalEndSeconds - settings.LeftShiftToleranceSeconds));
-            solver.Add(end <= Math.Min(movementHorizon, movement.OriginalEndSeconds + settings.RightShiftToleranceSeconds));
 
             LinearExpr routeSum = routeVariables[(context.Key, context.CandidateRoutes[0].Id)];
             foreach (var route in context.CandidateRoutes.Skip(1))
@@ -417,16 +417,23 @@ public sealed class MIPCapacitySolver : ICapacitySolver
                 }
                 solver.Add(sum == 1);
             }
+            var endpointBounds = process.Events.ToDictionary(ev => ev, _ => (Lower: 0d, Upper: horizon));
+            foreach (var context in group)
+            {
+                LimitEndpoint(context.Movement.StartEvent!, starts[context.Key]);
+                LimitEndpoint(context.Movement.EndEvent!, ends[context.Key]);
+            }
+            void LimitEndpoint(CapacityTrainEvent ev, Variable variable)
+            {
+                var current = endpointBounds[ev];
+                endpointBounds[ev] = (Math.Max(current.Lower, variable.Lb()), Math.Min(current.Upper, variable.Ub()));
+            }
             foreach (var ev in process.Events)
             {
-                var variable = solver.MakeNumVar(process.OriginSeconds, horizon, $"event_{group.Key}_{Sanitize(ev.Id)}");
+                var bounds = endpointBounds[ev];
+                var variable = MakeTimeVariable(solver, bounds.Lower, bounds.Upper,
+                    ev.OriginalTimeSeconds, ev.FixedTimeSeconds, settings, $"event_{group.Key}_{Sanitize(ev.Id)}");
                 result[(group.Key, ev.Id)] = variable;
-                if (ev.OriginalTimeSeconds is double originalTime)
-                {
-                    solver.Add(variable >= Math.Max(process.OriginSeconds, originalTime - settings.LeftShiftToleranceSeconds));
-                    solver.Add(variable <= Math.Min(horizon, originalTime + settings.RightShiftToleranceSeconds));
-                }
-                if (ev.FixedTimeSeconds is double fixedTime) solver.Add(variable == fixedTime);
                 if (ev.Locations.Count == 0) continue;
                 for (var index = 0; index < ev.Locations.Count; index++)
                     locations[(ev.Id, ev.Locations[index].Key)] = solver.MakeBoolVar($"location_{group.Key}_{Sanitize(ev.Id)}_{index}");
@@ -738,8 +745,8 @@ public sealed class MIPCapacitySolver : ICapacitySolver
             var anchors = process.Anchors.ToDictionary(a => a.Id, StringComparer.Ordinal);
             foreach (var ev in events.Values)
             {
-                if (ev.OriginalTimeSeconds is double originalTime && (!double.IsFinite(originalTime) || originalTime < process.OriginSeconds || originalTime > horizon) ||
-                    ev.FixedTimeSeconds is double fixedTime && (!double.IsFinite(fixedTime) || fixedTime < process.OriginSeconds || fixedTime > horizon) ||
+                if (ev.OriginalTimeSeconds is double originalTime && (!double.IsFinite(originalTime) || originalTime < 0 || originalTime > horizon) ||
+                    ev.FixedTimeSeconds is double fixedTime && (!double.IsFinite(fixedTime) || fixedTime < 0 || fixedTime > horizon) ||
                     ev.LocationIds is null || ev.LocationIds.Any(location => location is null) || ev.AnchorChoicesByLocation is null ||
                     ev.LocationIds.Distinct(StringComparer.Ordinal).Count() != ev.LocationIds.Count)
                     throw new InvalidOperationException($"列车 {train.Id} 的事件 {ev.Id} 时刻或地点无效。");
@@ -782,16 +789,39 @@ public sealed class MIPCapacitySolver : ICapacitySolver
         first.Cells.Count > 0 && second.Cells.Count > 0 &&
         ReferenceEquals(first.Cells[^1], second.Cells[0]);
 
+    /// <summary>将允许提前/延后、过程边界及固定时刻的交集直接作为变量上下界。</summary>
+    private static Variable MakeTimeVariable(Solver solver, double lower, double upper,
+        double? original, double? fixedTime, StationCapacitySolveSettings settings, string name)
+    {
+        lower = Math.Max(0, lower);
+        if (original is double reference)
+        {
+            lower = Math.Max(lower, reference - settings.LeftShiftToleranceSeconds);
+            upper = Math.Min(upper, reference + settings.RightShiftToleranceSeconds);
+        }
+        if (fixedTime is double value)
+        {
+            lower = Math.Max(lower, value);
+            upper = Math.Min(upper, value);
+        }
+        // 空窗是业务不可行，不向后端提交上下界倒置的变量。
+        if (lower > upper) solver.MakeConstraint(1, 1, $"empty_window_{name}");
+        return solver.MakeNumVar(lower, Math.Max(lower, upper), name);
+    }
+
     /// <summary>
     /// 根据过程事件的最晚原始或固定时刻及右移容差扩展求解时域，并至少保留输入指定的时域。
     /// </summary>
     /// <remarks>事件推导的扩展值最多为七天；输入时域是否合法由输入校验负责。</remarks>
     private static double EffectiveHorizon(StationCapacitySolveInput input)
     {
-        var referenceEnd = input.Trains.Where(train => train.ProcessConstraints is not null)
-            .SelectMany(train => train.ProcessConstraints!.Events ?? new())
+        var processTrains = input.Trains.Where(train => train.ProcessConstraints is not null).ToList();
+        var referenceEnd = processTrains.SelectMany(train => train.ProcessConstraints!.Events ?? new())
             .Where(ev => ev is not null).SelectMany(ev => new[] { ev.OriginalTimeSeconds, ev.FixedTimeSeconds })
             .Where(time => time.HasValue).Select(time => time.GetValueOrDefault())
+            .Concat(processTrains.SelectMany(train => train.Movements)
+                .SelectMany(movement => new[] { movement.OriginalStartSeconds, movement.OriginalEndSeconds }))
+            .Concat(processTrains.Select(train => train.ProcessConstraints!.OriginSeconds))
             .DefaultIfEmpty(0).Max();
         return Math.Max(input.HorizonSeconds, Math.Min(MaximumHorizonSeconds,
             referenceEnd + Math.Max(0, input.Settings?.RightShiftToleranceSeconds ?? 50_400)));

@@ -148,7 +148,7 @@ public sealed class CapacityAgentRegistry
 
             if (record.Resources.AvailableJobSlots <= 0)
             {
-                error = $"指定的 CapacityAgent 当前没有可用任务槽位或剩余 CPU/内存不足；活动任务 {record.ActiveJobIds.Count}/{record.Resources.MaxConcurrentJobs}。";
+                error = $"指定的 CapacityAgent 当前没有可用任务槽位或剩余 CPU 不足；活动任务 {record.ActiveJobIds.Count}/{record.Resources.MaxConcurrentJobs}。";
                 return false;
             }
 
@@ -332,30 +332,13 @@ public sealed class CapacityAgentRegistry
             ? concurrencySlots
             : Math.Max(0, record.Resources.LogicalCpuCores - record.Resources.AllocatedCpuCores) /
               record.Resources.CpuCoresPerJob;
-        var reservationMemorySlots = record.Resources.MemoryLimitBytesPerJob <= 0 || record.Resources.TotalMemoryBytes <= 0
-            ? concurrencySlots
-            : (int)Math.Min(
-                int.MaxValue,
-                Math.Max(0, record.Resources.TotalMemoryBytes - record.Resources.AllocatedMemoryBytes) /
-                record.Resources.MemoryLimitBytesPerJob);
-        var physicalMemorySlots = record.Resources.MemoryLimitBytesPerJob <= 0 || record.Resources.TotalMemoryBytes <= 0
-            ? concurrencySlots
-            : (int)Math.Min(
-                int.MaxValue,
-                Math.Max(0, record.Resources.TotalMemoryBytes - record.Resources.MemoryLoadBytes) /
-                record.Resources.MemoryLimitBytesPerJob);
-        var memorySlots = Math.Min(reservationMemorySlots, physicalMemorySlots);
-        record.Resources.AvailableJobSlots = Math.Min(concurrencySlots, Math.Min(cpuSlots, memorySlots));
+        // 内存配额是任务运行时的求解器上限，不是预留的物理内存。
+        // 系统可用内存仅用于监控，不能按其瞬时值（或累计内存配额）拒绝任务。
+        record.Resources.AvailableJobSlots = Math.Min(concurrencySlots, cpuSlots);
         var availableSlots = record.Resources.AvailableJobSlots;
         var limitingFactors = new List<string>();
         if (concurrencySlots == availableSlots) limitingFactors.Add("concurrency");
         if (cpuSlots == availableSlots) limitingFactors.Add("cpu");
-        // 未上报内存容量或未设置配额时，内存不参与限制，不能将回退值标成限制因素。
-        if (record.Resources.MemoryLimitBytesPerJob > 0 && record.Resources.TotalMemoryBytes > 0)
-        {
-            if (reservationMemorySlots == availableSlots) limitingFactors.Add("memoryReservation");
-            if (physicalMemorySlots == availableSlots) limitingFactors.Add("physicalMemory");
-        }
         record.Resources.JobSlotLimitingFactors = limitingFactors;
     }
 

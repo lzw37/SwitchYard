@@ -197,7 +197,9 @@ public static class OperationProcessPlanScheduler
     {
         foreach (var ev in source.Events)
         {
-            if (!times.TryGetValue(ev.Id, out var time) || !double.IsFinite(time) || time < start - Epsilon || time > end + Epsilon || time < origin - Epsilon)
+            // origin 仅用于固定相对时刻的换算；提前求解的结果可以早于原过程基准。
+            // 初次排布仍通过 Build 的图约束和调用方指定的 start 保证排布范围。
+            if (!times.TryGetValue(ev.Id, out var time) || !double.IsFinite(time) || time < Math.Max(0, start) - Epsilon || time > end + Epsilon)
                 throw new ArgumentException("事件时刻缺失或超出排布时间范围。");
             if (ev.Time is double fixedTime && Math.Abs(time - origin - Seconds(fixedTime)) > Epsilon)
                 throw new ArgumentException($"事件“{ev.Name}”不满足原过程的固定相对时刻。");

@@ -93,8 +93,9 @@ public static class StationCapacityProcessReferenceResolver
 
         void AddOriginalTime(string eventId, double time)
         {
-            if (!ValidTime(time) || time < origin)
-                throw Invalid(train, $"事件 {eventId} 的移动原始时刻无效或早于基准时刻。");
+            // 上轮求解可能已把事件提前到过程基准之前；基准仍保留以换算固定相对时刻。
+            if (!ValidTime(time))
+                throw Invalid(train, $"事件 {eventId} 的移动原始时刻无效。");
             if (originalTimes.TryGetValue(eventId, out var existing) && existing != time)
                 throw Invalid(train, $"共享事件 {eventId} 在不同移动中的原始时刻不一致。");
             originalTimes[eventId] = time;

@@ -40,7 +40,8 @@ internal static class StationCapacityProcessInputBuilder
             var eventTimes = process.Events.ToDictionary(ev => ev.Id, ev =>
                 snapshot.EventTimes.TryGetValue(ev.Id, out var time) ? time :
                     snapshot.OriginSeconds + (ev.Time is double minutes ? Seconds(minutes) : 0), StringComparer.Ordinal);
-            if (eventTimes.Values.Any(time => !ValidTime(time) || time < snapshot.OriginSeconds))
+            // 已求解计划可早于保留的过程基准，下一轮以保存的事件时刻建立移位窗口。
+            if (eventTimes.Values.Any(time => !ValidTime(time)))
                 throw Invalid(snapshot, "原事件时刻无效或超过七天范围。");
 
             var resources = OperationProcessPlanScheduler.ResolveResources(process, catalog);

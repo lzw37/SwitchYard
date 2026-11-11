@@ -16,4 +16,9 @@
     <ProjectReference Include="..\SwitchYard.Capacity\SwitchYard.Capacity.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="SwitchYard.CapacityAgent" />
+    <InternalsVisibleTo Include="SwitchYard.CapacitySolver.Tests" />
+  </ItemGroup>
+
 </Project>

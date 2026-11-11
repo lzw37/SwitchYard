@@ -11,6 +11,14 @@ This .NET 10 class library contains capacity solvers, solver registration, and O
 | `MIPCapacitySolver.cs` | 混合整数规划能力求解器实现 / Mixed-integer programming capacity solver |
 | `Solvers/TrainByTrainMIPCapacitySolver.cs` | 逐列加车、裁剪候选项并消去已定顺序变量的独立 MIP 模型 / Independent MIP model with sequential train insertion and elimination of fixed discrete choices |
 
+三个已实现的 MIP 模型均直接按页面“允许提前／允许延后”（秒）设置事件和作业起止时刻的变量边界：`[原始时刻 - LeftShiftToleranceSeconds, 原始时刻 + RightShiftToleranceSeconds]`，再与非负时域及固定时刻取交集。过程基准仅用于还原固定相对时刻，不作为事件下界；结果计划保存、再次构造输入和领域校验均允许事件早于此基准。再次求解以已保存的事件时刻作为新的窗口参考，同时保留原基准以免改变固定事件。事件与关联作业的时间窗同时生效；旧输入缺少事件原始时刻时，使用关联作业的原始起止时刻。没有任何参考时刻的独立事件使用非负时域。空交集返回不可行，负容差拒绝输入；两个容差均为零时，有原始时刻的事件不能移动。逐列求解每一轮都使用这些原始窗口，旧车的连续时刻只能在窗口内调整。Python MIP 实现遵循相同规则。
+
+All three implemented MIP models set time-variable bounds from the early/late tolerances in seconds, intersected with the nonnegative horizon and fixed times. The process origin only anchors fixed relative times; it is not an event lower bound. Result persistence, input reconstruction and domain validation accept earlier events. Subsequent solves use saved event times as their window references while preserving the origin for fixed events. Event and associated movement windows both apply; legacy events without original times inherit their movement windows. Standalone events without any reference time use the nonnegative horizon. Empty windows are infeasible, and negative tolerances are rejected. Sequential insertion preserves the original windows in every round. The Python MIP implementation follows the same rules.
+
+三个 C# 模型在结果解析后先退出建模作用域，释放 OR-Tools 求解器、参数及取消注册，再统一回收临时托管对象、终结器对象和大对象堆，最后上报完成进度。取消及建模/求解异常也执行清理。回收只发生在整项任务结束时，不在逐列加车的每轮之间执行；不清空调用方传入的领域对象或返回结果。强制回收是进程级操作，并发任务可能出现短暂停顿。
+
+After parsing, the three C# models leave the modeling scope, dispose native solver resources and cancellation registrations, and reclaim temporary managed/finalizable objects and the large object heap before final progress reporting. Cancellation and exceptions also clean up. Collection occurs at job completion, not between train-insertion rounds, and preserves caller-owned input and result objects. Forced collection is process-wide and can briefly pause concurrent work.
+
 `TrainByTrainMIPCapacitySolver` 的模型 ID 为 `station-capacity-train-by-train-v1`，已加入默认注册表和 Agent 注册表，可在 `solvers[模型ID]` 独立配置后端及间隙。模型在本文件内独立实现复杂作业模型的变量、目标函数、约束和结果解析，不调用 `ComplexMIPCapacitySolver`。
 
 逐列模型按输入中第一个事件的原始时刻（缺省时取固定时刻，再从关联活动恢复参考时刻，最后使用过程基准时刻）升序加入列车，同刻保持输入顺序。每次成功后，仅保留各活动选中的进路、各锚选中的停留进路以及各事件选中的地点，同时移除未选进路的电路。下一轮不再创建这些旧车的选择变量，也不添加赋值约束；共用电路上已确定的顺序直接变成 `followingStart >= leadingEnd`，不再创建 `y`。新车的选择以及涉及新车的顺序继续自由求解，所有列车的连续时刻仍可调整。候选裁剪使用每轮独立视图，不修改调用方的领域对象。

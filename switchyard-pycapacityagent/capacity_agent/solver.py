@@ -31,6 +31,20 @@ def clean(value: float, lower: float, upper: float) -> float:
     return round(max(lower, min(value, upper)), 7)
 
 
+def time_variable(solver, lower, upper, original, fixed, settings, name):
+    """Intersect the shift window, process horizon and fixed time as variable bounds."""
+    lower = max(0, lower)
+    if original is not None:
+        lower = max(lower, original - settings["leftShiftToleranceSeconds"])
+        upper = min(upper, original + settings["rightShiftToleranceSeconds"])
+    if fixed is not None:
+        lower, upper = max(lower, fixed), min(upper, fixed)
+    if lower > upper:
+        # An empty window is infeasible, not a malformed variable with reversed bounds.
+        solver.RowConstraint(1, 1, "empty_window_" + name)
+    return solver.NumVar(lower, max(lower, upper), name)
+
+
 def solve(source: dict | CapacityProblem, resources: dict | None = None,
           progress: Callable[[int, str], None] = lambda *_: None,
           log: Callable[[str], None] = lambda *_: None, *, native_output: bool = True,
@@ -64,10 +78,12 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
     big_m = max(300000, 2 * (upper - lower) + horizon)
     starts, ends, selected, occupation_starts, occupation_ends = {}, {}, {}, {}, {}
     for m in movements:
-        limit = horizon if problem.trains[m.train_index].process is not None else min(86400, horizon)
+        process = problem.trains[m.train_index].process
+        limit = horizon if process is not None else min(86400, horizon)
+        # Saved event times may already precede the unchanged process origin.
         name = f"{m.train_index}_{m.index}"
-        starts[m.key] = solver.NumVar(0, limit, "a_" + name)
-        ends[m.key] = solver.NumVar(0, limit, "d_" + name)
+        starts[m.key] = time_variable(solver, 0, limit, m.input["originalStartSeconds"], None, settings, "a_" + name)
+        ends[m.key] = time_variable(solver, 0, limit, m.input["originalEndSeconds"], None, settings, "d_" + name)
         for index, route in enumerate(m.routes):
             selected[m.key, route.id] = solver.BoolVar(f"x_{name}_{index}")
         for index, cell in enumerate(m.cells):
@@ -77,12 +93,8 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
     for m in movements:
         start, end = starts[m.key], ends[m.key]
         item = m.input
-        limit = horizon if problem.trains[m.train_index].process is not None else min(86400, horizon)
         solver.Add(end - start >= item["minDurationSeconds"])
         solver.Add(end - start <= item["maxDurationSeconds"])
-        for var, original in ((start, item["originalStartSeconds"]), (end, item["originalEndSeconds"])):
-            solver.Add(var >= max(0, original - settings["leftShiftToleranceSeconds"]))
-            solver.Add(var <= min(limit, original + settings["rightShiftToleranceSeconds"]))
         solver.Add(solver.Sum(selected[m.key, route.id] for route in m.routes) == 1)
 
     event_vars = {}
@@ -109,16 +121,18 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
                     movement = by_movement[anchor["movementId"]]
                     solver.Add(var == selected.get((movement.key, route_id), 0))
             solver.Add(solver.Sum(variables) == 1)
+        endpoint_bounds = {event["id"]: (0, horizon) for event in process["events"]}
+        for m in train.movements:
+            for side, variables in (("start", starts), ("end", ends)):
+                event_id = m.input[side + "EventId"]
+                lo, hi = endpoint_bounds[event_id]
+                endpoint_bounds[event_id] = (max(lo, variables[m.key].lb()), min(hi, variables[m.key].ub()))
         for event_index, event in enumerate(process["events"]):
             event_id = event["id"]
-            var = solver.NumVar(process["originSeconds"], horizon, f"event_{train_index}_{event_index}")
+            lo, hi = endpoint_bounds[event_id]
+            var = time_variable(solver, lo, hi, event.get("originalTimeSeconds"), event.get("fixedTimeSeconds"),
+                                settings, f"event_{train_index}_{event_index}")
             event_vars[train_index, event_id] = var
-            original = event.get("originalTimeSeconds")
-            if original is not None:
-                solver.Add(var >= max(process["originSeconds"], original - settings["leftShiftToleranceSeconds"]))
-                solver.Add(var <= min(horizon, original + settings["rightShiftToleranceSeconds"]))
-            if event.get("fixedTimeSeconds") is not None:
-                solver.Add(var == event["fixedTimeSeconds"])
             if not event["locationIds"]:
                 continue
             for index, key in enumerate(event["locationIds"]):

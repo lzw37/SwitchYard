@@ -1584,12 +1584,12 @@
             "factorSeparator": "、",
             "slotFactors": {
                 "concurrency": "并发上限",
-                "cpu": "CPU 核数",
-                "memoryReservation": "内存配额余量",
-                "physicalMemory": "实际内存余量"
+                "cpu": "CPU 核数"
             },
             "cpuUsage": "Agent CPU 使用率",
             "memoryUsage": "Agent 工作集内存",
+            "systemMemoryAvailable": "系统可用 {available} / 总计 {total}",
+            "systemMemoryUnknown": "系统可用内存暂不可用",
             "perJob": "每任务资源上限",
             "allocated": "已分配 {cpu} CPU / {memory}"
         },

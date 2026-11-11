@@ -120,8 +120,8 @@ def resolve_train(data: dict, train: dict, source: dict) -> dict:
         if start == end or start not in events or end not in events or movement.get("startEventId") != start or movement.get("endEventId") != end:
             raise ValueError(f"活动 {activity_id} 的起止事件与移动不一致。")
         for event_id, time in ((start, movement["originalStartSeconds"]), (end, movement["originalEndSeconds"])):
-            if not valid_time(time) or time < origin:
-                raise ValueError(f"事件 {event_id} 的移动原始时刻无效或早于基准时刻。")
+            if not valid_time(time):
+                raise ValueError(f"事件 {event_id} 的移动原始时刻无效。")
             if event_id in original_times and original_times[event_id] != time:
                 raise ValueError(f"共享事件 {event_id} 在不同移动中的原始时刻不一致。")
             original_times[event_id] = time

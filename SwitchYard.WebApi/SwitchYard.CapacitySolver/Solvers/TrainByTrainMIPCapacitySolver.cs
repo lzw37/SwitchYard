@@ -37,7 +37,14 @@ namespace SwitchYard.CapacitySolver
             ArgumentNullException.ThrowIfNull(reportProgress);
             cancellationToken.ThrowIfCancellationRequested();
 
-            return await Task.Run(() => Solve(problem, executionContext, reportProgress, cancellationToken), cancellationToken);
+            var result = await Task.Run(() =>
+            {
+                try { return Solve(problem, executionContext, reportProgress, cancellationToken); }
+                finally { CapacitySolverMemory.ReleaseUnusedMemory(); }
+            }, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            await reportProgress(100, result.HasSolution ? "逐列加车完成，求解结果已生成" : $"逐列加车未完成（{result.Status}）");
+            return result;
         }
 
         /// <summary>
@@ -57,6 +64,7 @@ namespace SwitchYard.CapacitySolver
             {
                 if (train.Process is { } process)
                 {
+                    var eventBounds = GetEventTimeBounds(process, problem.Settings, horizon);
                     for (var anchorIndex = 0; anchorIndex < process.Anchors.Count; anchorIndex++)
                     {
                         var anchor = process.Anchors[anchorIndex];
@@ -70,10 +78,10 @@ namespace SwitchYard.CapacitySolver
                     for (var eventIndex = 0; eventIndex < process.Events.Count; eventIndex++)
                     {
                         var processEvent = process.Events[eventIndex];
-                        // 时刻单位为秒，使用有限求解时域以计算能完全放松条件约束的 big-M。
+                        // 直接使用页面设置的提前/延后范围；后续 big-M 同样基于收紧后的边界。
+                        var (lower, upper) = eventBounds[processEvent];
                         variables.EventTimes.Add(processEvent,
-                            solver.MakeNumVar(process.OriginSeconds, horizon,
-                                $"t_{train.Index}_{eventIndex}"));
+                            MakeTimeVariable(solver, lower, upper, $"t_{train.Index}_{eventIndex}"));
 
                         // 只有具有锚的过程需要地点选择辅助变量，保持原有建模范围。
                         if (process.Anchors.Count > 0)
@@ -154,12 +162,61 @@ namespace SwitchYard.CapacitySolver
             return variables;
         }
 
+        /// <summary>每个事件的原始时刻、关联作业起止时刻及固定时刻共同限定变量范围。</summary>
+        private static Dictionary<CapacityTrainEvent, (double Lower, double Upper)> GetEventTimeBounds(
+            CapacityTrainProcess process, StationCapacitySolveSettings settings, double horizon)
+        {
+            if (settings.LeftShiftToleranceSeconds < 0 || settings.RightShiftToleranceSeconds < 0)
+                throw new InvalidOperationException("时间移位容差不能为负数。");
+            // 上轮结果可早于过程基准；窗口只由事件/作业参考时刻、固定时刻和非负时域决定。
+            var bounds = process.Events.ToDictionary(processEvent => processEvent,
+                _ => (Lower: 0d, Upper: horizon));
+            foreach (var processEvent in process.Events)
+            {
+                if (processEvent.OriginalTimeSeconds is double original)
+                    LimitOriginalTime(processEvent, original);
+                if (processEvent.FixedTimeSeconds is double fixedTime)
+                {
+                    var current = bounds[processEvent];
+                    bounds[processEvent] = (Math.Max(current.Lower, fixedTime), Math.Min(current.Upper, fixedTime));
+                }
+            }
+            // 兼容旧输入没有事件原始时刻的情况；共享事件须同时满足所有关联作业的时间窗。
+            foreach (var activity in process.Train.Movements)
+            {
+                if (activity.StartEvent is { } start) LimitOriginalTime(start, activity.Input.OriginalStartSeconds);
+                if (activity.EndEvent is { } end) LimitOriginalTime(end, activity.Input.OriginalEndSeconds);
+            }
+            return bounds;
+
+            void LimitOriginalTime(CapacityTrainEvent processEvent, double original)
+            {
+                if (!double.IsFinite(original) || original < 0)
+                    throw new InvalidOperationException($"列车 {process.Train.Id} 的事件 {processEvent.Id} 参考时刻无效。");
+                var current = bounds[processEvent];
+                bounds[processEvent] = (Math.Max(current.Lower, original - settings.LeftShiftToleranceSeconds),
+                    Math.Min(current.Upper, original + settings.RightShiftToleranceSeconds));
+            }
+        }
+
+        /// <summary>空时间窗表示不可行；避免向后端提交下界大于上界的无效变量。</summary>
+        private static Variable MakeTimeVariable(Solver solver, double lower, double upper, string name)
+        {
+            // 所有事件的发生时刻必须非负；仅电路预占用可使用负偏移。
+            lower = Math.Max(0, lower);
+            if (lower > upper)
+                solver.MakeConstraint(1, 1, $"empty_window_{name}"); // 常数 0 = 1。
+            return solver.MakeNumVar(lower, Math.Max(lower, upper), name);
+        }
+
         /// <summary>采用输入时域，并按过程基准、已知事件时刻和允许延后时间扩展，以支持跨日求解。</summary>
         private static double GetTimeHorizon(CapacityProblem problem)
         {
             if (!double.IsFinite(problem.Input.HorizonSeconds) || problem.Input.HorizonSeconds <= 0)
                 throw new InvalidOperationException("求解时域必须是正的有限秒数。");
 
+            if (problem.Settings.LeftShiftToleranceSeconds < 0 || problem.Settings.RightShiftToleranceSeconds < 0)
+                throw new InvalidOperationException("时间移位容差不能为负数。");
             var referenceEnd = 0d;
             foreach (var train in problem.Trains)
             {
@@ -167,6 +224,16 @@ namespace SwitchYard.CapacitySolver
                 if (!double.IsFinite(process.OriginSeconds) || process.OriginSeconds < 0)
                     throw new InvalidOperationException($"列车 {train.Id} 的过程基准时刻无效。");
                 referenceEnd = Math.Max(referenceEnd, process.OriginSeconds);
+                foreach (var activity in train.Movements)
+                {
+                    foreach (var time in new[] { activity.Input.OriginalStartSeconds, activity.Input.OriginalEndSeconds })
+                    {
+                        if (!double.IsFinite(time) || time < 0)
+                            throw new InvalidOperationException($"列车 {train.Id} 的活动 {activity.Id} 原始时刻无效。");
+                        referenceEnd = Math.Max(referenceEnd, time);
+                    }
+                }
+
                 foreach (var processEvent in process.Events)
                 {
                     foreach (var time in new[] { processEvent.OriginalTimeSeconds, processEvent.FixedTimeSeconds })
@@ -237,6 +304,7 @@ namespace SwitchYard.CapacitySolver
         {
             public IReadOnlyList<CapacityTrain> Trains { get; }
             public double Horizon { get; }
+            public StationCapacitySolveSettings Settings { get; }
             public FixedChoices Fixed { get; }
             public Dictionary<CapacityMovement, IReadOnlyList<CapacityRouteOption>> RouteOptions { get; } = [];
             public Dictionary<CapacityMovement, IReadOnlyList<CapacityRoute>> Routes { get; } = [];
@@ -246,10 +314,11 @@ namespace SwitchYard.CapacitySolver
 
             public bool IsFixed(CapacityTrain train) => Fixed.Trains.Contains(train);
 
-            public RoundProblem(IReadOnlyList<CapacityTrain> trains, double horizon, FixedChoices fixedChoices)
+            public RoundProblem(IReadOnlyList<CapacityTrain> trains, double horizon, FixedChoices fixedChoices, StationCapacitySolveSettings settings)
             {
                 Trains = trains;
                 Horizon = horizon;
+                Settings = settings;
                 Fixed = fixedChoices;
                 foreach (var train in trains)
                 {
@@ -626,6 +695,7 @@ namespace SwitchYard.CapacitySolver
         /// <param name="reportProgress">求解和结果解析阶段的进度回调。</param>
         /// <param name="cancellationToken">用于中断建模或求解的取消令牌。</param>
         /// <returns>包含求解状态及可行解的强类型结果。</returns>
+        [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
         private StationCapacitySolveResult Solve(CapacityProblem problem,
             CapacitySolverExecutionContext executionContext,
             Func<int, string, Task> reportProgress,
@@ -656,7 +726,7 @@ namespace SwitchYard.CapacitySolver
                         Log.Warning("SCIP 未接受每任务内存上限参数：{MemoryLimitMb} MB", memoryLimitMb);
                 }
 
-                var round = new RoundProblem(trains.Take(index + 1).ToArray(), horizon, fixedChoices);
+                var round = new RoundProblem(trains.Take(index + 1).ToArray(), horizon, fixedChoices, problem.Settings);
                 var label = trains.Length == 0 ? "空计划" : $"第 {index + 1}/{trains.Length} 列：{trains[index].Id}";
                 reportProgress(5 + 90 * index / Math.Max(1, trains.Length), $"逐列加车，正在建模，{label}").GetAwaiter().GetResult();
                 cancellationToken.ThrowIfCancellationRequested();
@@ -682,7 +752,7 @@ namespace SwitchYard.CapacitySolver
                     // 不能把已加入的部分计划冒充全部列车的可行解，也不回退已有离散选择。
                     var failure = ParseSolution(round, solver, variables, status, stopwatch.Elapsed.TotalSeconds);
                     failure.TrainCount = trains.Length;
-                    reportProgress(100, $"逐列加车停止，{label} 未获得可行解（{failure.Status}），此前已加入 {index} 列").GetAwaiter().GetResult();
+                    executionContext.Log?.Invoke($"逐列加车停止，{label} 未获得可行解（{failure.Status}），此前已加入 {index} 列");
                     return failure;
                 }
 
@@ -693,12 +763,11 @@ namespace SwitchYard.CapacitySolver
                     {
                         // 最后一轮只对已固定的选择最优，不能宣称原始完整 MIP 全局最优。
                         result.Status = "feasible";
-                        result.BestBound = trains.Sum(train => (train.Process?.Events.Count ?? 0) * (train.Process?.OriginSeconds ?? 0));
+                        result.BestBound = variables.EventTimes.Values.Sum(variable => variable.Lb());
                         result.MipGap = Math.Abs(result.ObjectiveValue) < 1e-9 ? 0
                             : Math.Max(0, (result.ObjectiveValue - result.BestBound) / Math.Abs(result.ObjectiveValue));
                     }
                     cancellationToken.ThrowIfCancellationRequested();
-                    reportProgress(100, "逐列加车完成，求解结果已生成").GetAwaiter().GetResult();
                     return result;
                 }
 
@@ -834,7 +903,8 @@ namespace SwitchYard.CapacitySolver
             {
                 throw new InvalidOperationException($"决策变量 {variable.Name()} 返回了无效的时刻。");
             }
-            return Math.Round(value, 7);
+            // 清理后端边界容差，避免零时刻事件输出微小负数。
+            return Math.Round(Math.Clamp(value, variable.Lb(), variable.Ub()), 7);
         }
 
         /// <summary>格式化秒数，保留小数秒、负号及跨日的天数前缀。</summary>

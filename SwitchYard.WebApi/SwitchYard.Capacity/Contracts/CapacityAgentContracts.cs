@@ -69,15 +69,18 @@ public sealed class CapacityAgentResourceStatus
     public int MaxConcurrentJobs { get; set; } = 1;
     public int ActiveJobCount { get; set; }
     public int AvailableJobSlots { get; set; } = 1;
-    /// <summary>服务端按可用槽位计算得到的限制因素；并列最小值会全部返回。</summary>
+    /// <summary>服务端按并发上限和 CPU 配额计算的限制因素；并列最小值全部返回，内存不参与准入。</summary>
     public List<string> JobSlotLimitingFactors { get; set; } = new();
     public int LogicalCpuCores { get; set; } = 1;
     public int CpuCoresPerJob { get; set; } = 1;
     public int AllocatedCpuCores { get; set; }
     public double CpuUsagePercent { get; set; }
+    /// <summary>每任务的求解器运行时内存上限；不用于限制提交或预留物理内存。</summary>
     public long MemoryLimitBytesPerJob { get; set; }
     public long AllocatedMemoryBytes { get; set; }
+    /// <summary>本次系统采样的物理总内存；0 表示采样不可用，不是 GC 堆预算。</summary>
     public long TotalMemoryBytes { get; set; }
+    /// <summary>同次采样的总内存减系统可用内存；不含系统可回收缓存。</summary>
     public long MemoryLoadBytes { get; set; }
     public long ProcessWorkingSetBytes { get; set; }
     public double MemoryUsagePercent { get; set; }
@@ -287,6 +290,7 @@ public sealed class StationCapacityTrainInput
     public string TrainType { get; set; } = string.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OperationProcessId { get; set; }
+    /// <summary>还原过程事件时刻的基准；求解时仍允许按提前容差移至该基准之前。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? ProcessOriginSeconds { get; set; }
     public List<StationCapacityMovementInput> Movements { get; set; } = new();
@@ -307,6 +311,7 @@ public sealed class StationCapacityTrainInput
 
 public sealed class StationCapacityProcessInput
 {
+    /// <summary>过程参考时刻，仅用于换算固定相对时刻，不作为事件变量下界。</summary>
     public double OriginSeconds { get; set; }
     public List<StationCapacityEventInput> Events { get; set; } = new();
     public List<StationCapacityPrecedenceInput> Precedences { get; set; } = new();

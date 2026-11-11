@@ -310,7 +310,7 @@ Login, Refresh Token refresh, and Agent authentication share the `auth` limit of
 | CORS/redirect problems | Complete origin, array merging, forwarded protocol, HTTPS settings |
 | Upload returns 413 | Application and proxy body limits, form overhead, actual file size |
 | Agent authentication fails | Activation, required password change, API root, authentication limits |
-| Agent online but unavailable | Sharing, slots, CPU/memory, minimum model version, name/username ID collision |
+| Agent online but unavailable | Sharing, slots, CPU quotas, minimum model version, name/username ID collision; memory does not restrict submission |
 | Completed job has no usable solution | Solver `hasSolution` / `status`; completion does not imply feasibility |
 | Jobs/raw results disappear | API restart clears memory; distinguish persisted plans |
 | Empty courses or playback failure | Directories, preferred subdirectories, extensions/codecs, permissions, Range forwarding |

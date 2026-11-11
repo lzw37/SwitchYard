@@ -24,16 +24,44 @@ internal sealed class CapacityAgentResultStore
     {
         lock (_gate)
         {
-            return Directory.EnumerateFiles(DirectoryPath, "*.json").Select(path =>
-            {
-                var completion = JsonSerializer.Deserialize<CapacitySolveJobCompletion>(File.ReadAllBytes(path), JsonOptions)
-                    ?? throw new InvalidDataException($"待回传结果为空：{path}");
-                if (string.IsNullOrWhiteSpace(completion.JobId) || Path.GetFileName(path) != Hash(completion.JobId.ToLowerInvariant()) + ".json")
-                    throw new InvalidDataException($"待回传结果的任务标识无效：{path}");
-                return completion;
-            }).ToList();
+            return LoadJobIds().Select(Load).ToList();
         }
     }
+
+    /// <summary>启动时只恢复任务索引，跳过完整结果，避免所有待回传结果同时驻留内存。</summary>
+    public IReadOnlyList<string> LoadJobIds()
+    {
+        lock (_gate)
+            return Directory.EnumerateFiles(DirectoryPath, "*.json").Select(path =>
+            {
+                using var stream = File.OpenRead(path);
+                var metadata = JsonSerializer.Deserialize<ResultMetadata>(stream, JsonOptions)
+                    ?? throw new InvalidDataException($"待回传结果为空：{path}");
+                ValidateJobId(path, metadata.JobId);
+                return metadata.JobId;
+            }).ToList();
+    }
+
+    public CapacitySolveJobCompletion Load(string jobId)
+    {
+        lock (_gate)
+        {
+            var path = PathFor(jobId);
+            using var stream = File.OpenRead(path);
+            var completion = JsonSerializer.Deserialize<CapacitySolveJobCompletion>(stream, JsonOptions)
+                ?? throw new InvalidDataException($"待回传结果为空：{path}");
+            ValidateJobId(path, completion.JobId);
+            return completion;
+        }
+    }
+
+    private static void ValidateJobId(string path, string jobId)
+    {
+        if (string.IsNullOrWhiteSpace(jobId) || Path.GetFileName(path) != Hash(jobId.ToLowerInvariant()) + ".json")
+            throw new InvalidDataException($"待回传结果的任务标识无效：{path}");
+    }
+
+    private sealed class ResultMetadata { public string JobId { get; set; } = string.Empty; }
 
     public void Save(CapacitySolveJobCompletion completion)
     {
@@ -58,4 +86,19 @@ internal sealed class CapacityAgentResultStore
     public void Delete(string jobId) { lock (_gate) File.Delete(PathFor(jobId)); }
     private string PathFor(string jobId) => Path.Combine(DirectoryPath, Hash(jobId.ToLowerInvariant()) + ".json");
     private static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value))).ToLowerInvariant();
+}
+
+/// <summary>正常情况下只持有落盘任务 ID；写盘失败时保留内存副本，重试成功后立即放开引用。</summary>
+internal sealed class CapacityAgentPendingResult(string jobId, CapacitySolveJobCompletion? unpersisted = null)
+{
+    public string JobId { get; } = jobId;
+    private CapacitySolveJobCompletion? _unpersisted = unpersisted;
+
+    public CapacitySolveJobCompletion Read(CapacityAgentResultStore store)
+    {
+        if (_unpersisted is not { } completion) return store.Load(JobId);
+        store.Save(completion);
+        _unpersisted = null;
+        return completion;
+    }
 }

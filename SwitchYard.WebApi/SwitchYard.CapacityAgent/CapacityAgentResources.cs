@@ -6,6 +6,13 @@ namespace SwitchYard.CapacityAgent;
 /// <summary>采样代理进程 的资源使用量，并结合任务配额生成服务端状态快照。</summary>
 internal sealed class CapacityAgentResources
 {
+    private readonly Func<CapacityMemorySnapshot> _readMemory;
+
+    public CapacityAgentResources(Func<CapacityMemorySnapshot>? readMemory = null)
+    {
+        _readMemory = readMemory ?? CapacitySystemMemory.Read;
+    }
+
     /// <summary>
     /// 保护 CPU 采样时间、累计 CPU 时间及使用率缓存的互斥锁，避免并发采样交叉更新。
     /// </summary>
@@ -53,9 +60,7 @@ internal sealed class CapacityAgentResources
             cpuUsagePercent = _lastCpuUsagePercent;
         }
 
-        var gcInfo = GC.GetGCMemoryInfo();
-        var totalMemoryBytes = Math.Max(0, gcInfo.TotalAvailableMemoryBytes);
-        var memoryLoadBytes = Math.Max(0, gcInfo.MemoryLoadBytes);
+        var memory = _readMemory();
         var allocatedCpuCores = activeJobs.Sum(job => job.CpuCoreCount);
         var allocatedMemoryBytes = activeJobs.Sum(job => job.MemoryLimitBytes);
         var processWorkingSetBytes = Math.Max(0, currentProcess.WorkingSet64 + workers.Memory);
@@ -77,8 +82,8 @@ internal sealed class CapacityAgentResources
             CpuUsagePercent = cpuUsagePercent,
             MemoryLimitBytesPerJob = options.MemoryLimitBytesPerJob,
             AllocatedMemoryBytes = allocatedMemoryBytes,
-            TotalMemoryBytes = totalMemoryBytes,
-            MemoryLoadBytes = memoryLoadBytes,
+            TotalMemoryBytes = memory.TotalBytes,
+            MemoryLoadBytes = memory.LoadBytes,
             ProcessWorkingSetBytes = processWorkingSetBytes,
             MemoryUsagePercent = memoryUsagePercent,
             CollectedAt = now
