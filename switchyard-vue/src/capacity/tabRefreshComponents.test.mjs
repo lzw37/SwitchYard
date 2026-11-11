@@ -148,6 +148,62 @@ test('template refresh keeps dirty and new local templates while refreshing clea
     assert.equal(JSON.parse(result.saved.get('dirty')).name, 'remote edit')
 })
 
+test('analysis tables expose route metadata and independently filter live plan details through the real controls', async t => {
+    const f = componentFixture('./OperationPlan.vue'); t.after(f.stop); await settle()
+    f.state.stationRouteOptions.value = [
+        { id: 'A', name: 'Express arrival', type: 'Arrival', startNodeID: 'N1', endNodeID: 'N2' },
+        { id: 'B', name: 'Freight departure', type: 'Departure', startNodeID: 'N2', endNodeID: 'N3' },
+    ]
+    f.state.stationRouteEndOptions.value = [{ id: 'E1', bindingNodeID: 'N1', segmentTag: 'West', sidingTag: '' }]
+    f.state.stationPlanNodeNames.value = { N2: 'Track 2', N3: 'East' }
+    f.state.trainOperationPlanTrains.value = [{ id: 'T1', trainNumber: 'T1', name: 'Fixed', trainType: '', isFixedOperation: true }, { id: 'T2', trainNumber: 'T2', name: 'Nonfixed', trainType: '', isFixedOperation: false }]
+    f.state.trainOperationPlanMovements.value = [{ route: 'A', trainID: 'T1' }, { route: 'B', trainID: 'T2' }]
+    assert.equal(f.state.occupationAnalysisRouteRows.value[0].startNodeName, 'West (E1)')
+    assert.equal(f.state.bottleneckAnalysisRouteRows.value[0].endNodeName, 'Track 2 (N2)')
+    assert.equal(f.state.bottleneckAnalysisRouteRows.value[1].routeType, 'departure')
+    const controls = field => renderControl('./OperationPlan.vue', f, node => node.tag === 'OperationAnalysisRouteFilters' && node.loc.source.includes(`v-model="${field}"`))
+    controls('occupationAnalysisRouteFilters')().props['onUpdate:modelValue']({ types: ['arrival'], startNodeIDs: ['N1'], endNodeIDs: ['N2'], description: ' EXPRESS ' })
+    assert.equal(f.state.filteredOperationOccupationTimeTableRows.value[0].children[0].routeID, 'A')
+    assert.equal(f.state.filteredOperationOccupationTimeTableRows.value.filter(row => row.rowType === 'group').length, 1)
+    assert.equal(f.state.filteredOperationBottleneckAnalysisRows.value.length, 2)
+    controls('bottleneckAnalysisRouteFilters')().props['onUpdate:modelValue']({ types: ['departure'], startNodeIDs: [], endNodeIDs: [], description: '' })
+    assert.deepEqual(f.state.filteredOperationBottleneckAnalysisRows.value.map(row => row.routeID), ['B'])
+    const table = name => renderControl('./OperationPlan.vue', f, node => node.tag === 'el-table' && node.loc.source.includes(`:data="${name}"`))().props.data
+    assert.equal(table('filteredOperationOccupationTimeTableRows')[0].children[0].startNodeName, 'West (E1)')
+    assert.deepEqual(table('filteredOperationBottleneckAnalysisRows').map(row => row.routeID), ['B'])
+    f.state.bottleneckAnalysisRouteFilters.value.description = 'missing'
+    assert.deepEqual(f.state.filteredOperationBottleneckAnalysisRows.value, [])
+    assert.equal(f.state.operationBottleneckAnalysisEmptyText.value, 'operationPlan.analysisRouteFilters.empty')
+    f.state.currentOperationPlanId.value = 'another-plan'; await settle()
+    assert.deepEqual(f.state.occupationAnalysisRouteFilters.value, { types: [], startNodeIDs: [], endNodeIDs: [], description: '' })
+    assert.deepEqual(f.state.bottleneckAnalysisRouteFilters.value, { types: [], startNodeIDs: [], endNodeIDs: [], description: '' })
+})
+
+test('analysis filters preserve saved occupation totals and bottleneck capacities in snapshot fallback', async t => {
+    const f = componentFixture('./OperationPlan.vue'); t.after(f.stop); await settle()
+    f.state.stationRouteOptions.value = [
+        { id: 'A', name: 'Arrival', type: 'Arrival', startNodeID: 'N1', endNodeID: 'N2' },
+        { id: 'B', name: 'Departure', type: 'Departure', startNodeID: 'N2', endNodeID: 'N1' },
+    ]
+    const row = (rowType, routeID, seconds) => ({ rowKey: `${rowType}:${routeID}`, rowType, routeID, routeName: routeID,
+        operationCount: 1, cellDurations: { C: seconds }, interruptCellDurations: {} })
+    f.state.operationAnalysisSnapshot.value = { cells: [], occupationTimeTableRows: [row('route', 'A', 100), row('fixed-total', '', 100), row('route', 'B', 200), row('total', '', 300), row('utilization', '', 0.5)],
+        bottleneckAnalysisRows: [{ routeID: 'A', routeName: 'Arrival', throughputCapacity: 20 }, { routeID: 'B', routeName: 'Departure', throughputCapacity: 10 }], throughputSummaryRows: [] }
+    f.state.usingOperationAnalysisSnapshot.value = true
+    const before = structuredClone(vue.toRaw(f.state.operationAnalysisSnapshot.value))
+    f.state.occupationAnalysisRouteFilters.value.types = ['arrival']
+    f.state.bottleneckAnalysisRouteFilters.value.endNodeIDs = ['N2']
+    const filtered = f.state.filteredOperationOccupationTimeTableRows.value
+    assert.equal(filtered[0].children[0].routeType, 'arrival')
+    assert.equal(filtered.find(row => row.rowType === 'total').cellDurations.C, 300)
+    assert.equal(filtered.find(row => row.rowType === 'utilization').cellDurations.C, 0.5)
+    assert.equal(f.state.filteredOperationBottleneckAnalysisRows.value[0].throughputCapacity, 20)
+    assert.deepEqual(vue.toRaw(f.state.operationAnalysisSnapshot.value), before)
+    f.state.occupationAnalysisRouteFilters.value.description = 'missing'
+    assert.deepEqual(f.state.filteredOperationOccupationTimeTableRows.value, [])
+    assert.equal(f.state.operationOccupationTimeTableEmptyText.value, 'operationPlan.analysisRouteFilters.empty')
+})
+
 test('operation plan return refreshes selector directories while retaining an unfinished train edit, then reloads details', async t => {
     const f = componentFixture('./OperationPlan.vue'); t.after(f.stop); await settle()
     assert.equal(f.state.trainOperationPlanTrains.value[0].name, 'Train')

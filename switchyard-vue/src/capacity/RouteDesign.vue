@@ -352,7 +352,7 @@
                                 />
                             </div>
 
-                            <div class="station-route-table-wrap">
+                            <div ref="stationRouteListRef" class="station-route-table-wrap" :class="{ 'is-compact': isCompactStationRouteList }">
                                 <el-table
                                     :data="filteredStationRoutes"
                                     size="small"
@@ -365,7 +365,7 @@
                                     @selection-change="handleStationRouteSelectionChange"
                                 >
                                     <el-table-column type="selection" width="36" />
-                                    <el-table-column :label="t('routeDesign.sidebar.routeInfo')" min-width="132">
+                                    <el-table-column v-if="!isCompactStationRouteList" key="route-info" :label="t('routeDesign.sidebar.routeInfo')" min-width="132">
                                         <template #default="{ row }">
                                             <div class="route-list-identity">
                                                 <strong :title="row.id">{{ row.id }}</strong>
@@ -377,11 +377,32 @@
                                             <div class="route-list-description">{{ row.trainTypes.map((type: RouteTrainType) => t(`routeDesign.stationRoute.trainTypes.${type}`)).join(' / ') || '—' }}</div>
                                         </template>
                                     </el-table-column>
-                                    <el-table-column :label="t('routeDesign.sidebar.endpoints')" width="110">
+                                    <el-table-column v-if="!isCompactStationRouteList" key="route-endpoints" :label="t('routeDesign.sidebar.endpoints')" width="110">
                                         <template #default="{ row }">
                                             <div class="route-list-endpoint" :title="getRouteEndpointDisplay(row.startNodeID)">
                                                 {{ getRouteEndpointDisplay(row.startNodeID) }}
                                             </div>
+                                            <div class="route-list-endpoint" :title="getRouteEndpointDisplay(row.endNodeID)">
+                                                {{ getRouteEndpointDisplay(row.endNodeID) }}
+                                            </div>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column v-if="isCompactStationRouteList" key="route-type" :label="t('routeDesign.stationRoute.fields.type')" width="64">
+                                        <template #default="{ row }">
+                                            <span class="route-type-badge route-list-compact-type" :style="getStationRouteBadgeStyle(row.type)" :title="getStationRouteTypeLabel(row.type)">
+                                                {{ getStationRouteTypeLabel(row.type) }}
+                                            </span>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column v-if="isCompactStationRouteList" key="route-start" :label="t('routeDesign.sidebar.startPoint')" min-width="32">
+                                        <template #default="{ row }">
+                                            <div class="route-list-endpoint" :title="getRouteEndpointDisplay(row.startNodeID)">
+                                                {{ getRouteEndpointDisplay(row.startNodeID) }}
+                                            </div>
+                                        </template>
+                                    </el-table-column>
+                                    <el-table-column v-if="isCompactStationRouteList" key="route-end" :label="t('routeDesign.sidebar.endPoint')" min-width="32">
+                                        <template #default="{ row }">
                                             <div class="route-list-endpoint" :title="getRouteEndpointDisplay(row.endNodeID)">
                                                 {{ getRouteEndpointDisplay(row.endNodeID) }}
                                             </div>
@@ -1118,6 +1139,7 @@ const stationLayoutEditorRef = ref<any>(null)
 const splitContainerRef = ref<HTMLElement | null>(null)
 const layoutViewportRef = ref<HTMLElement | null>(null)
 const stationRouteContentRef = ref<HTMLElement | null>(null)
+const stationRouteListRef = ref<HTMLElement | null>(null)
 const routeEndContentRef = ref<HTMLElement | null>(null)
 const routeEndTableRef = ref<any>(null)
 const currentStationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId)
@@ -1150,6 +1172,9 @@ const routeListFilterQueries = ref<RouteListFilterQueryMap>(createEmptyRouteList
 const leftPaneWidth = ref(0)
 const splitContainerWidth = ref(0)
 const stationRouteContentHeight = ref(0)
+const stationRouteListWidth = ref(0)
+// Stacked route cards are narrower than 400px, so their lists always use the compact columns.
+const isCompactStationRouteList = computed(() => stationRouteListWidth.value > 0 && stationRouteListWidth.value < 400)
 const routeEndContentHeight = ref(0)
 const stationRouteStackListHeight = ref(0)
 const routeEndStackListHeight = ref(0)
@@ -3886,6 +3911,8 @@ function clampLeftPaneWidth(width: number) {
 }
 
 function ensureSplitWidth() {
+    // The list also narrows when a wide route card places the form beside it.
+    stationRouteListWidth.value = stationRouteListRef.value?.getBoundingClientRect().width || 0
     const containerWidth = splitContainerRef.value?.clientWidth || 0
     if (containerWidth <= 0) return
     splitContainerWidth.value = containerWidth
@@ -4004,6 +4031,7 @@ onMounted(() => {
             resizeObserver = new ResizeObserver(() => ensureSplitWidth())
             resizeObserver.observe(splitContainerRef.value)
             if (stationRouteContentRef.value) resizeObserver.observe(stationRouteContentRef.value)
+            if (stationRouteListRef.value) resizeObserver.observe(stationRouteListRef.value)
             if (routeEndContentRef.value) resizeObserver.observe(routeEndContentRef.value)
         } else {
             window.addEventListener('resize', ensureSplitWidth)
@@ -4011,7 +4039,7 @@ onMounted(() => {
     })
 })
 
-watch([stationRouteContentRef, routeEndContentRef], (current, previous) => {
+watch([stationRouteContentRef, stationRouteListRef, routeEndContentRef], (current, previous) => {
     previous.forEach(element => { if (element) resizeObserver?.unobserve(element) })
     current.forEach(element => { if (element) resizeObserver?.observe(element) })
     ensureSplitWidth()
@@ -5046,7 +5074,21 @@ onBeforeUnmount(() => {
     font-weight: 500;
 }
 
-@container route-form (max-width: 340px) {
+.station-route-table-wrap.is-compact :deep(.el-table__cell) {
+    padding: 4px 0;
+}
+
+.station-route-table-wrap.is-compact :deep(.cell) {
+    padding-left: 4px;
+    padding-right: 4px;
+}
+
+.route-list-compact-type {
+    display: block;
+    box-sizing: border-box;
+}
+
+@container route-form (max-width: 180px) {
     .route-field-grid {
         grid-template-columns: minmax(0, 1fr);
     }
@@ -5057,13 +5099,13 @@ onBeforeUnmount(() => {
     }
 }
 
-@container route-form (min-width: 520px) {
+@container route-form (min-width: 400px) {
     .route-object-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 }
 
-@container route-card (min-width: 701px) {
+@container route-card (min-width: 400px) {
     .station-route-content {
         grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
         grid-template-rows: minmax(0, 1fr);

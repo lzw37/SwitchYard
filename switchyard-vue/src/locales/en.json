@@ -2038,6 +2038,17 @@
             "emptySelection": "This chart has no selected tracks or nodes. Edit the chart to add them.",
             "chartLimit": "You can add up to 100 station operation plan charts."
         },
+        "analysisRouteFilters": {
+            "label": "Route filters",
+            "routeType": "Route type",
+            "startNode": "Route start",
+            "endNode": "Route end",
+            "description": "Filter route description",
+            "clear": "Clear filters",
+            "count": "Showing {filtered}/{total} routes",
+            "empty": "No routes match the filters",
+            "summaryHint": "Filters apply to route details only. Subtotals, total occupation time and utilization are calculated from the full plan."
+        },
         "operationOccupationTimeTable": {
             "title": "Operation Occupancy Time Table",
             "count": "{routeCount} routes, {operationCount} operations",
@@ -2763,6 +2774,8 @@
             "endpointInfo": "Endpoint details",
             "basicInfo": "Basic information",
             "endpoints": "Start and end",
+            "startPoint": "Start",
+            "endPoint": "End",
             "pathObjects": "Route composition",
             "operationRules": "Operating constraints",
             "endpointTags": "Direction and track tags",

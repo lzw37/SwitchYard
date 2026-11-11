@@ -322,7 +322,7 @@
             <el-tab-pane
                 :label="t('operationPlan.tabs.trainOperationPlan')"
                 name="plans"
-                class="operation-plan-sub-tab-pane operation-plan-workspace-pane operation-plan-scoped-pane"
+                class="operation-plan-sub-tab-pane operation-plan-workspace-pane operation-plan-scoped-pane operation-plan-plans-pane"
             >
                 <template #label>
                     <span class="operation-plan-workspace-label">
@@ -777,7 +777,7 @@
                         @refresh="loadTrainOperationPlan"
                     >
                         <template #actions>
-                            <ResourceConflictToggle v-model="showResourceConflicts" />
+                            <ResourceConflictToggle v-model="showResourceConflicts" size="small" />
                             <ActionButton variant="icon-text" :icon="View" :label="t('stationRoutePreview.open')" :active="stationRoutePreviewVisible"
                                 :disabled="!hasScope" @click="stationRoutePreviewVisible = !stationRoutePreviewVisible" />
                         </template>
@@ -858,7 +858,7 @@
                         @selection-change="stationPlanSelectedTrainIDs = $event"
                     >
                         <template #actions>
-                            <ResourceConflictToggle v-model="showResourceConflicts" />
+                            <ResourceConflictToggle v-model="showResourceConflicts" size="small" />
                             <ActionButton variant="icon-text" :icon="View" :label="t('stationRoutePreview.open')" :active="stationRoutePreviewVisible"
                                 :disabled="!hasScope" @click="stationRoutePreviewVisible = !stationRoutePreviewVisible" />
                             <template v-if="stationPlanPickMode">
@@ -916,63 +916,61 @@
                 name="operationOccupationTimeTable"
                 class="operation-plan-sub-tab-pane operation-plan-scoped-pane"
             >
-                <OperationPlanSelector
-                    v-model="currentOperationPlanId"
-                    v-bind="operationPlanSelectorProps"
-                    @change="handleOperationPlanChange"
-                    @manage="openOperationPlanManager"
-                    @refresh="refreshOperationPlanData"
-                />
+                <div class="operation-plan-context-toolbar operation-analysis-context-toolbar">
+                    <OperationPlanSelector
+                        v-model="currentOperationPlanId"
+                        v-bind="operationPlanSelectorProps"
+                        @change="handleOperationPlanChange"
+                        @manage="openOperationPlanManager"
+                        @refresh="refreshOperationPlanData"
+                    />
+                    <div class="operation-plan-card-actions">
+                        <label class="operation-occupation-time-total-control">
+                            <span>{{ t('operationPlan.operationOccupationTimeTable.totalTime') }}</span>
+                            <el-input-number
+                                :model-value="operationOccupationTotalTimeSeconds" :value-on-clear="operationOccupationTotalTimeSeconds" @change="commitNumber($event, value => { operationOccupationTotalTimeSeconds = value })"
+                                :min="1"
+                                :step="60"
+                                :precision="0"
+                                size="small"
+                                controls-position="right"
+                                :placeholder="t('operationPlan.operationOccupationTimeTable.totalTimePlaceholder')"
+                            />
+                        </label>
+                        <label class="operation-occupation-time-factor-control">
+                            <span>{{ t('operationPlan.operationOccupationTimeTable.emptyWasteFactor') }}</span>
+                            <el-input-number
+                                :model-value="operationOccupationEmptyWasteFactor" :value-on-clear="operationOccupationEmptyWasteFactor" @change="commitNumber($event, value => { operationOccupationEmptyWasteFactor = value })"
+                                :min="0"
+                                :max="0.99"
+                                :step="0.01"
+                                :precision="2"
+                                size="small"
+                                controls-position="right"
+                                :placeholder="t('operationPlan.operationOccupationTimeTable.emptyWasteFactorPlaceholder')"
+                            />
+                        </label>
+                        <label class="operation-occupation-time-unit-control">
+                            <span>{{ t('operationPlan.operationOccupationTimeTable.unitLabel') }}</span>
+                            <el-radio-group v-model="operationOccupationTimeUnit" size="small">
+                                <el-radio-button value="seconds">
+                                    {{ t('operationPlan.operationOccupationTimeTable.unitSeconds') }}
+                                </el-radio-button>
+                                <el-radio-button value="minutes">
+                                    {{ t('operationPlan.operationOccupationTimeTable.unitMinutes') }}
+                                </el-radio-button>
+                            </el-radio-group>
+                        </label>
+                        <ActionButton
+                            :icon="Refresh"
+                            :disabled="!canLoadOperationPlanChart || operationPlanInlineActive"
+                            @click="loadOperationPlanChartData()" :label="t('operationPlan.actions.refresh')" />
+                    </div>
+                </div>
                 <section
                     class="operation-plan-card operation-occupation-time-card"
                     v-loading="loadingOperationPlanChart || loadingTrainOperationPlan || loadingStationRoutes || loadingStationRouteEnds"
                 >
-                    <header class="operation-plan-card-header">
-                        <span class="operation-plan-panel-summary" :title="operationOccupationTimeTableCountText">{{ operationOccupationTimeTableCountText }}</span>
-                        <div class="operation-plan-card-actions">
-                            <label class="operation-occupation-time-total-control">
-                                <span>{{ t('operationPlan.operationOccupationTimeTable.totalTime') }}</span>
-                                <el-input-number
-                                    :model-value="operationOccupationTotalTimeSeconds" :value-on-clear="operationOccupationTotalTimeSeconds" @change="commitNumber($event, value => { operationOccupationTotalTimeSeconds = value })"
-                                    :min="1"
-                                    :step="60"
-                                    :precision="0"
-                                    size="small"
-                                    controls-position="right"
-                                    :placeholder="t('operationPlan.operationOccupationTimeTable.totalTimePlaceholder')"
-                                />
-                            </label>
-                            <label class="operation-occupation-time-factor-control">
-                                <span>{{ t('operationPlan.operationOccupationTimeTable.emptyWasteFactor') }}</span>
-                                <el-input-number
-                                    :model-value="operationOccupationEmptyWasteFactor" :value-on-clear="operationOccupationEmptyWasteFactor" @change="commitNumber($event, value => { operationOccupationEmptyWasteFactor = value })"
-                                    :min="0"
-                                    :max="0.99"
-                                    :step="0.01"
-                                    :precision="2"
-                                    size="small"
-                                    controls-position="right"
-                                    :placeholder="t('operationPlan.operationOccupationTimeTable.emptyWasteFactorPlaceholder')"
-                                />
-                            </label>
-                            <label class="operation-occupation-time-unit-control">
-                                <span>{{ t('operationPlan.operationOccupationTimeTable.unitLabel') }}</span>
-                                <el-radio-group v-model="operationOccupationTimeUnit" size="small">
-                                    <el-radio-button value="seconds">
-                                        {{ t('operationPlan.operationOccupationTimeTable.unitSeconds') }}
-                                    </el-radio-button>
-                                    <el-radio-button value="minutes">
-                                        {{ t('operationPlan.operationOccupationTimeTable.unitMinutes') }}
-                                    </el-radio-button>
-                                </el-radio-group>
-                            </label>
-                            <ActionButton
-                                :icon="Refresh"
-                                :disabled="!canLoadOperationPlanChart || operationPlanInlineActive"
-                                @click="loadOperationPlanChartData()" :label="t('operationPlan.actions.refresh')" />
-                        </div>
-                    </header>
-
                     <div class="operation-occupation-time-subtable-panel">
                         <div class="operation-occupation-time-subtable-toolbar">
                             <el-tabs
@@ -998,15 +996,17 @@
                                 @click="openCreateOperationOccupationTimeSubTableDialog" :label="t('operationPlan.operationOccupationTimeTable.subTables.add')" />
                         </div>
 
-                        <div class="operation-occupation-time-subtable-controls">
-                            <span class="operation-occupation-time-subtable-summary">
-                                {{ activeOperationOccupationTimeSubTableSummaryText }}
-                            </span>
-                        </div>
+                        <OperationAnalysisRouteFilters v-model="occupationAnalysisRouteFilters" :routes="occupationAnalysisRouteRows" show-summary-hint>
+                            <template #summary>
+                                <span class="operation-occupation-time-subtable-summary">
+                                    {{ activeOperationOccupationTimeSubTableSummaryText }}
+                                </span>
+                            </template>
+                        </OperationAnalysisRouteFilters>
 
                         <el-table
                             class="operation-plan-table operation-occupation-time-table"
-                            :data="displayOperationOccupationTimeTableRows"
+                            :data="filteredOperationOccupationTimeTableRows"
                             row-key="rowKey"
                             height="100%"
                             border
@@ -1035,6 +1035,23 @@
                                 fixed
                                 show-overflow-tooltip
                             />
+                            <el-table-column
+                                prop="startNodeName"
+                                :label="t('operationPlan.analysisRouteFilters.startNode')"
+                                min-width="150"
+                                show-overflow-tooltip
+                            />
+                            <el-table-column
+                                prop="endNodeName"
+                                :label="t('operationPlan.analysisRouteFilters.endNode')"
+                                min-width="150"
+                                show-overflow-tooltip
+                            />
+                            <el-table-column :label="t('operationPlan.analysisRouteFilters.routeType')" min-width="140">
+                                <template #default="{ row }">
+                                    <OperationAnalysisRouteTypeTag v-if="row.rowType === 'route'" :type="row.routeType" />
+                                </template>
+                            </el-table-column>
                             <el-table-column
                                 prop="operationCount"
                                 :label="t('operationPlan.operationOccupationTimeTable.fields.operationCount')"
@@ -1112,55 +1129,55 @@
                 name="operationBottleneckAnalysis"
                 class="operation-plan-sub-tab-pane operation-plan-scoped-pane"
             >
-                <OperationPlanSelector
-                    v-model="currentOperationPlanId"
-                    v-bind="operationPlanSelectorProps"
-                    @change="handleOperationPlanChange"
-                    @manage="openOperationPlanManager"
-                    @refresh="refreshOperationPlanData"
-                />
+                <div class="operation-plan-context-toolbar operation-analysis-context-toolbar">
+                    <OperationPlanSelector
+                        v-model="currentOperationPlanId"
+                        v-bind="operationPlanSelectorProps"
+                        @change="handleOperationPlanChange"
+                        @manage="openOperationPlanManager"
+                        @refresh="refreshOperationPlanData"
+                    />
+                    <div class="operation-plan-card-actions">
+                        <label class="operation-occupation-time-total-control">
+                            <span>{{ t('operationPlan.operationOccupationTimeTable.totalTime') }}</span>
+                            <el-input-number
+                                :model-value="operationOccupationTotalTimeSeconds" :value-on-clear="operationOccupationTotalTimeSeconds" @change="commitNumber($event, value => { operationOccupationTotalTimeSeconds = value })"
+                                :min="1"
+                                :step="60"
+                                :precision="0"
+                                size="small"
+                                controls-position="right"
+                                :placeholder="t('operationPlan.operationOccupationTimeTable.totalTimePlaceholder')"
+                            />
+                        </label>
+                        <label class="operation-occupation-time-factor-control">
+                            <span>{{ t('operationPlan.operationOccupationTimeTable.emptyWasteFactor') }}</span>
+                            <el-input-number
+                                :model-value="operationOccupationEmptyWasteFactor" :value-on-clear="operationOccupationEmptyWasteFactor" @change="commitNumber($event, value => { operationOccupationEmptyWasteFactor = value })"
+                                :min="0"
+                                :max="0.99"
+                                :step="0.01"
+                                :precision="2"
+                                size="small"
+                                controls-position="right"
+                                :placeholder="t('operationPlan.operationOccupationTimeTable.emptyWasteFactorPlaceholder')"
+                            />
+                        </label>
+                        <ActionButton
+                            :icon="Refresh"
+                            :disabled="!canLoadOperationPlanChart || operationPlanInlineActive"
+                            @click="loadOperationPlanChartData()" :label="t('operationPlan.actions.refresh')" />
+                    </div>
+                </div>
                 <section
                     class="operation-plan-card operation-bottleneck-analysis-card"
                     v-loading="loadingOperationPlanChart || loadingTrainOperationPlan || loadingStationRoutes || loadingStationRouteEnds"
                 >
-                    <header class="operation-plan-card-header">
-                        <span class="operation-plan-panel-summary" :title="operationBottleneckAnalysisCountText">{{ operationBottleneckAnalysisCountText }}</span>
-                        <div class="operation-plan-card-actions">
-                            <label class="operation-occupation-time-total-control">
-                                <span>{{ t('operationPlan.operationOccupationTimeTable.totalTime') }}</span>
-                                <el-input-number
-                                    :model-value="operationOccupationTotalTimeSeconds" :value-on-clear="operationOccupationTotalTimeSeconds" @change="commitNumber($event, value => { operationOccupationTotalTimeSeconds = value })"
-                                    :min="1"
-                                    :step="60"
-                                    :precision="0"
-                                    size="small"
-                                    controls-position="right"
-                                    :placeholder="t('operationPlan.operationOccupationTimeTable.totalTimePlaceholder')"
-                                />
-                            </label>
-                            <label class="operation-occupation-time-factor-control">
-                                <span>{{ t('operationPlan.operationOccupationTimeTable.emptyWasteFactor') }}</span>
-                                <el-input-number
-                                    :model-value="operationOccupationEmptyWasteFactor" :value-on-clear="operationOccupationEmptyWasteFactor" @change="commitNumber($event, value => { operationOccupationEmptyWasteFactor = value })"
-                                    :min="0"
-                                    :max="0.99"
-                                    :step="0.01"
-                                    :precision="2"
-                                    size="small"
-                                    controls-position="right"
-                                    :placeholder="t('operationPlan.operationOccupationTimeTable.emptyWasteFactorPlaceholder')"
-                                />
-                            </label>
-                            <ActionButton
-                                :icon="Refresh"
-                                :disabled="!canLoadOperationPlanChart || operationPlanInlineActive"
-                                @click="loadOperationPlanChartData()" :label="t('operationPlan.actions.refresh')" />
-                        </div>
-                    </header>
+                    <OperationAnalysisRouteFilters v-model="bottleneckAnalysisRouteFilters" :routes="bottleneckAnalysisRouteRows" />
 
                     <el-table
                         class="operation-plan-table operation-bottleneck-analysis-table operation-bottleneck-analysis-detail-table"
-                        :data="displayOperationBottleneckAnalysisRows"
+                        :data="filteredOperationBottleneckAnalysisRows"
                         height="100%"
                         border
                         :empty-text="operationBottleneckAnalysisEmptyText"
@@ -1177,6 +1194,23 @@
                             min-width="260"
                             show-overflow-tooltip
                         />
+                        <el-table-column
+                            prop="startNodeName"
+                            :label="t('operationPlan.analysisRouteFilters.startNode')"
+                            min-width="150"
+                            show-overflow-tooltip
+                        />
+                        <el-table-column
+                            prop="endNodeName"
+                            :label="t('operationPlan.analysisRouteFilters.endNode')"
+                            min-width="150"
+                            show-overflow-tooltip
+                        />
+                        <el-table-column :label="t('operationPlan.analysisRouteFilters.routeType')" min-width="140">
+                            <template #default="{ row }">
+                                <OperationAnalysisRouteTypeTag :type="row.routeType" />
+                            </template>
+                        </el-table-column>
                         <el-table-column
                             prop="operationCount"
                             :label="t('operationPlan.operationBottleneckAnalysis.fields.operationCount')"
@@ -1719,6 +1753,10 @@ import { useCalculationParameterSets } from './calculationParameterSets'
 import { useDeferredTabRefresh } from './useDeferredTabRefresh'
 import CalculationParameterSetSelect from './components/CalculationParameterSetSelect.vue'
 import OperationPlanSelector from './components/OperationPlanSelector.vue'
+import OperationAnalysisRouteFilters from './components/OperationAnalysisRouteFilters.vue'
+import OperationAnalysisRouteTypeTag from './components/OperationAnalysisRouteTypeTag.vue'
+import { buildOperationAnalysisRouteDetails, createOperationAnalysisRouteFilters, filterOperationAnalysisOccupationRows,
+    hasOperationAnalysisRouteFilters, matchesOperationAnalysisRoute, type OperationAnalysisRouteDetails } from './operationAnalysisRoutes'
 import ResourceOccupancyCharts from './components/ResourceOccupancyCharts.vue'
 import StationLayoutEditor from './components/StationLayoutEditor.vue'
 import StationLayoutViewToolbar from './components/StationLayoutViewToolbar.vue'
@@ -2234,6 +2272,8 @@ const operationOccupationTimeSubTableDialogForm = ref<OperationOccupationTimeSub
 const operationBottleneckSummaryCategories = ref<OperationBottleneckSummaryCategory[]>([])
 const operationAnalysisSnapshot = ref<OperationAnalysisSnapshot | null>(null)
 const usingOperationAnalysisSnapshot = ref(false)
+const occupationAnalysisRouteFilters = ref(createOperationAnalysisRouteFilters())
+const bottleneckAnalysisRouteFilters = ref(createOperationAnalysisRouteFilters())
 const exportingCapacityReport = ref(false)
 const capacityReportLoadedScope = ref('')
 const capacityReportRenderer = shallowRef<Component | null>(null)
@@ -2644,15 +2684,6 @@ const operationPlanChartCountText = computed(() => (
         barCount: resourceOccupancyChartRows.value.reduce((count, row) => count + row.bars.length, 0),
     })
 ))
-const operationOccupationTimeTableCountText = computed(() => (
-    t('operationPlan.operationOccupationTimeTable.count', {
-        routeCount: displayOperationOccupationRouteRows.value.length,
-        operationCount: displayOperationOccupationRouteRows.value.reduce((sum, row) => sum + Number(row.operationCount || 0), 0),
-    })
-))
-const operationBottleneckAnalysisCountText = computed(() => (
-    t('operationPlan.operationBottleneckAnalysis.count', { count: displayOperationBottleneckAnalysisRows.value.length })
-))
 const operationBottleneckSummaryCountText = computed(() => (
     t('operationPlan.operationBottleneckAnalysis.summary.count', { count: displayOperationBottleneckSummaryRows.value.length })
 ))
@@ -2677,12 +2708,14 @@ const operationPlanChartEmptyText = computed(() => {
 })
 const operationOccupationTimeTableEmptyText = computed(() => {
     if (!hasScope.value) return t('operationPlan.empty.selectScheme')
-    if (trainOperationPlanMovements.value.length === 0) return t('operationPlan.operationOccupationTimeTable.emptyPlan')
+    if (hasOperationAnalysisRouteFilters(occupationAnalysisRouteFilters.value) && occupationAnalysisRouteRows.value.length > 0) return t('operationPlan.analysisRouteFilters.empty')
+    if (!usingOperationAnalysisSnapshot.value && trainOperationPlanMovements.value.length === 0) return t('operationPlan.operationOccupationTimeTable.emptyPlan')
     return t('operationPlan.operationOccupationTimeTable.empty')
 })
 const operationBottleneckAnalysisEmptyText = computed(() => {
     if (!hasScope.value) return t('operationPlan.empty.selectScheme')
-    if (trainOperationPlanMovements.value.length === 0) return t('operationPlan.operationBottleneckAnalysis.emptyPlan')
+    if (hasOperationAnalysisRouteFilters(bottleneckAnalysisRouteFilters.value) && bottleneckAnalysisRouteRows.value.length > 0) return t('operationPlan.analysisRouteFilters.empty')
+    if (!usingOperationAnalysisSnapshot.value && trainOperationPlanMovements.value.length === 0) return t('operationPlan.operationBottleneckAnalysis.emptyPlan')
     return t('operationPlan.operationBottleneckAnalysis.empty')
 })
 const operationBottleneckSummaryEmptyText = computed(() => {
@@ -3308,6 +3341,29 @@ const displayOperationBottleneckSummaryRows = computed<OperationBottleneckSummar
         ? operationAnalysisSnapshot.value?.throughputSummaryRows || []
         : operationBottleneckSummaryRows.value
 ))
+const operationAnalysisRouteDetailsByID = computed(() => {
+    const routeEndNames = new Map(stationRouteEndOptions.value.map(routeEnd => [routeEnd.bindingNodeID, getStationRouteEndDisplayName(routeEnd)]))
+    return new Map(stationRouteOptions.value.map(route => [route.id,
+        buildOperationAnalysisRouteDetails(route, stationPlanNodeNames.value, routeEndNames)]))
+})
+function enrichOperationAnalysisRoute<T extends { routeID: string }>(row: T): T & OperationAnalysisRouteDetails {
+    return { ...row, ...(operationAnalysisRouteDetailsByID.value.get(row.routeID) || buildOperationAnalysisRouteDetails(undefined, {}, new Map())) }
+}
+const occupationAnalysisRouteRows = computed(() => displayOperationOccupationRouteRows.value.map(enrichOperationAnalysisRoute))
+const bottleneckAnalysisRouteRows = computed(() => displayOperationBottleneckAnalysisRows.value.map(enrichOperationAnalysisRoute))
+const filteredOperationOccupationTimeTableRows = computed(() => {
+    const enrich = (row: OperationOccupationTimeTableRow): OperationOccupationTimeTableRow & OperationAnalysisRouteDetails => ({
+        ...enrichOperationAnalysisRoute(row),
+        ...(row.children ? { children: row.children.map(enrich) } : {}),
+    })
+    const rows = displayOperationOccupationTimeTableRows.value.map(enrich)
+    if (!hasOperationAnalysisRouteFilters(occupationAnalysisRouteFilters.value)) return rows
+    const matchingRouteIDs = new Set(occupationAnalysisRouteRows.value
+        .filter(row => matchesOperationAnalysisRoute(row, occupationAnalysisRouteFilters.value)).map(row => row.routeID))
+    return filterOperationAnalysisOccupationRows(rows, routeID => matchingRouteIDs.has(routeID))
+})
+const filteredOperationBottleneckAnalysisRows = computed(() => bottleneckAnalysisRouteRows.value
+    .filter(row => matchesOperationAnalysisRoute(row, bottleneckAnalysisRouteFilters.value)))
 const operationBottleneckRouteEndFilterOptions = computed<RouteListSelectOption[]>(() => (
     stationRouteEndOptions.value
         .map((routeEnd) => ({
@@ -7950,6 +8006,8 @@ watch([trainOperationPlanStartTime, trainOperationPlanEndTime], () => {
 })
 
 watch(operationPlanScopeKey, () => {
+    occupationAnalysisRouteFilters.value = createOperationAnalysisRouteFilters()
+    bottleneckAnalysisRouteFilters.value = createOperationAnalysisRouteFilters()
     analysisDraftRevision++
     bottleneckCategoriesRevision++
     analysisDraftDirty.value = false
@@ -8241,6 +8299,44 @@ onBeforeUnmount(() => {
     min-width: 0;
 }
 
+.operation-analysis-context-toolbar .operation-plan-card-actions {
+    flex: 0 1 auto;
+    flex-wrap: wrap;
+    min-width: 0;
+}
+
+.operation-analysis-context-toolbar :deep(.operation-plan-selector__select) {
+    flex-basis: 240px;
+    width: min(240px, 100%);
+}
+
+.operation-analysis-context-toolbar .operation-plan-card-actions :deep(.el-input-number) {
+    width: 112px;
+}
+
+.operation-analysis-context-toolbar :deep(.sy-action-button.el-button) {
+    width: 24px;
+    height: 24px;
+    min-width: 24px;
+    font-size: 12px;
+}
+
+.operation-plan-plans-pane :deep(:is(.operation-plan-context-toolbar, .train-operation-plan-toolbar, .train-operation-plan-list-tools, .operation-plan-card-header, .track-occupancy-gantt-toolbar, .station-plan-toolbar) .sy-action-button.el-button) {
+    height: 24px;
+    min-width: 24px;
+    padding: 0 8px;
+    font-size: 12px;
+}
+
+.operation-plan-plans-pane :deep(:is(.operation-plan-context-toolbar, .train-operation-plan-toolbar, .train-operation-plan-list-tools, .operation-plan-card-header, .track-occupancy-gantt-toolbar, .station-plan-toolbar) .sy-action-button--icon.el-button) {
+    width: 24px;
+    padding: 0;
+}
+
+.operation-plan-plans-pane :deep(.resource-occupancy-charts__tabs .el-tabs__item) {
+    height: 24px;
+}
+
 .operation-plan-chart-mode,
 .operation-plan-chart-heading {
     display: flex;
@@ -8248,7 +8344,7 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     gap: 8px;
     min-width: 0;
-    font-size: 13px;
+    font-size: 12px;
 }
 
 .operation-plan-chart-mode > .el-radio-group {
@@ -8345,7 +8441,7 @@ onBeforeUnmount(() => {
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    min-height: 32px;
+    min-height: 24px;
 }
 
 .train-operation-plan-list-tools {
@@ -8368,7 +8464,7 @@ onBeforeUnmount(() => {
 
 .train-operation-plan-time-range span {
     color: #4b5f77;
-    font-size: 13px;
+    font-size: 12px;
     font-weight: 600;
     white-space: nowrap;
 }
@@ -8754,7 +8850,7 @@ onBeforeUnmount(() => {
 .station-plan-chart-tabs :deep(.el-tabs__header) { margin: 0; border: 0; }
 .station-plan-chart-tabs :deep(.el-tabs__content) { display: none; }
 .station-plan-chart-tabs :deep(.el-tabs__nav) { border-radius: 4px; border-bottom: 1px solid var(--el-border-color-light); }
-.station-plan-chart-tabs :deep(.el-tabs__item) { height: 30px; padding: 0 12px; font-size: 12px; }
+.station-plan-chart-tabs :deep(.el-tabs__item) { height: 24px; padding: 0 12px; font-size: 12px; }
 .station-plan-time-range { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
 .station-plan-time-range :deep(.el-input) { width: 90px; }
 .station-plan-pick-status { color: var(--el-color-primary); font-size: 13px; font-weight: 600; }
@@ -8805,15 +8901,8 @@ onBeforeUnmount(() => {
     display: none;
 }
 
-.operation-occupation-time-subtable-controls {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    min-height: 32px;
-}
-
 .operation-occupation-time-subtable-summary {
+    flex: 0 0 auto;
     color: #65758a;
     font-size: 12px;
     font-weight: 600;

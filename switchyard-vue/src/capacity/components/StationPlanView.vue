@@ -3,11 +3,11 @@
         <div class="station-plan-toolbar" role="toolbar" :aria-label="t('stationPlanView.toolbar')">
             <ActionButton :icon="FullScreen" :label="t('capacityGantt.fit')" :active="autoFit" :disabled="displayRows.length === 0" @click="enableAutoFit" />
             <label class="station-plan-scale"><span>{{ t('capacityGantt.scaleX') }}</span>
-                <ElSlider :model-value="scaleX" :min="Math.min(0.01, scaleX)" :max="Math.max(10, Math.ceil(scaleX))" :step="0.01" :aria-label="t('capacityGantt.scaleX')" @update:model-value="setScaleX" />
+                <ElSlider :model-value="scaleX" :min="Math.min(0.01, scaleX)" :max="Math.max(10, Math.ceil(scaleX))" :step="0.01" size="small" :aria-label="t('capacityGantt.scaleX')" @update:model-value="setScaleX" />
                 <output>{{ scaleX.toFixed(2) }}×</output>
             </label>
             <label class="station-plan-scale"><span>{{ t('capacityGantt.scaleY') }}</span>
-                <ElSlider :model-value="scaleY" :min="Math.min(0.05, scaleY)" :max="Math.max(4, Math.ceil(scaleY))" :step="0.01" :aria-label="t('capacityGantt.scaleY')" @update:model-value="setScaleY" />
+                <ElSlider :model-value="scaleY" :min="Math.min(0.05, scaleY)" :max="Math.max(4, Math.ceil(scaleY))" :step="0.01" size="small" :aria-label="t('capacityGantt.scaleY')" @update:model-value="setScaleY" />
                 <output>{{ scaleY.toFixed(2) }}×</output>
             </label>
             <div class="station-plan-line-mode" role="group" :aria-label="t('stationPlanView.lineMode')" :title="t('stationPlanView.lineModeHint')">
@@ -20,7 +20,7 @@
                     <option v-for="mode in (['process', 'routeType', 'trainType'] as const)" :key="mode" :value="mode">{{ t(`stationPlanView.colors.modes.${mode}`) }}</option>
                 </select>
             </label>
-            <ElSwitch v-model="showEventTimes" class="station-plan-event-times-toggle" :active-text="t('stationPlanView.showEventTimes')"
+            <ElSwitch v-model="showEventTimes" size="small" class="station-plan-event-times-toggle" :active-text="t('stationPlanView.showEventTimes')"
                 :aria-label="t('stationPlanView.showEventTimes')" :title="t('stationPlanView.eventTimesHint')" />
             <ActionButton :icon="Refresh" :label="t('capacityGantt.refresh')" :loading="loading" :disabled="refreshDisabled" @click="emit('refresh')" />
             <ActionButton :icon="Back" variant="icon-text" :label="t('stationPlanView.undo')" :disabled="!canUndo" aria-keyshortcuts="Control+Z" @click="emit('undo')" />
@@ -973,11 +973,11 @@ defineExpose({ viewport, fitToViewport, getReportViewState, applyReportViewState
 .station-plan-scale output { width: 44px; font-variant-numeric: tabular-nums; }
 .station-plan-line-mode { display: flex; align-items: center; gap: 4px; font-size: 12px; white-space: nowrap; }
 .station-plan-line-mode > span { margin-right: 4px; }
-.station-plan-line-mode button { padding: 4px 8px; border: 1px solid var(--el-border-color); border-radius: 4px; color: var(--el-text-color-regular); background: #fff; font: inherit; cursor: pointer; }
+.station-plan-line-mode button { height: 24px; padding: 0 8px; border: 1px solid var(--el-border-color); border-radius: 4px; color: var(--el-text-color-regular); background: #fff; font: inherit; cursor: pointer; }
 .station-plan-line-mode button[aria-pressed='true'] { color: var(--el-color-primary); border-color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
 .station-plan-line-mode button:focus-visible { outline: 2px solid var(--el-color-primary); outline-offset: 2px; }
 .station-plan-color-mode { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; }
-.station-plan-color-mode select { max-width: 170px; padding: 4px; border: 1px solid var(--el-border-color); border-radius: 4px; background: #fff; color: var(--el-text-color-regular); font: inherit; }
+.station-plan-color-mode select { height: 24px; max-width: 170px; padding: 0 4px; border: 1px solid var(--el-border-color); border-radius: 4px; background: #fff; color: var(--el-text-color-regular); font: inherit; }
 .station-plan-color-legend { display: flex; flex: 0 0 auto; align-items: center; flex-wrap: wrap; gap: 6px 16px; max-height: 64px; overflow: auto; padding: 6px 12px; border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12px; }
 .station-plan-color-legend label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
 .station-plan-color-legend input { width: 24px; height: 20px; padding: 0; border: 0; background: transparent; cursor: pointer; }

@@ -2038,6 +2038,17 @@
             "emptySelection": "当前图形未选择股道或节点，请编辑图形添加。",
             "chartLimit": "最多可添加 100 张作业计划大表。"
         },
+        "analysisRouteFilters": {
+            "label": "进路筛选",
+            "routeType": "进路类别",
+            "startNode": "进路起点",
+            "endNode": "进路终点",
+            "description": "筛选进路描述",
+            "clear": "清除筛选",
+            "count": "筛选 {filtered}/{total} 条进路",
+            "empty": "没有符合筛选条件的进路",
+            "summaryHint": "筛选仅影响进路明细，小计、总占用时间及利用率仍按完整计划计算。"
+        },
         "operationOccupationTimeTable": {
             "title": "作业占用时间表",
             "count": "{routeCount} 条进路，{operationCount} 次作业",
@@ -2763,6 +2774,8 @@
             "endpointInfo": "起终点信息",
             "basicInfo": "基本信息",
             "endpoints": "起点与终点",
+            "startPoint": "起点",
+            "endPoint": "终点",
             "pathObjects": "线路组成",
             "operationRules": "作业约束",
             "endpointTags": "方向与线路标签",
