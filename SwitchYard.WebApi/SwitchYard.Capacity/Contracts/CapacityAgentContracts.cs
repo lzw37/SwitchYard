@@ -356,6 +356,9 @@ public sealed class StationCapacityMovementInput
     public string? ActivityId { get; set; }
     public string Name { get; set; } = string.Empty;
     public int Sequence { get; set; }
+    /// <summary>初始作业计划实际使用的进路；旧输入可省略，固定进路求解器仅在候选唯一时推断。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OriginalRouteId { get; set; }
     public List<string> CandidateRouteIds { get; set; } = new();
     public List<string> RequiredRouteTags { get; set; } = new();
     public List<StationCapacityRouteOccupationInput> CellOccupationOverrides { get; set; } = new();

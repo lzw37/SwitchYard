@@ -177,7 +177,7 @@ internal sealed partial class CapacityCopyIdentityMap(string sourceID, string ta
         "nodeid" or "nodeids" or "nodelist" or "startnodeid" or "endnodeid" or "fromnodeid" or "tonodeid" or "bindingnodeid" or "vertexnodeid" or "routestartnodeid" or "routeendnodeid" or "endpointnodeids" => "node",
         "linkid" or "linkids" or "linklist" or "linkidlist" or "lineid" or "bindinglinkid" or "bindinglink1id" or "bindinglink2id" or "linkid1" or "linkid2" or "tangentlinkid1" or "tangentlinkid2" or "adjacentlineidlist" => "link",
         "cellid" or "cellids" or "cellidlist" or "celllist" or "interruptcelllist" or "interruptcellids" or "bottleneckcellid" or "stationplancellid" => "cell",
-        "routeid" or "routeids" or "routelist" or "routeidlist" or "route" or "selectedroute" or "selectedrouteid" or "continuationid" or "dwellingrouteid" or "candidaterouteids" => "route",
+        "routeid" or "routeids" or "routelist" or "routeidlist" or "route" or "selectedroute" or "selectedrouteid" or "originalrouteid" or "continuationid" or "dwellingrouteid" or "candidaterouteids" => "route",
         "switchid" or "switchids" or "switchlist" => "switch",
         "signalid" or "signalids" or "signallist" => "signal",
         "calculationparametersetid" => "parameterset",

@@ -100,10 +100,11 @@ public sealed class StationCapacityInputBuilder
             for (var index = 0; index < orderedMovements.Count; index++)
             {
                 var movement = orderedMovements[index];
+                var originalRoutes = ParseList(movement.Route);
                 var candidateRoutes = ParseList(movement.RouteIDList);
                 if (candidateRoutes.Count == 0 && !string.IsNullOrWhiteSpace(movement.Route))
                 {
-                    candidateRoutes = ParseList(movement.Route);
+                    candidateRoutes = originalRoutes.ToList();
                 }
 
                 var originalStart = ParseTimeSeconds(movement.EarliestStartTime);
@@ -119,6 +120,7 @@ public sealed class StationCapacityInputBuilder
                     Id = movement.MovementID?.Trim() ?? $"movement-{index + 1}",
                     Name = movement.Name?.Trim() ?? string.Empty,
                     Sequence = movement.SortOrder ?? index,
+                    OriginalRouteId = originalRoutes.Count == 1 ? originalRoutes[0] : null,
                     CandidateRouteIds = candidateRoutes,
                     RequiredRouteTags = ParseList(movement.Tag),
                     CellOccupationOverrides = (movement.CellOccupations ?? new()).Select(cell => new StationCapacityRouteOccupationInput

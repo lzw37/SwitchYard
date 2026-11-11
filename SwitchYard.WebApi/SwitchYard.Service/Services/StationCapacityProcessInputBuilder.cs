@@ -48,6 +48,10 @@ internal static class StationCapacityProcessInputBuilder
             foreach (var activity in process.Activities)
             {
                 var movement = movements[snapshot.ActivityMovementMap[activity.Id]];
+                // 旧计划的作业行可能未保存实际进路，此时使用列车执行快照；已有作业进路优先。
+                if (string.IsNullOrWhiteSpace(movement.OriginalRouteId) &&
+                    snapshot.SelectedRouteIDs.TryGetValue(activity.Id, out var originalRoute) && !string.IsNullOrWhiteSpace(originalRoute))
+                    movement.OriginalRouteId = originalRoute.Trim();
                 movement.ActivityId = activity.Id;
                 movement.StartEventId = activity.StartEvent;
                 movement.EndEventId = activity.EndEvent;
