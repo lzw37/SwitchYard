@@ -42,6 +42,24 @@ public sealed class OperationProcessController : ControllerBase
     [HttpGet("GetCatalog")]
     public IActionResult GetCatalog([FromQuery] ProcessScope scope) => Execute(scope, (db, normalized) => Ok(LoadCatalog(db, normalized)));
 
+    [HttpPost("CheckFeasibility")]
+    public IActionResult CheckFeasibility([FromBody] ProcessFeasibilityRequest? request)
+    {
+        if (request?.Template is null) return BadRequest(new { message = "请求必须包含当前模板草稿。" });
+        return Execute(request.Template, (db, scope) =>
+        {
+            var sets = new CalculationParameterSets(db, scope.InstanceID, scope.StationSchemeID);
+            var selected = string.IsNullOrWhiteSpace(request.CalculationParameterSetID) ? sets.DefaultID : request.CalculationParameterSetID.Trim();
+            var parameterSet = sets.Sets.FirstOrDefault(set => set.ID == selected)
+                ?? throw new ProcessRequestException(400, "所选计算参数集不存在或不属于当前站场方案。");
+            var result = OperationProcessFeasibility.Check(request.Template, LoadCatalog(db, scope),
+                OperationProcessFeasibilityParameters.Load(db, scope, selected), HttpContext.RequestAborted);
+            result.CalculationParameterSetID = selected;
+            result.CalculationParameterSetName = parameterSet.Name;
+            return Ok(result);
+        });
+    }
+
     [HttpPost("CreateTemplate")]
     public IActionResult CreateTemplate([FromBody] OperationProcessTemplate? request)
     {
@@ -160,6 +178,7 @@ public sealed class OperationProcessController : ControllerBase
         }
         catch (ProcessRequestException ex) { return StatusCode(ex.StatusCode, new { message = ex.Message, errors = ex.Errors }); }
         catch (JsonException) { return BadRequest(new { message = "对象 JSON 格式或字段类型不正确。" }); }
+        catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested) { return StatusCode(499); }
         catch (Exception ex) when (IsDuplicate(ex)) { return Conflict(new { message = "此 id 已存在，请刷新后重试。" }); }
         catch (Exception ex)
         {

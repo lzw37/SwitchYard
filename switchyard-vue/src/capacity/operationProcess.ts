@@ -23,7 +23,11 @@ export interface ProcessEvent {
 }
 export interface ProcessPrecedence { id: string; leadingEvent: string; followingEvent: string; interval: number; isExact?: boolean }
 export interface PrecedenceEndpoint { activityID: string; eventID: string }
-export interface ProcessAnchor { id: string; name: string; routeIDs: string[]; dwellingActivityID?: string | null }
+export interface ProcessAnchor {
+    id: string; name: string; routeIDs: string[]; dwellingActivityID?: string | null
+    /** Once edited by the user, the name no longer follows its dwelling activity. */
+    nameCustomized?: boolean | null
+}
 export interface ProcessRouteAnchors { routeID: string; startAnchor: string | null; endAnchor: string | null }
 export interface ProcessTemplate extends ProcessScope {
     id: string; name: string; description: string; revision: number
@@ -123,10 +127,13 @@ export function syncDwellingAnchors(template: ProcessTemplate): void {
                     (event.id === other.startEvent || event.id === other.endEvent) && event.anchorList.includes(item.id))))
             if (anchor) anchor.dwellingActivityID = activity.id
             else {
-                anchor = { id: makeID('anchor'), name: `${activity.name.slice(0, 199)}锚`, routeIDs: [...activity.routeList], dwellingActivityID: activity.id }
+                anchor = { id: makeID('anchor'), name: dwellingAnchorName(activity.name), nameCustomized: false, routeIDs: [...activity.routeList], dwellingActivityID: activity.id }
                 template.anchors.push(anchor)
             }
         }
+        // Older templates have no flag; preserve names that differ from the generated default.
+        anchor.nameCustomized ??= anchor.name !== dwellingAnchorName(activity.name)
+        if (!anchor.nameCustomized) anchor.name = dwellingAnchorName(activity.name)
         if (!same(anchor.routeIDs, activity.routeList)) anchor.routeIDs = [...activity.routeList]
         for (const event of endpoints) {
             const ids = owned.get(event.id) || []
@@ -137,10 +144,12 @@ export function syncDwellingAnchors(template: ProcessTemplate): void {
     const inherited = new Map<string, string[]>()
     const activityEvents = new Set(template.activities.flatMap(activity => [activity.startEvent, activity.endEvent]))
     function connect(sourceID: string, targetID: string) {
-        if (!activityEvents.has(targetID)) return
-        const ids = inherited.get(targetID) || []
-        for (const id of owned.get(sourceID) || []) if (!ids.includes(id)) ids.push(id)
-        inherited.set(targetID, ids)
+        const target = template.events.find(event => event.id === targetID)
+        if (!activityEvents.has(targetID) || owned.has(targetID) || !target ||
+            target.anchorList.some(id => !target.automaticAnchorIDs?.includes(id)) || target.selectedAnchor || inherited.has(targetID)) return
+        const ids = owned.get(sourceID)
+        if (!ids?.length) return
+        inherited.set(targetID, [...ids])
     }
     for (const link of template.precedences) {
         connect(link.leadingEvent, link.followingEvent)
@@ -156,30 +165,14 @@ export function syncDwellingAnchors(template: ProcessTemplate): void {
         if (!same(event.automaticAnchorIDs, derived)) event.automaticAnchorIDs = [...derived]
         if (owned.has(event.id) || derived.length || (event.selectedAnchor && !anchors.includes(event.selectedAnchor))) event.selectedAnchor = null
     }
-    // Old endpoint bindings cannot override automatic events or retain a removed dwelling candidate.
-    const events = new Map(template.events.map(event => [event.id, event]))
-    const required = new Map<string, Set<string>>()
-    for (const activity of template.activities) {
-        for (const [eventID, endpoint] of [[activity.startEvent, 'startAnchor'], [activity.endEvent, 'endAnchor']] as const) {
-            const automatic = events.get(eventID)?.automaticAnchorIDs || []
-            if (!automatic.length) continue
-            for (const routeID of activity.routeList) {
-                for (const side of activity.type === 'Dwelling' ? ['startAnchor', 'endAnchor'] as const : [endpoint]) {
-                    const key = `${routeID}\u001f${side}`
-                    const prior = required.get(key)
-                    required.set(key, new Set(prior ? automatic.filter(id => prior.has(id)) : automatic))
-                }
-            }
-        }
-    }
-    const managed = new Set(template.anchors.filter(anchor => anchor.dwellingActivityID).map(anchor => anchor.id))
-    for (const binding of template.routeAnchors) {
-        for (const side of ['startAnchor', 'endAnchor'] as const) {
-            const allowed = required.get(`${binding.routeID}\u001f${side}`)
-            const bound = binding[side]
-            if (bound && (allowed ? !allowed.has(bound) : managed.has(bound))) binding[side] = null
-        }
-    }
+    // Keep user-selected endpoint bindings, even when incompatible; validation reports conflicts.
+}
+function dwellingAnchorName(activityName: string): string { return `${activityName.slice(0, 199)}锚` }
+export function renameAnchor(anchor: ProcessAnchor, name: string): boolean {
+    if (anchor.name === name) return false
+    anchor.nameCustomized = true
+    anchor.name = name
+    return true
 }
 export function makeID(prefix: string) { return `${prefix}-${createClientId()}` }
 export type ProcessTranslate = (key: string, parameters?: Record<string, string | number>) => string
@@ -269,11 +262,14 @@ export function createExampleTemplate(scope: ProcessScope, catalog: ProcessCatal
 export function renameActivity(template: ProcessTemplate, activityID: string, name: string, translate?: ProcessTranslate): boolean {
     const activity = template.activities.find(item => item.id === activityID)
     if (!activity || activity.name === name) return false
+    // Classify legacy names while the activity still has its previous name.
+    if (activity.type === 'Dwelling') syncDwellingAnchors(template)
     activity.name = name
     const start = template.events.find(item => item.id === activity.startEvent)
     const end = template.events.find(item => item.id === activity.endEvent)
     if (start) start.name = processText(translate, 'startEvent', `${name}开始`, { name })
     if (end) end.name = processText(translate, 'endEvent', `${name}结束`, { name })
+    if (activity.type === 'Dwelling') syncDwellingAnchors(template)
     return true
 }
 
@@ -392,10 +388,23 @@ export function validateTemplate(template: ProcessTemplate, catalog: ProcessCata
 }
 
 const base = '/OperationProcess'
+export interface ProcessFeasibilityIssue {
+    category: 'structure' | 'space' | 'time' | 'resource' | 'parameters'; severity: 'error' | 'warning'
+    message: string; activityIDs: string[]; routeIDs: string[]; eventIDs: string[]; cellIDs: string[]
+}
+export interface ProcessFeasibilityResult {
+    status: 'feasible' | 'infeasible' | 'unknown' | 'invalid'; summary: string
+    calculationParameterSetID: string; calculationParameterSetName: string; elapsedMilliseconds: number; checkedCombinations: number
+    issues: ProcessFeasibilityIssue[]
+    schedule: { activityID: string; name: string; routeID: string; routeName: string; startSeconds: number; endSeconds: number }[]
+}
 export const api = {
     async list(scope: ProcessScope) { return (await axios.get<ProcessTemplate[]>(`${base}/GetTemplates`, { params: scope })).data },
     async catalog(scope: ProcessScope) { return (await axios.get<ProcessCatalog>(`${base}/GetCatalog`, { params: scope })).data },
     async create(template: ProcessTemplate) { return (await axios.post<ProcessTemplate>(`${base}/CreateTemplate`, template)).data },
     async update(template: ProcessTemplate) { return (await axios.put<ProcessTemplate>(`${base}/UpdateTemplate`, template)).data },
+    async checkFeasibility(template: ProcessTemplate, calculationParameterSetID: string, signal?: AbortSignal) {
+        return (await axios.post<ProcessFeasibilityResult>(`${base}/CheckFeasibility`, { template, calculationParameterSetID }, { signal })).data
+    },
     async remove(scope: ProcessScope, templateID: string, revision: number) { await axios.delete(`${base}/DeleteTemplate`, { params: { ...scope, templateID, revision } }) },
 }

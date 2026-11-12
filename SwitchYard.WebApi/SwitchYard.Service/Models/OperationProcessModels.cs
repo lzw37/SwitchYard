@@ -79,6 +79,9 @@ public sealed class ProcessAnchor
     public string Name { get; set; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DwellingActivityID { get; set; }
+    /// <summary>Whether the user has overridden the name derived from a dwelling activity.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? NameCustomized { get; set; }
     private List<string> routeIDs = new();
     private bool routeIDsSpecified;
     /// <summary>Alternative dwelling routes whose endpoints define this anchor's locations.</summary>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { anchorConnectsNodes, createDemoCatalog, createExampleTemplate, deriveEventNodeLists, removeActivity, syncDwellingAnchors, validateTemplate } from './operationProcess.ts'
+import { anchorConnectsNodes, createDemoCatalog, createExampleTemplate, deriveEventNodeLists, removeActivity, renameActivity, renameAnchor, syncDwellingAnchors, validateTemplate } from './operationProcess.ts'
 import { createProcessTrainSelections, processTrainActivityRows, updateProcessTrainSelection,
     validateProcessTrainSelections } from './components/processTrainCreation.ts'
 
@@ -112,6 +112,49 @@ function automaticFixture() {
     return result
 }
 
+test('automatic dwelling anchor names follow activity renames across serialization without changing references', () => {
+    const { source, stop } = automaticFixture()
+    syncDwellingAnchors(source)
+    const anchor = source.anchors[0]
+    assert.equal(anchor.name, `${stop.name}锚`)
+    assert.equal(anchor.nameCustomized, false)
+    renameActivity(source, stop.id, '技术停留')
+    assert.equal(anchor.name, '技术停留锚')
+    const loaded = JSON.parse(JSON.stringify(source))
+    renameActivity(loaded, stop.id, '装卸停留')
+    assert.equal(loaded.anchors[0].name, '装卸停留锚')
+    assert.equal(loaded.anchors[0].id, anchor.id)
+    for (const event of loaded.events.filter(event => [stop.startEvent, stop.endEvent].includes(event.id))) {
+        assert.deepEqual(event.anchorList, [anchor.id])
+    }
+})
+
+test('customized anchor names stay fixed even after being changed back to the generated name', () => {
+    const { source, stop } = automaticFixture()
+    syncDwellingAnchors(source)
+    const anchor = source.anchors[0], defaultName = anchor.name
+    renameAnchor(anchor, '用户指定锚')
+    renameActivity(source, stop.id, '技术停留')
+    assert.equal(anchor.name, '用户指定锚')
+    renameAnchor(anchor, defaultName)
+    const loaded = JSON.parse(JSON.stringify(source))
+    renameActivity(loaded, stop.id, '装卸停留')
+    assert.equal(loaded.anchors[0].name, defaultName)
+    assert.equal(loaded.anchors[0].nameCustomized, true)
+})
+
+test('legacy dwelling anchor names are classified before the activity is renamed', () => {
+    for (const customized of [false, true]) {
+        const { source, stop } = fixture()
+        const anchor = source.anchors[0]
+        anchor.name = customized ? '旧自定义名称' : `${stop.name}锚`
+        renameActivity(source, stop.id, '新的停留')
+        assert.equal(anchor.dwellingActivityID, stop.id)
+        assert.equal(anchor.nameCustomized, customized)
+        assert.equal(anchor.name, customized ? '旧自定义名称' : '新的停留锚')
+    }
+})
+
 test('dwelling creation owns one stable anchor with exactly its candidate routes and read-only event anchors', () => {
     const { source, stop } = automaticFixture()
     stop.routeList = []
@@ -153,7 +196,7 @@ test('direct dwelling connections add and remove only automatic anchors on the c
     ]
     syncDwellingAnchors(source)
     const anchor = source.anchors.find(anchor => anchor.dwellingActivityID === stop.id)
-    assert.deepEqual(arrivalEnd.anchorList, ['manual', anchor.id])
+    assert.deepEqual(arrivalEnd.anchorList, ['manual'])
     assert.deepEqual(departureStart.anchorList, [anchor.id])
     assert.deepEqual(source.events.find(event => event.id === arrival.startEvent).anchorList, [])
     assert.deepEqual(validateTemplate(source, catalog), [])
@@ -184,7 +227,7 @@ test('reconnection, multiple dwelling connections and shared events follow their
     assert.deepEqual(arrivalEnd.anchorList, [secondID])
     source.precedences.push({ id: 'enter-again', leadingEvent: arrival.endEvent, followingEvent: stop.startEvent, interval: 0 })
     syncDwellingAnchors(source)
-    assert.deepEqual(arrivalEnd.anchorList, [secondID, firstID])
+    assert.deepEqual(arrivalEnd.anchorList, [secondID])
     second.type = 'Shunting'
     syncDwellingAnchors(source)
     assert.deepEqual(arrivalEnd.anchorList, [firstID])
@@ -195,7 +238,7 @@ test('reconnection, multiple dwelling connections and shared events follow their
     assert.deepEqual(source.events.find(event => event.id === arrival.endEvent).anchorList, [firstID])
 })
 
-test('legacy dwelling anchors expand to all routes and stale endpoint bindings do not override connections', () => {
+test('legacy dwelling anchors expand to all routes while incompatible endpoint choices remain in the draft', () => {
     const { source, stop, catalog } = fixture()
     const originalID = source.anchors[0].id
     catalog.routes.push({ ...catalog.routes.find(route => route.id === 'R5'), id: 'R6' })
@@ -206,11 +249,12 @@ test('legacy dwelling anchors expand to all routes and stale endpoint bindings d
     source.anchors.push({ id: 'old-bound', name: '旧端点锚', routeIDs: ['R5'] })
     source.routeAnchors.find(binding => binding.routeID === 'R5').startAnchor = 'old-bound'
     syncDwellingAnchors(source)
-    assert.equal(source.routeAnchors.find(binding => binding.routeID === 'R5').startAnchor, null)
+    assert.equal(source.routeAnchors.find(binding => binding.routeID === 'R5').startAnchor, 'old-bound')
     assert.deepEqual(validateTemplate(source, catalog), [])
     stop.routeList = ['R6']; stop.selectedRoute = null
     syncDwellingAnchors(source)
-    assert.equal(source.routeAnchors.find(binding => binding.routeID === 'R5').endAnchor, null)
+    assert.equal(source.routeAnchors.find(binding => binding.routeID === 'R5').endAnchor, originalID)
     assert.deepEqual(source.anchors[0].routeIDs, ['R6'])
+    assert.equal(source.routeAnchors.find(binding => binding.routeID === 'R5').startAnchor, 'old-bound')
     assert.deepEqual(validateTemplate(source, catalog), [])
 })

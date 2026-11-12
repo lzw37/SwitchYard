@@ -23,7 +23,7 @@ public static class OperationProcessDwellingAnchors
             {
                 var anchor = template.Anchors.FirstOrDefault(a => a.Id == old.Id);
                 if (anchor is null)
-                    template.Anchors.Add(new() { Id = old.Id, Name = old.Name, RouteIDs = old.RouteIDs.ToList(), DwellingActivityID = old.DwellingActivityID });
+                    template.Anchors.Add(new() { Id = old.Id, Name = old.Name, NameCustomized = old.NameCustomized, RouteIDs = old.RouteIDs.ToList(), DwellingActivityID = old.DwellingActivityID });
                 else anchor.DwellingActivityID = old.DwellingActivityID;
             }
             foreach (var ev in template.Events)
@@ -66,11 +66,22 @@ public static class OperationProcessDwellingAnchors
                 if (anchor is not null) anchor.DwellingActivityID = activity.Id;
                 else
                 {
-                    var name = activity.Name ?? "";
-                    anchor = new() { Id = SnowflakeIdGenerator.Shared.NextIdString(), Name = name[..Math.Min(199, name.Length)] + "锚", DwellingActivityID = activity.Id };
+                    anchor = new() { Id = SnowflakeIdGenerator.Shared.NextIdString(), Name = DefaultName(activity.Name), NameCustomized = false, DwellingActivityID = activity.Id };
                     template.Anchors.Add(anchor);
                 }
             }
+            var defaultName = DefaultName(activity.Name);
+            var oldAnchor = original?.Anchors.FirstOrDefault(a => a.Id == anchor.Id);
+            var oldActivity = original?.Activities.FirstOrDefault(a => a.Id == activity.Id);
+            if (oldAnchor is not null && oldActivity is not null)
+            {
+                // Older clients can omit the flag or submit a name edit without it.
+                var wasCustomized = oldAnchor.NameCustomized ?? oldAnchor.Name != DefaultName(oldActivity.Name);
+                anchor.NameCustomized = wasCustomized || anchor.NameCustomized == true ||
+                    (anchor.Name != oldAnchor.Name && anchor.Name != defaultName);
+            }
+            else anchor.NameCustomized ??= anchor.Name != defaultName;
+            if (anchor.NameCustomized == false) anchor.Name = defaultName;
             anchor.RouteIDs = activity.RouteList.ToList();
             foreach (var ev in endpoints)
             {
@@ -96,36 +107,21 @@ public static class OperationProcessDwellingAnchors
             ev.AutomaticAnchorIDs = derived.ToList();
             if (isDwelling || derived.Count > 0 || (ev.SelectedAnchor is not null && !ev.AnchorList.Contains(ev.SelectedAnchor))) ev.SelectedAnchor = null;
         }
-        // Old bindings cannot override automatic events or retain removed dwelling candidates.
-        var events = template.Events.GroupBy(ev => ev.Id).ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
-        var required = new Dictionary<(string RouteID, bool Start), HashSet<string>>();
-        foreach (var activity in template.Activities)
-            foreach (var (eventID, start) in new[] { (activity.StartEvent, true), (activity.EndEvent, false) })
-            {
-                var automatic = eventID is null ? null : events.GetValueOrDefault(eventID)?.AutomaticAnchorIDs;
-                if (automatic is not { Count: > 0 }) continue;
-                foreach (var routeID in activity.RouteList.Where(id => id is not null))
-                    foreach (var side in activity.Type == "Dwelling" ? new[] { true, false } : new[] { start })
-                    {
-                        var key = (routeID, side);
-                        if (required.TryGetValue(key, out var prior)) prior.IntersectWith(automatic);
-                        else required[key] = automatic.ToHashSet(StringComparer.Ordinal);
-                    }
-            }
-        var managed = template.Anchors.Where(a => a.DwellingActivityID is not null).Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
-        foreach (var binding in template.RouteAnchors)
-        {
-            if (Clear(binding.RouteID, true, binding.StartAnchor)) binding.StartAnchor = null;
-            if (Clear(binding.RouteID, false, binding.EndAnchor)) binding.EndAnchor = null;
-        }
-        bool Clear(string routeID, bool start, string? bound) => bound is not null &&
-            (required.TryGetValue((routeID, start), out var allowed) ? !allowed.Contains(bound) : managed.Contains(bound));
+        // Preserve incompatible endpoint choices in editable drafts; validation reports them.
 
         void Connect(string? sourceID, string? targetID)
         {
             if (sourceID is null || targetID is null || !activityEvents.Contains(targetID) || !owned.TryGetValue(sourceID, out var anchors)) return;
-            if (!inherited.TryGetValue(targetID, out var ids)) inherited[targetID] = ids = new();
-            foreach (var id in anchors) if (!ids.Contains(id)) ids.Add(id);
+            var target = template.Events.FirstOrDefault(ev => ev.Id == targetID);
+            if (target is null || owned.ContainsKey(targetID) || inherited.ContainsKey(targetID) || target.SelectedAnchor is not null ||
+                target.AnchorList.Any(id => target.AutomaticAnchorIDs?.Contains(id) != true)) return;
+            inherited[targetID] = anchors.ToList();
         }
+    }
+
+    private static string DefaultName(string? activityName)
+    {
+        var name = activityName ?? "";
+        return name[..Math.Min(199, name.Length)] + "锚";
     }
 }

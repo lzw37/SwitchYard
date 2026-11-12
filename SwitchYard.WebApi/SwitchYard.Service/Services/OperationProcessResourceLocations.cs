@@ -104,7 +104,7 @@ public static class OperationProcessResourceLocations
 
     /// <summary>Candidate anchors are alternatives, not a transitive union of event groups.</summary>
     public static bool Compatible(IReadOnlyDictionary<string, HashSet<string>> events,
-        IReadOnlyDictionary<string, HashSet<string>> ownedAnchors)
+        IReadOnlyDictionary<string, HashSet<string>> ownedAnchors, Action? check = null)
     {
         if (events.Values.Any(values => values.Count == 0) || ownedAnchors.Values.Any(values => values.Count == 0)) return false;
         var domains = ownedAnchors.ToDictionary(pair => pair.Key, pair => pair.Value, StringComparer.Ordinal);
@@ -116,6 +116,7 @@ public static class OperationProcessResourceLocations
 
         bool Search(List<List<(string Anchor, string Route)>> remaining, Dictionary<string, HashSet<string>> choices)
         {
+            check?.Invoke();
             if (--work < 0) throw new ArgumentException("锚的备选地点组合较复杂，请缩小备选范围后重试。");
             // Propagate constraints that require one anchor before branching on alternatives.
             bool changed;

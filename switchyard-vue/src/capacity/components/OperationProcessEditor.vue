@@ -10,6 +10,7 @@
                 <ActionButton variant="icon-text" :icon="DocumentCopy" :disabled="editingLocked || !hasScope || !current" @click="copyTemplate" :label="ui('复制作业过程', 'Duplicate process')" />
                 <ActionButton :icon="DocumentCopy" :disabled="editingLocked || !hasScope" @click="loadExample" :label="ui('加载测试案例', 'Load example')" />
                 <ActionButton type="primary" :icon="Check" :loading="saving" :disabled="editingLocked || !current" @click="saveTemplate" :label="ui('保存模板', 'Save template')" />
+                <ActionButton variant="icon-text" :icon="CircleCheck" :disabled="editingLocked || preview || !current || !hasScope" @click="openFeasibilityDialog" :label="ui('合法性检测', 'Check feasibility')" />
                 <ActionButton :icon="Delete" :disabled="editingLocked || !current" @click="deleteTemplate" :label="ui('删除模板', 'Delete template')" />
             </div>
             <el-tag v-if="preview" size="small" effect="plain" type="info">{{ ui('演示模式', 'Demo') }}</el-tag>
@@ -80,15 +81,24 @@
                                     <el-form-item :label="ui('结束事件', 'End event')"><el-input :model-value="eventName(selectedActivity.endEvent)" readonly /></el-form-item>
 
                                     <div class="process-section-label">{{ ui('作业进路', 'Activity routes') }}</div>
-                                    <el-form-item :label="ui('备选进路 RouteList', 'Candidate routes')"><el-select v-model="selectedActivity.routeList" multiple filterable @change="syncSelectedRoute"><el-option v-for="route in compatibleRoutes" :key="route.id" :label="route.name" :value="route.id" /></el-select></el-form-item>
+                                    <el-form-item :label="ui('备选进路 RouteList', 'Candidate routes')">
+                                        <el-select v-model="selectedActivity.routeList" multiple filterable @change="syncSelectedRoute">
+                                            <el-option v-for="route in activityRouteOptions" :key="route.id" :label="route.name" :value="route.id">
+                                                <span class="process-route-option-name" :class="{ 'process-route-feasible': feasibleRouteIDs.has(route.id) }">{{ route.name }}</span>
+                                                <span v-if="!feasibleRouteIDs.has(route.id)" class="process-option-warning"> · {{ selectedActivity.type === 'Dwelling' ? ui('与事件节点不相容', 'Incompatible event nodes') : ui('与事件节点或锚不相容', 'Incompatible event nodes or anchors') }}</span>
+                                            </el-option>
+                                        </el-select>
+                                    </el-form-item>
+                                    <p class="process-field-help">{{ ui('仅显示同类进路；满足两端事件条件的进路加粗并优先显示，其余仍可选择。', 'Only matching route types are shown. Routes compatible with both events appear first in bold; other routes remain selectable.') }}</p>
+                                    <p v-if="infeasibleSelectedRoutes.length" class="process-choice-warning" role="status">{{ ui('当前所选进路中存在不相容项：', 'Some selected routes are incompatible: ') }}{{ infeasibleSelectedRoutes.map(routeName).join('、') }}</p>
                                     <p v-if="selectedActivity.type === 'Dwelling'" class="process-field-help">{{ ui('起止事件共用自动生成的锚，锚的停留进路随备选进路同步。', 'Start and end events share an automatic anchor that follows the candidate dwelling routes.') }}</p>
                                     <template v-if="availableRoutes.length && selectedActivity.type !== 'Dwelling'">
                                         <div class="process-section-label">{{ ui('进路端点锚', 'Route endpoint anchors') }} <span>{{ ui('可留空', 'Optional') }}</span></div>
                                         <el-collapse class="process-route-anchors">
                                             <el-collapse-item v-for="route in availableRoutes" :key="route.id" :name="route.id" :title="route.name">
                                                 <p class="process-field-help">{{ nodeName(route.startNodeID) }} → {{ nodeName(route.endNodeID) }}</p>
-                                                <el-form-item :label="ui('起点锚', 'Start anchor')"><el-select :model-value="routeAnchorBinding(route.id)?.startAnchor" filterable clearable :placeholder="ui('不设置锚', 'No anchor')" @update:model-value="setRouteAnchor(route.id, 'startAnchor', $event)"><el-option v-for="anchor in endpointAnchors(route.id, 'startAnchor')" :key="anchor.id" :label="anchor.name" :value="anchor.id" /></el-select></el-form-item>
-                                                <el-form-item :label="ui('终点锚', 'End anchor')"><el-select :model-value="routeAnchorBinding(route.id)?.endAnchor" filterable clearable :placeholder="ui('不设置锚', 'No anchor')" @update:model-value="setRouteAnchor(route.id, 'endAnchor', $event)"><el-option v-for="anchor in endpointAnchors(route.id, 'endAnchor')" :key="anchor.id" :label="anchor.name" :value="anchor.id" /></el-select></el-form-item>
+                                                <el-form-item :label="ui('起点锚', 'Start anchor')"><el-select :model-value="routeAnchorBinding(route.id)?.startAnchor" filterable clearable :placeholder="ui('不设置锚', 'No anchor')" @update:model-value="setRouteAnchor(route.id, 'startAnchor', $event)"><el-option v-for="anchor in current.anchors" :key="anchor.id" :label="anchor.name" :value="anchor.id"><span>{{ anchor.name }}</span><span v-if="!endpointAnchorFits(anchor.id, route.id, 'startAnchor')" class="process-option-warning"> · {{ ui('与端点不相容', 'Incompatible endpoint') }}</span></el-option></el-select></el-form-item>
+                                                <el-form-item :label="ui('终点锚', 'End anchor')"><el-select :model-value="routeAnchorBinding(route.id)?.endAnchor" filterable clearable :placeholder="ui('不设置锚', 'No anchor')" @update:model-value="setRouteAnchor(route.id, 'endAnchor', $event)"><el-option v-for="anchor in current.anchors" :key="anchor.id" :label="anchor.name" :value="anchor.id"><span>{{ anchor.name }}</span><span v-if="!endpointAnchorFits(anchor.id, route.id, 'endAnchor')" class="process-option-warning"> · {{ ui('与端点不相容', 'Incompatible endpoint') }}</span></el-option></el-select></el-form-item>
                                             </el-collapse-item>
                                         </el-collapse>
 
@@ -107,7 +117,7 @@
                                     <div class="process-section-label">{{ ui('事件锚', 'Event anchors') }}</div>
                                     <el-form-item :label="ui('备选锚 AnchorList', 'Candidate anchors')">
                                         <div v-if="selectedEventIsDwelling" class="process-node-candidates" role="list" :aria-label="ui('停留事件锚（自动生成，只读）', 'Dwelling event anchors (automatic, read only)')"><span v-for="id in selectedEvent.anchorList" :key="id" role="listitem"><el-tag effect="plain">{{ anchorName(id) }}</el-tag></span></div>
-                                        <el-select v-else v-model="selectedEvent.anchorList" multiple filterable collapse-tags collapse-tags-tooltip @change="syncSelectedAnchor"><el-option v-for="anchor in compatibleEventAnchors" :key="anchor.id" :label="`${anchor.name} · ${anchor.routeIDs.map(routeName).join('、')}`" :value="anchor.id" :disabled="selectedEvent.automaticAnchorIDs?.includes(anchor.id)" /></el-select>
+                                        <el-select v-else v-model="selectedEvent.anchorList" multiple filterable collapse-tags collapse-tags-tooltip @change="syncSelectedAnchor"><el-option v-for="anchor in compatibleEventAnchors" :key="anchor.id" :label="`${anchor.name} · ${anchor.routeIDs.map(routeName).join('、')}`" :value="anchor.id" :disabled="selectedEvent.automaticAnchorIDs?.includes(anchor.id)"><span>{{ anchor.name }} · {{ anchor.routeIDs.map(routeName).join('、') }}</span><span v-if="!anchorFitsEvent(anchor.id, selectedEvent.id)" class="process-option-warning"> · {{ ui('与事件节点不相容', 'Incompatible event nodes') }}</span></el-option></el-select>
                                     </el-form-item>
                                     <p v-if="selectedEventIsDwelling" class="process-field-help">{{ ui('由停留活动的备选进路自动生成，不可手工修改。', 'Generated from the dwelling activity’s candidate routes; cannot be edited manually.') }}</p>
                                     <p v-else-if="selectedEvent.automaticAnchorIDs?.length" class="process-field-help">{{ ui('连接的停留事件锚已自动加入，断开或改接时同步更新。', 'Anchors from connected dwelling events are added automatically and follow connection changes.') }}</p>
@@ -116,9 +126,9 @@
 
                                 <template v-else-if="selectedPrecedence">
 
-                                    <el-form-item :label="ui('前序事件 LeadingEvent', 'Preceding event')"><el-select v-model="selectedPrecedence.leadingEvent" filterable><el-option v-for="event in current.events" :key="event.id" :label="event.name" :value="event.id" :disabled="event.id === selectedPrecedence.followingEvent" /></el-select></el-form-item>
+                                    <el-form-item :label="ui('前序事件 LeadingEvent', 'Preceding event')"><el-select v-model="selectedPrecedence.leadingEvent" filterable @change="initializePrecedence(selectedPrecedence)"><el-option v-for="event in current.events" :key="event.id" :label="event.name" :value="event.id" /></el-select></el-form-item>
                                     <div class="process-flow-divider">↓</div>
-                                    <el-form-item :label="ui('后序事件 FollowingEvent', 'Following event')"><el-select v-model="selectedPrecedence.followingEvent" filterable><el-option v-for="event in current.events" :key="event.id" :label="event.name" :value="event.id" :disabled="event.id === selectedPrecedence.leadingEvent" /></el-select></el-form-item>
+                                    <el-form-item :label="ui('后序事件 FollowingEvent', 'Following event')"><el-select v-model="selectedPrecedence.followingEvent" filterable @change="initializePrecedence(selectedPrecedence)"><el-option v-for="event in current.events" :key="event.id" :label="event.name" :value="event.id" /></el-select></el-form-item>
                                     <el-form-item :label="ui('次序类型', 'Precedence type')">
                                         <el-radio-group :model-value="selectedPrecedence.isExact ?? false" @update:model-value="selectedPrecedence.isExact = $event === true">
                                             <el-radio :value="true">{{ ui('严格等于（=）', 'Exactly (=)') }}</el-radio>
@@ -130,8 +140,8 @@
                                 </template>
 
                                 <template v-else-if="selectedAnchor">
-                                    <el-form-item :label="ui('锚名称', 'Anchor name')"><el-input v-model="selectedAnchor.name" maxlength="100" /></el-form-item>
-                                    <el-form-item :label="ui('对应停留进路', 'Dwelling routes')"><el-select v-model="selectedAnchor.routeIDs" multiple filterable :disabled="!!selectedAnchor.dwellingActivityID" :placeholder="ui('选择锚所对应的停留进路（可多选）', 'Select dwelling routes for this anchor')"><el-option v-for="route in catalog.routes.filter(route => route.type === 'Dwelling')" :key="route.id" :label="routeName(route.id)" :value="route.id" /></el-select></el-form-item>
+                                    <el-form-item :label="ui('锚名称', 'Anchor name')"><el-input :model-value="selectedAnchor.name" maxlength="100" @update:model-value="changeAnchorName" /></el-form-item>
+                                    <el-form-item :label="ui('对应停留进路', 'Dwelling routes')"><el-select v-model="selectedAnchor.routeIDs" multiple filterable :disabled="!!selectedAnchor.dwellingActivityID" :placeholder="ui('选择锚所对应的停留进路（可多选）', 'Select dwelling routes for this anchor')"><el-option v-for="route in catalog.routes.filter(route => route.type.toLowerCase() === 'dwelling')" :key="route.id" :label="routeName(route.id)" :value="route.id" /></el-select></el-form-item>
                                     <p v-if="selectedAnchor.dwellingActivityID" class="process-field-help">{{ ui('此锚由停留活动管理，请在该活动中修改备选进路。', 'This anchor is managed by a dwelling activity. Edit its candidate routes in that activity.') }}</p>
 
                                     <div class="process-reference-box"><span>{{ ui('引用此锚的事件', 'Events using this anchor') }}</span><b>{{ anchorEventCount }}</b></div>
@@ -168,6 +178,40 @@
             </div>
         </template>
         <div v-else-if="!loading" class="process-empty"><h3>{{ hasScope ? ui('从一个作业模板开始', 'Create an operation template') : ui('请先选择车站方案', 'Select a station scheme') }}</h3><div v-if="hasScope"><ActionButton variant="icon-text" type="primary" :icon="DocumentCopy" :disabled="busy" @click="loadExample" :label="ui('查看测试案例', 'View example')" /><ActionButton variant="icon-text" :icon="Plus" :disabled="busy" @click="newTemplate" :label="ui('创建空白模板', 'Create blank template')" /></div></div>
+        <el-dialog v-model="feasibilityVisible" :title="ui('作业模板合法性检测', 'Template feasibility')" width="900px" style="max-width: calc(100vw - 32px)" append-to-body destroy-on-close>
+            <p class="process-field-help">{{ ui('检测当前草稿在所选参数集通用车种参数下是否存在可行编排，包含进路、锚、事件时间和资源互斥。检测范围为单个模板，不包含其他列车；活动持续时间上下限均需满足。', 'Checks the current draft using generic train-type parameters: routes, anchors, event times and resource conflicts. Covers one template, excluding other trains, and enforces both duration bounds.') }}</p>
+            <el-form label-position="top" size="small">
+                <el-form-item :label="ui('计算参数集', 'Calculation parameter set')">
+                    <el-select v-model="feasibilityParameterSetID" :loading="feasibilityLoading" :disabled="feasibilityLoading || feasibilityChecking" @change="feasibilityResult = null">
+                        <el-option v-for="item in feasibilityParameterSets" :key="item.id" :value="item.id" :label="item.name" />
+                    </el-select>
+                </el-form-item>
+            </el-form>
+            <p v-if="feasibilityChecking" role="status">{{ ui('正在后端检查进路组合与时间、资源约束…', 'Checking route combinations, timing and resources on the server…') }}</p>
+            <el-alert v-if="feasibilityError" :title="feasibilityError" type="error" show-icon :closable="false" />
+            <template v-if="feasibilityResult">
+                <el-alert :title="feasibilityResult.summary" :type="feasibilityResult.status === 'feasible' ? 'success' : feasibilityResult.status === 'infeasible' ? 'error' : 'warning'" show-icon :closable="false" />
+                <el-table v-if="feasibilityResult.issues.length" :data="feasibilityResult.issues" size="small" max-height="320" class="process-feasibility-table">
+                    <el-table-column :label="ui('类别', 'Category')" width="90"><template #default="{ row }">{{ feasibilityCategory(row.category) }}</template></el-table-column>
+                    <el-table-column prop="message" :label="ui('检测详情', 'Details')" min-width="360" />
+                    <el-table-column width="80"><template #default="{ row }"><el-button v-if="row.activityIDs.length || row.eventIDs.length" link type="primary" @click="locateFeasibilityIssue(row)">{{ ui('定位', 'Locate') }}</el-button></template></el-table-column>
+                </el-table>
+                <template v-if="feasibilityResult.status === 'feasible' && feasibilityResult.schedule.length">
+                    <p class="process-field-help">{{ ui('以下是一组可行的进路与时间安排（相对模板起点，单位：分钟）。', 'One feasible set of routes and times (minutes from the template origin).') }}</p>
+                    <el-table :data="feasibilityResult.schedule" size="small" max-height="320">
+                        <el-table-column prop="name" :label="ui('活动', 'Activity')" min-width="150" />
+                        <el-table-column prop="routeName" :label="ui('进路', 'Route')" min-width="200" />
+                        <el-table-column :label="ui('开始', 'Start')" width="90"><template #default="{ row }">{{ Number((row.startSeconds / 60).toFixed(4)) }}</template></el-table-column>
+                        <el-table-column :label="ui('结束', 'End')" width="90"><template #default="{ row }">{{ Number((row.endSeconds / 60).toFixed(4)) }}</template></el-table-column>
+                    </el-table>
+                </template>
+            </template>
+            <template #footer>
+                <ActionButton variant="text" @click="closeFeasibilityDialog" :label="ui('关闭', 'Close')" />
+                <ActionButton v-if="!feasibilityParameterSets.length" variant="text" :disabled="feasibilityLoading" @click="loadFeasibilityParameterSets" :label="ui('重新加载参数集', 'Reload parameter sets')" />
+                <ActionButton variant="text" type="primary" :loading="feasibilityChecking" :disabled="feasibilityLoading || feasibilityChecking || !feasibilityParameterSetID" @click="runFeasibilityCheck" :label="ui('开始检测', 'Run check')" />
+            </template>
+        </el-dialog>
         <el-dialog v-model="durationDialogVisible" :title="ui('更新最小持续时间', 'Update minimum duration')" width="480px" style="max-width: calc(100vw - 32px)" append-to-body destroy-on-close>
             <p class="process-duration-help">{{ ui('选择计算参数集，取当前活动备选进路中已配置的最小作业时间，并换算为分钟。未配置作业时间的进路将跳过。', 'Choose a parameter set to use the shortest configured operation time among this activity’s candidate routes, converted to minutes. Routes without an operation time are skipped.') }}</p>
             <el-form label-position="top" :disabled="durationLoading || durationApplying">
@@ -193,6 +237,7 @@ import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
 import ProcessDiagram from './ProcessDiagram.vue'
 import { processTypeColors as typeColors } from './processDiagram'
+import { inferPrecedenceIsExact, propagatePrecedenceAnchors, isActivityRouteFeasible } from '../operationProcessInference'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
@@ -200,8 +245,9 @@ import { useDeferredTabRefresh } from '../useDeferredTabRefresh'
 import { mergeProcessTemplateRefresh } from '../processTemplateRefresh'
 import { normalizeCalculationParameterSet, type CalculationParameterSet } from '../calculationParameterSets'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Edit, Refresh, CirclePlus, Check, Close, Connection, Delete, DocumentCopy, List, Location, Plus, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
-import { activityLabels, activityTypes, anchorConnectsNodes, api, createEmptyTemplate, createExampleTemplate, createDemoCatalog, deriveEventNodeLists, getPrecedenceEndCandidates, getPrecedenceStartCandidates, makeID, removeActivity, removeAnchor, removeEvent, renameActivity, syncDwellingAnchors, syncEventNodeLists, validateTemplate, type ActivityType, type PrecedenceEndpoint, type ProcessActivity, type ProcessCatalog, type ProcessEvent, type ProcessScope, type ProcessTemplate, type ProcessTranslate } from '../operationProcess'
+import { Edit, Refresh, CircleCheck, CirclePlus, Check, Close, Connection, Delete, DocumentCopy, List, Location, Plus, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
+import type { ProcessFeasibilityIssue, ProcessFeasibilityResult } from '../operationProcess'
+import { activityLabels, activityTypes, anchorConnectsNodes, api, createEmptyTemplate, createExampleTemplate, createDemoCatalog, deriveEventNodeLists, getPrecedenceEndCandidates, getPrecedenceStartCandidates, makeID, removeActivity, removeAnchor, removeEvent, renameActivity, renameAnchor, syncDwellingAnchors, syncEventNodeLists, validateTemplate, type ActivityType, type PrecedenceEndpoint, type ProcessActivity, type ProcessCatalog, type ProcessEvent, type ProcessPrecedence, type ProcessScope, type ProcessTemplate, type ProcessTranslate } from '../operationProcess'
 
 const inspectorWidth = ref(300)
 const objectListWidth = ref(360)
@@ -277,6 +323,15 @@ const saving = ref(false)
 const loadError = ref('')
 const conflictMessage = ref('')
 const busy = computed(() => loading.value || saving.value)
+const feasibilityVisible = ref(false)
+const feasibilityParameterSets = ref<CalculationParameterSet[]>([])
+const feasibilityParameterSetID = ref('')
+const feasibilityLoading = ref(false)
+const feasibilityChecking = ref(false)
+const feasibilityError = ref('')
+const feasibilityResult = ref<ProcessFeasibilityResult | null>(null)
+let feasibilityVersion = 0
+let feasibilityAbort: AbortController | null = null
 const durationDialogVisible = ref(false)
 const durationParameterSets = ref<CalculationParameterSet[]>([])
 const durationParameterSetID = ref('')
@@ -287,7 +342,7 @@ let durationRequestVersion = 0
 const connecting = ref(false)
 const precedenceSource = ref<PrecedenceEndpoint | null>(null)
 const precedenceTarget = ref<PrecedenceEndpoint | null>(null)
-const editingLocked = computed(() => busy.value || connecting.value || durationDialogVisible.value)
+const editingLocked = computed(() => busy.value || connecting.value || durationDialogVisible.value || feasibilityVisible.value)
 const precedenceCandidates = computed(() => current.value ? (precedenceSource.value
     ? getPrecedenceStartCandidates(current.value, precedenceSource.value.activityID)
     : getPrecedenceEndCandidates(current.value)) : [])
@@ -317,12 +372,18 @@ const eventNodeLists = computed(() => current.value ? deriveEventNodeLists(curre
 const selectedPrecedence = computed(() => selection.value?.kind === 'precedence' ? current.value?.precedences.find(item => item.id === selection.value?.id) : undefined)
 const selectedAnchor = computed(() => selection.value?.kind === 'anchor' ? current.value?.anchors.find(item => item.id === selection.value?.id) : undefined)
 const inspectorTitle = computed(() => ({ template: ui('模板信息', 'Template'), activity: ui('活动', 'Activity'), event: ui('事件', 'Event'), precedence: ui('次序', 'Precedence'), anchor: ui('锚', 'Anchor') })[selection.value?.kind || 'template'])
-const compatibleRoutes = computed(() => catalog.value.routes.filter(route => route.type.toLowerCase() === selectedActivity.value?.type.toLowerCase()))
-const availableRoutes = computed(() => compatibleRoutes.value.filter(route => selectedActivity.value?.routeList.includes(route.id)))
+const feasibleRouteIDs = computed(() => new Set(current.value && selectedActivity.value
+    ? catalog.value.routes.filter(route => isActivityRouteFeasible(current.value!, catalog.value, selectedActivity.value!, route.id)).map(route => route.id)
+    : []))
+const activityRouteOptions = computed(() => catalog.value.routes
+    .filter(route => route.type.toLowerCase() === selectedActivity.value?.type.toLowerCase())
+    .sort((left, right) => Number(feasibleRouteIDs.value.has(right.id)) - Number(feasibleRouteIDs.value.has(left.id))))
+const infeasibleSelectedRoutes = computed(() => selectedActivity.value?.routeList.filter(id => !feasibleRouteIDs.value.has(id)) || [])
+const availableRoutes = computed(() => activityRouteOptions.value.filter(route => selectedActivity.value?.routeList.includes(route.id)))
 function candidateNames(activity: ProcessActivity) {
     return activity.routeList.map(routeName)
 }
-const compatibleEventAnchors = computed(() => current.value?.anchors.filter(anchor => selectedEvent.value?.automaticAnchorIDs?.includes(anchor.id) || anchorFitsEvent(anchor.id, selectedEvent.value?.id || '')) || [])
+const compatibleEventAnchors = computed(() => current.value?.anchors || [])
 function routeAnchorBinding(routeID: string) { return current.value?.routeAnchors.find(item => item.routeID === routeID) }
 const anchorEventCount = computed(() => current.value?.events.filter(event => event.anchorList.includes(selectedAnchor.value?.id || '') || event.selectedAnchor === selectedAnchor.value?.id).length || 0)
 const listRows = computed<ListRow[]>(() => {
@@ -462,7 +523,7 @@ async function loadScope() {
 useDeferredTabRefresh({
     active: () => props.active,
     scope: () => scopeKey.value,
-    blocked: () => saving.value || connecting.value || durationDialogVisible.value,
+    blocked: () => saving.value || connecting.value || durationDialogVisible.value || feasibilityVisible.value,
     refresh: async isCurrent => {
         if (!hasScope.value || props.preview) return
         const epoch = ++requestEpoch, capturedKey = scopeKey.value, capturedScope = { ...scope.value }
@@ -494,6 +555,69 @@ function errorMessage(error: unknown, fallback: string) {
     const errors = value?.response?.data?.errors
     if (errors) return Array.isArray(errors) ? errors.join('；') : Object.values(errors).flat().join('；')
     return value?.response?.data?.message || value?.message || fallback
+}
+function closeFeasibilityDialog() {
+    feasibilityVersion++
+    feasibilityAbort?.abort()
+    feasibilityAbort = null
+    feasibilityVisible.value = false
+    feasibilityLoading.value = false
+    feasibilityChecking.value = false
+    feasibilityResult.value = null
+    feasibilityError.value = ''
+}
+async function openFeasibilityDialog() {
+    if (editingLocked.value || props.preview || !current.value || !hasScope.value) return
+    feasibilityParameterSets.value = []
+    feasibilityParameterSetID.value = ''
+    feasibilityResult.value = null
+    feasibilityError.value = ''
+    feasibilityVisible.value = true
+    await loadFeasibilityParameterSets()
+}
+async function loadFeasibilityParameterSets() {
+    if (!feasibilityVisible.value || feasibilityChecking.value) return
+    const version = ++feasibilityVersion, key = scopeKey.value
+    feasibilityLoading.value = true
+    feasibilityError.value = ''
+    try {
+        const response = await axios.get('/StationLayout/GetCalculationParameterSets', { params: { ...scope.value } })
+        if (version !== feasibilityVersion || key !== scopeKey.value || !feasibilityVisible.value) return
+        feasibilityParameterSets.value = response.data.map(normalizeCalculationParameterSet)
+        feasibilityParameterSetID.value = (feasibilityParameterSets.value.find(item => item.isDefault) || feasibilityParameterSets.value[0])?.id || ''
+        if (!feasibilityParameterSetID.value) feasibilityError.value = ui('当前车站方案没有计算参数集。', 'This station scheme has no parameter sets.')
+    } catch (error) {
+        if (version === feasibilityVersion) feasibilityError.value = errorMessage(error, ui('读取计算参数集失败，请重试。', 'Could not load parameter sets. Try again.'))
+    } finally { if (version === feasibilityVersion) feasibilityLoading.value = false }
+    if (version === feasibilityVersion && feasibilityParameterSetID.value) await runFeasibilityCheck()
+}
+async function runFeasibilityCheck() {
+    if (!feasibilityVisible.value || feasibilityLoading.value || feasibilityChecking.value || busy.value || props.preview || !current.value ||
+        !feasibilityParameterSets.value.some(item => item.id === feasibilityParameterSetID.value)) return
+    const version = ++feasibilityVersion, key = scopeKey.value, snapshot = JSON.stringify(current.value), parameterSetID = feasibilityParameterSetID.value
+    feasibilityAbort?.abort()
+    feasibilityAbort = new AbortController()
+    feasibilityChecking.value = true
+    feasibilityError.value = ''
+    feasibilityResult.value = null
+    const isCurrent = () => version === feasibilityVersion && key === scopeKey.value && feasibilityVisible.value &&
+        snapshot === JSON.stringify(current.value) && parameterSetID === feasibilityParameterSetID.value
+    try {
+        const result = await api.checkFeasibility(JSON.parse(snapshot), parameterSetID, feasibilityAbort.signal)
+        if (isCurrent()) feasibilityResult.value = result
+    } catch (error) {
+        if (isCurrent()) feasibilityError.value = errorMessage(error, ui('合法性检测失败，请重试。', 'Feasibility check failed. Try again.'))
+    } finally { if (version === feasibilityVersion) { feasibilityChecking.value = false; feasibilityAbort = null } }
+}
+function feasibilityCategory(category: ProcessFeasibilityIssue['category']) {
+    return { structure: ui('模板结构', 'Structure'), space: ui('空间', 'Space'), time: ui('时间', 'Time'), resource: ui('资源占用', 'Resources'), parameters: ui('计算参数', 'Parameters') }[category]
+}
+function locateFeasibilityIssue(issue: ProcessFeasibilityIssue) {
+    const activityID = issue.activityIDs.find(id => current.value?.activities.some(activity => activity.id === id))
+    const eventID = issue.eventIDs.find(id => current.value?.events.some(event => event.id === id))
+    closeFeasibilityDialog()
+    if (activityID) selectObject('activity', activityID)
+    else if (eventID) selectObject('event', eventID)
 }
 async function saveTemplate() {
     if (!current.value || editingLocked.value) return
@@ -583,6 +707,9 @@ function makeEvent(name: string): ProcessEvent { return { id: makeID('event'), n
 function changeActivityName(name: string) {
     if (current.value && selectedActivity.value && !busy.value) renameActivity(current.value, selectedActivity.value.id, name, translateProcess)
 }
+function changeAnchorName(name: string) {
+    if (selectedAnchor.value && !busy.value) renameAnchor(selectedAnchor.value, name)
+}
 function addActivity(type: ActivityType) {
     const model = current.value
     if (!model || busy.value) return
@@ -618,8 +745,15 @@ function activateEvent(eventID: string, activityID: string | null, side: EventSi
     if (!precedenceSource.value) { precedenceSource.value = endpoint; precedenceTarget.value = null; return }
     const item = { id: makeID('precedence'), leadingEvent: precedenceSource.value.eventID, followingEvent: endpoint.eventID, interval: 0, isExact: false }
     current.value.precedences.push(item)
+    initializePrecedence(item)
     cancelPrecedence()
     selectObject('precedence', item.id)
+}
+function initializePrecedence(item: ProcessPrecedence) {
+    if (!current.value) return
+    item.isExact = inferPrecedenceIsExact(current.value, item)
+    syncDwellingAnchors(current.value)
+    propagatePrecedenceAnchors(current.value, item)
 }
 function handleConnectionEscape(event: KeyboardEvent) { if (connecting.value && event.key === 'Escape') { event.preventDefault(); cancelPrecedence() } }
 function addAnchor() { if (!current.value || busy.value) return; const item = { id: makeID('anchor'), name: `${ui('进路锚', 'Route anchor')} ${current.value.anchors.length + 1}`, routeIDs: catalog.value.routes.filter(route => route.type === 'Dwelling').slice(0, 1).map(route => route.id) }; current.value.anchors.push(item); selectObject('anchor', item.id) }
@@ -634,7 +768,7 @@ function syncSelectedRoute() {
     const item = selectedActivity.value
     if (!item) return
     if (item.selectedRoute && !item.routeList.includes(item.selectedRoute)) item.selectedRoute = null
-    reconcileActivityEventNodes(item)
+    reconcileActivityEventNodes()
 }
 function syncSelectedAnchor() { const item = selectedEvent.value; if (item?.selectedAnchor && !item.anchorList.includes(item.selectedAnchor)) item.selectedAnchor = null }
 function anchorFitsEvent(anchorID: string, eventID: string) {
@@ -643,24 +777,16 @@ function anchorFitsEvent(anchorID: string, eventID: string) {
     const anchor = current.value?.anchors.find(item => item.id === anchorID)
     return anchorConnectsNodes(anchor, nodeIDs, catalog.value)
 }
-function reconcileActivityEventNodes(activity: ProcessActivity) {
+function reconcileActivityEventNodes() {
     const model = current.value
     if (!model) return
     syncEventNodeLists(model, catalog.value)
     syncDwellingAnchors(model)
-    let removed = false
-    for (const event of model.events.filter(item => item.id === activity.startEvent || item.id === activity.endEvent)) {
-        const anchors = event.anchorList.filter(id => event.automaticAnchorIDs?.includes(id) || anchorFitsEvent(id, event.id))
-        removed ||= anchors.length !== event.anchorList.length
-        event.anchorList = anchors
-        if (event.selectedAnchor && !anchors.includes(event.selectedAnchor)) event.selectedAnchor = null
-    }
-    if (removed) ElMessage.info(ui('已清理与更新后的备选节点不相连的事件锚。', 'Removed event anchors that do not connect to the updated candidate nodes.'))
 }
-function endpointAnchors(routeID: string, endpoint: 'startAnchor' | 'endAnchor') {
+function endpointAnchorFits(anchorID: string, routeID: string, endpoint: 'startAnchor' | 'endAnchor') {
     const route = catalog.value.routes.find(item => item.id === routeID)
     const nodeID = endpoint === 'startAnchor' ? route?.startNodeID : route?.endNodeID
-    return current.value?.anchors.filter(anchor => !nodeID || anchorConnectsNodes(anchor, [nodeID], catalog.value)) || []
+    return !!nodeID && anchorConnectsNodes(current.value?.anchors.find(anchor => anchor.id === anchorID), [nodeID], catalog.value)
 }
 function setRouteAnchor(routeID: string, endpoint: 'startAnchor' | 'endAnchor', value: string | undefined) {
     const model = current.value
@@ -701,6 +827,10 @@ function protectDrafts(event: BeforeUnloadEvent) {
 window.addEventListener('beforeunload', protectDrafts)
 window.addEventListener('keydown', handleConnectionEscape)
 watch(durationDialogVisible, value => { if (!value) closeDurationDialog() }, { flush: 'sync' })
+watch(feasibilityVisible, value => { if (!value) closeFeasibilityDialog() }, { flush: 'sync' })
+watch([scopeKey, () => JSON.stringify(current.value), () => props.active], () => {
+    if (feasibilityVisible.value) closeFeasibilityDialog()
+}, { flush: 'sync' })
 watch([scopeKey, () => current.value?.id, () => selection.value?.kind, () => selection.value?.id,
     () => JSON.stringify(selectedActivity.value?.routeList), () => props.active], () => {
     if (durationDialogVisible.value) closeDurationDialog()
@@ -709,7 +839,7 @@ watch([scopeKey, () => current.value?.id], cancelPrecedence)
 watch(busy, value => { if (value) cancelPrecedence() })
 watch([() => current.value?.activities.map(activity => `${activity.id}:${activity.startEvent}:${activity.endEvent}`).join('|'), () => current.value?.events.map(event => event.id).join('|')], () => { if (connecting.value) cancelPrecedence() })
 watch(() => current.value && JSON.stringify({
-    activities: current.value.activities.map(({ id, type, startEvent, endEvent, routeList }) => ({ id, type, startEvent, endEvent, routeList })),
+    activities: current.value.activities.map(({ id, name, type, startEvent, endEvent, routeList }) => ({ id, name, type, startEvent, endEvent, routeList })),
     events: current.value.events.map(({ id, anchorList, selectedAnchor, automaticAnchorIDs }) => ({ id, anchorList, selectedAnchor, automaticAnchorIDs })),
     anchors: current.value.anchors, precedences: current.value.precedences,
 }), () => { if (current.value) syncDwellingAnchors(current.value) }, { immediate: true })
@@ -719,10 +849,16 @@ function getReportSnapshot(caption = current.value?.name || '', namesOnly = fals
     return { model: clone(current.value), catalog: clone(catalog.value), figure: canvasRef.value?.exportReportFigure(caption, namesOnly) || null, zoom: zoom.value }
 }
 defineExpose({ getReportSnapshot, getReportViewState: () => ({ zoom: zoom.value }) })
-onBeforeUnmount(() => { requestEpoch++; closeDurationDialog(); cancelPrecedence(); endDrag(); window.removeEventListener('beforeunload', protectDrafts); window.removeEventListener('keydown', handleConnectionEscape) })
+onBeforeUnmount(() => { requestEpoch++; closeFeasibilityDialog(); closeDurationDialog(); cancelPrecedence(); endDrag(); window.removeEventListener('beforeunload', protectDrafts); window.removeEventListener('keydown', handleConnectionEscape) })
 </script>
 
 <style scoped>
+.process-feasibility-table { margin: 12px 0; }
+.process-route-option-name { font-weight: 400; }
+.process-route-feasible { font-weight: 700; }
+.process-option-warning, .process-choice-warning { color: var(--el-color-warning-dark-2); }
+.process-option-warning { font-size: 12px; }
+.process-choice-warning { margin: 0 0 12px; font-size: 12px; line-height: 1.6; }
 .process-editor { --process-blue: #3265db; display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; box-sizing: border-box; overflow: hidden; color: #24334c; background: #fff; padding: 0; min-width: 0; }
 .process-editor > :not(.process-workspace):not(.process-empty) { flex-shrink: 0; }
 .process-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }

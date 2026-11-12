@@ -477,6 +477,182 @@ test('an analysis queue save failure keeps dirty analysis settings from being re
     assert.equal(f.requests.filter(request => request.url.endsWith('/GetTrainOperationPlan')).length, before)
 })
 
+test('connecting process activities infers intervals, preserves manual overrides and never merges anchored ends', async t => {
+    const f = await processDurationFixture(t)
+    const model = f.state.current.value
+    const [arrival, dwelling] = model.activities
+    dwelling.type = 'Dwelling'; dwelling.routeList = ['D']
+    f.state.catalog.value.routes.push({ id: 'D', name: 'Track', type: 'Dwelling', startNodeID: 'N1', endNodeID: 'N2' })
+    await settle()
+    f.state.addPrecedence()
+    f.state.activateEvent(arrival.endEvent, arrival.id, 'end')
+    f.state.activateEvent(dwelling.startEvent, dwelling.id, 'start')
+    const link = model.precedences[0]
+    assert.equal(link.isExact, true)
+    const arrivalEnd = model.events.find(event => event.id === arrival.endEvent)
+    assert.deepEqual(arrivalEnd.anchorList, model.events.find(event => event.id === dwelling.startEvent).anchorList)
+    link.isExact = false; link.interval = 2; await settle()
+    assert.equal(link.isExact, false)
+    model.precedences = []; await settle()
+    model.anchors.push({ id: 'manual', name: 'Manual', routeIDs: ['D'] })
+    arrivalEnd.anchorList = ['manual']; await settle()
+    f.state.addPrecedence()
+    f.state.activateEvent(arrival.endEvent, arrival.id, 'end')
+    f.state.activateEvent(dwelling.startEvent, dwelling.id, 'start')
+    await settle()
+    assert.deepEqual(arrivalEnd.anchorList, ['manual'])
+    const control = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-select' && node.loc.source.includes('v-model="selectedPrecedence.followingEvent"'))
+    control().props['onUpdate:modelValue'](arrival.startEvent)
+    control().props.onChange(arrival.startEvent)
+    assert.equal(model.precedences[0].isExact, false)
+    assert.deepEqual(model.events.find(event => event.id === arrival.startEvent).anchorList, ['manual'])
+})
+
+test('route choices filter by type, put feasible routes first and preserve same-type incompatible selections', async t => {
+    const f = await processDurationFixture(t)
+    const model = f.state.current.value, activity = f.state.selectedActivity.value
+    f.state.catalog.value = { nodes: [], routes: [
+        { id: 'r2', name: 'Incompatible', type: 'Arrival', startNodeID: 'N3', endNodeID: 'N4' },
+        { id: 'r1', name: 'Compatible', type: 'Arrival', startNodeID: 'N1', endNodeID: 'N2' },
+        { id: 'r3', name: 'Also compatible', type: 'Arrival', startNodeID: 'N2', endNodeID: 'N1' },
+        { id: 'r4', name: 'Departure', type: 'Departure', startNodeID: 'N2', endNodeID: 'N4' },
+        { id: 'D', name: 'Track', type: 'Dwelling', startNodeID: 'N1', endNodeID: 'N2' },
+    ] }
+    model.anchors = [{ id: 'a', name: 'Anchor', routeIDs: ['D'] }]
+    const start = model.events.find(event => event.id === activity.startEvent)
+    start.anchorList = ['a']
+    assert.ok(f.state.feasibleRouteIDs.value.has('r1'))
+    assert.ok(!f.state.feasibleRouteIDs.value.has('r2'))
+    assert.deepEqual(f.state.activityRouteOptions.value.map(route => route.id), ['r1', 'r3', 'r2'])
+    assert.deepEqual(f.state.catalog.value.routes.map(route => route.id), ['r2', 'r1', 'r3', 'r4', 'D'])
+    start.anchorList = []
+    assert.deepEqual(f.state.activityRouteOptions.value.map(route => route.id), ['r2', 'r1', 'r3'])
+    start.anchorList = ['a']
+    assert.deepEqual(f.state.activityRouteOptions.value.map(route => route.id), ['r1', 'r3', 'r2'])
+    const picker = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-select' && node.loc.source.includes('v-model="selectedActivity.routeList"'))
+    picker().props['onUpdate:modelValue'](['r2']); picker().props.onChange(['r2'])
+    assert.deepEqual(start.anchorList, ['a'])
+    assert.deepEqual(f.state.infeasibleSelectedRoutes.value, ['r2'])
+    f.state.changeActivityType('Arrival')
+    assert.deepEqual(activity.routeList, ['r2'])
+    f.state.setRouteAnchor('r2', 'startAnchor', 'a')
+    await f.state.saveTemplate()
+    const saved = f.requests.findLast(request => request.url.endsWith('/UpdateTemplate')).config
+    assert.deepEqual(saved.activities[0].routeList, ['r2'])
+    assert.deepEqual(saved.events.find(event => event.id === start.id).anchorList, ['a'])
+    assert.equal(saved.routeAnchors.find(binding => binding.routeID === 'r2').startAnchor, 'a')
+    f.state.changeActivityType('Departure')
+    assert.deepEqual(f.state.activityRouteOptions.value.map(route => route.id), ['r4'])
+    assert.deepEqual(f.state.selectedActivity.value.routeList, [])
+    assert.equal(f.state.selectedActivity.value.selectedRoute, null)
+    f.state.catalog.value.routes.push({ id: 'D2', name: 'Another track', type: 'Dwelling', startNodeID: 'N3', endNodeID: 'N4' })
+    f.state.changeActivityType('Dwelling')
+    picker().props['onUpdate:modelValue'](['D']); picker().props.onChange(['D'])
+    assert.deepEqual(f.state.current.value.anchors.find(anchor => anchor.dwellingActivityID === activity.id).routeIDs, ['D'])
+    assert.deepEqual(f.state.activityRouteOptions.value.map(route => route.id), ['D', 'D2'])
+    assert.ok(f.state.feasibleRouteIDs.value.has('D2'), 'unselected dwelling routes are not constrained by the anchor they will define')
+    picker().props['onUpdate:modelValue'](['D2']); picker().props.onChange(['D2'])
+    assert.deepEqual(f.state.infeasibleSelectedRoutes.value, [])
+    assert.deepEqual(f.state.current.value.anchors.find(anchor => anchor.dwellingActivityID === activity.id).routeIDs, ['D2'])
+})
+
+test('feasibility button checks the unsaved draft on the backend and locates reported conflicts', async t => {
+    const f = await processDurationFixture(t)
+    f.state.current.value.name = 'Unsaved draft'
+    await settle()
+    const before = JSON.stringify(f.state.current.value)
+    const issue = { category: 'resource', severity: 'error', message: 'Release requires 180 seconds', activityIDs: ['other'], eventIDs: [], routeIDs: ['r2'], cellIDs: ['YQ'] }
+    f.intercept((method, url, config) => url.endsWith('/CheckFeasibility') ? Promise.resolve({ data: {
+        status: 'infeasible', summary: 'Conflicting resource clearance', issues: [issue], schedule: [],
+        calculationParameterSetID: config.calculationParameterSetID, calculationParameterSetName: 'Default', elapsedMilliseconds: 5, checkedCombinations: 1,
+    } }) : undefined)
+    const button = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ActionButton' && node.loc.source.includes('@click="openFeasibilityDialog"'))
+    assert.equal(button().props.disabled, false)
+    await button().props.onClick()
+    assert.equal(f.state.feasibilityResult.value.status, 'infeasible')
+    const request = f.requests.find(request => request.url.endsWith('/CheckFeasibility'))
+    assert.equal(request.method, 'post')
+    assert.equal(request.config.template.name, 'Unsaved draft')
+    assert.equal(request.config.calculationParameterSetID, 'default')
+    assert.equal(JSON.stringify(f.state.current.value), before)
+    assert.equal(f.requests.some(request => /CreateTemplate|UpdateTemplate/.test(request.url)), false)
+    const alert = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-alert' && node.loc.source.includes(':title="feasibilityResult.summary"'))
+    assert.equal(alert().props.type, 'error')
+    f.state.feasibilityResult.value.status = 'unknown'
+    assert.equal(alert().props.type, 'warning')
+    f.state.feasibilityResult.value.status = 'feasible'
+    assert.equal(alert().props.type, 'success')
+    f.state.locateFeasibilityIssue(issue)
+    assert.equal(f.state.feasibilityVisible.value, false)
+    assert.equal(f.state.selectedActivity.value.id, 'other')
+})
+
+test('cancelled and stale feasibility responses cannot replace current draft results', async t => {
+    const f = await processDurationFixture(t)
+    const first = defer(), second = defer()
+    let calls = 0
+    f.intercept((method, url) => url.endsWith('/CheckFeasibility') ? (++calls === 1 ? first.promise : second.promise) : undefined)
+    const pending = f.state.openFeasibilityDialog()
+    await settle()
+    assert.equal(f.state.feasibilityChecking.value, true)
+    f.state.closeFeasibilityDialog()
+    const next = f.state.openFeasibilityDialog()
+    await settle()
+    second.resolve({ data: { status: 'unknown', summary: 'Missing parameters', issues: [], schedule: [] } })
+    await next
+    first.resolve({ data: { status: 'feasible', summary: 'Obsolete', issues: [], schedule: [] } })
+    await pending
+    assert.equal(f.state.feasibilityResult.value.summary, 'Missing parameters')
+    f.state.current.value.activities[0].minDuration = 9
+    await settle()
+    assert.equal(f.state.feasibilityVisible.value, false)
+    assert.equal(f.state.feasibilityResult.value, null)
+})
+
+test('feasibility failures are shown without saving and the demo cannot invoke backend checking', async t => {
+    const f = await processDurationFixture(t)
+    f.intercept((method, url) => url.endsWith('/CheckFeasibility') ? Promise.reject(new Error('Backend unavailable')) : undefined)
+    await f.state.openFeasibilityDialog()
+    assert.equal(f.state.feasibilityChecking.value, false)
+    assert.match(f.state.feasibilityError.value, /Backend unavailable/)
+    assert.equal(f.state.feasibilityResult.value, null)
+    f.props.active = false
+    await settle()
+    assert.equal(f.state.feasibilityVisible.value, false)
+    f.props.preview = true
+    await settle()
+    const count = f.requests.length
+    await f.state.openFeasibilityDialog()
+    assert.equal(f.requests.length, count)
+})
+
+test('activity and anchor name inputs preserve automatic and customized names when saving', async t => {
+    const f = await processDurationFixture(t)
+    f.state.selectedActivity.value.type = 'Dwelling'
+    await settle()
+    const anchorID = f.state.current.value.anchors[0].id
+    const activityName = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-input' && node.loc.source.includes(':model-value="selectedActivity.name"'))
+    const anchorName = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-input' && node.loc.source.includes(':model-value="selectedAnchor.name"'))
+    activityName().props['onUpdate:modelValue']('技术停留')
+    await settle()
+    assert.equal(f.state.current.value.anchors[0].name, '技术停留锚')
+    await f.state.saveTemplate()
+    assert.equal(f.state.current.value.anchors[0].nameCustomized, false)
+    f.state.selectObject('anchor', anchorID)
+    anchorName().props['onUpdate:modelValue']('固定锚名称')
+    await settle()
+    assert.equal(f.state.selectedAnchor.value.name, '固定锚名称')
+    await f.state.saveTemplate()
+    f.state.selectObject('activity', 'activity')
+    activityName().props['onUpdate:modelValue']('装卸停留')
+    await settle()
+    await f.state.saveTemplate()
+    const saved = f.requests.findLast(request => request.url.endsWith('/UpdateTemplate')).config
+    assert.equal(saved.anchors[0].name, '固定锚名称')
+    assert.equal(saved.anchors[0].nameCustomized, true)
+    assert.equal(saved.activities[0].name, '装卸停留')
+})
+
 async function processDurationFixture(t, values = {}) {
     const activity = (id, routeList) => ({ id, name: id, type: 'Arrival', minDuration: 5, maxDuration: 15,
         startEvent: `${id}-start`, endEvent: `${id}-end`, routeList, selectedRoute: routeList.at(-1), x: 85, y: 140 })
