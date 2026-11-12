@@ -205,6 +205,7 @@ public sealed class CapacitySolveJobService
                 out connectionId, out var agent, out resources, out var error, RequiredModelVersion(record.Request))) return (null, error);
             job.RequiresAcknowledgement = true; job.AcceptedAt = null;
             job.StartedAt = null; job.CompletedAt = null; job.Error = null; job.Progress = 0;
+            job.FinalLogSequence = null;
             job.Warnings = new();
             job.Status = "queued"; job.AgentName = agent?.Name ?? job.AgentId;
             job.ProgressMessage = "任务已下发，等待 CapacityAgent 确认接收";
@@ -459,6 +460,7 @@ public sealed class CapacitySolveJobService
         var job = Clone(record.Job);
         var candidate = record.WithJob(job);
         job.CompletedAt = DateTimeOffset.UtcNow;
+        job.FinalLogSequence = completion.FinalLogSequence is >= 0 ? completion.FinalLogSequence : null;
         job.AcceptedAt ??= job.CompletedAt;
         job.StartedAt ??= job.CompletedAt;
         var missingResult = completion.Result?.ValueKind is null or JsonValueKind.Null or JsonValueKind.Undefined;
@@ -632,18 +634,29 @@ public sealed class CapacitySolveJobService
         {
             if (!IsCurrentExecution(record, batch.JobId)) return null;
             CheckAgentConnection(record, connectionId);
-            if (batch.Entries == null || batch.Entries.Count > 8 || batch.Entries.Any(entry => entry == null || entry.Sequence < 1 || entry.Text == null || entry.Text.Length > 768))
+            if (batch.Entries == null || batch.Entries.Count > CapacitySolveLogBatch.MaxEntries || batch.Entries.Any(entry => entry == null || entry.Sequence < 1 || entry.Text == null || entry.Text.Length > 768)
+                || batch.Entries.Sum(entry => entry.Text.Length) > CapacitySolveLogBatch.MaxTextLength)
                 throw new HubException("求解日志批次无效。");
             return _store.AppendLogs(record.Job.JobId, batch.Entries);
         }
     }
 
-    public CapacitySolveLogPage GetLogs(string jobId, long after = 0, int limit = 500) => _store.GetLogs(jobId, after, limit);
+    public CapacitySolveLogPage GetLogs(string jobId, long after = 0, int limit = 1000)
+    {
+        if (!_jobs.TryGetValue(jobId, out var record)) return new();
+        lock (record)
+        {
+            var page = _store.GetLogs(jobId, after, limit);
+            page.IsComplete = (record.Job.Status == "draft" || IsTerminal(record.Job.Status)) && !page.HasMore &&
+                (record.Job.FinalLogSequence is not long final || page.NextSequence >= final);
+            return page;
+        }
+    }
 
-    public CapacitySolveJob? Get(string jobId)
+    public CapacitySolveJob? Get(string jobId, bool includeResult = true)
     {
         if (!_jobs.TryGetValue(jobId, out var record)) return null;
-        lock (record) return WithConnectionStatus(Clone(record.Job));
+        lock (record) return WithConnectionStatus(Clone(record.Job, includeResult));
     }
 
     public JsonElement? GetInput(string jobId) =>
@@ -695,6 +708,7 @@ public sealed class CapacitySolveJobService
     private static CapacitySolveJob Clone(CapacitySolveJob source, bool includeResult = true) => new()
     {
         JobId = source.JobId, Name = source.Name, CreatedAt = source.CreatedAt, Revision = source.Revision, AgentId = source.AgentId, AgentName = source.AgentName, ModelId = source.ModelId,
+        FinalLogSequence = source.FinalLogSequence,
         Settings = CapacitySolvePresetService.NormalizeSettings(source.Settings),
         RequiresAcknowledgement = source.RequiresAcknowledgement, AcceptedAt = source.AcceptedAt,
         RequestedBy = source.RequestedBy, Status = source.Status, Progress = source.Progress,

@@ -43,7 +43,11 @@ namespace SwitchYard.CapacitySolver
                 finally { CapacitySolverMemory.ReleaseUnusedMemory(); }
             }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
-            await reportProgress(100, result.HasSolution ? "逐列加车完成，求解结果已生成" : $"逐列加车未完成（{result.Status}）");
+            var summary = result.HasSolution
+                ? $"逐列加车完成，已加入 {result.TrainCount}/{problem.Trains.Count} 列车"
+                : $"逐列加车未完成（{result.Status}）";
+            if (result.Warnings.Count > 0) summary += $"，已跳过 {result.Warnings.Count} 列不可行列车，详见结果提示";
+            await reportProgress(100, summary);
             return result;
         }
 
@@ -705,11 +709,14 @@ namespace SwitchYard.CapacitySolver
             var horizon = GetTimeHorizon(problem);
             var trains = problem.Trains.OrderBy(FirstEventStart).ThenBy(train => train.Index).ToArray();
             var fixedChoices = new FixedChoices();
+            var acceptedTrains = new List<CapacityTrain>();
+            var warnings = new List<string>();
+            StationCapacitySolveResult? result = null;
             var stopwatch = Stopwatch.StartNew();
             var timeLimitMilliseconds = Math.Clamp(problem.Settings.TimeLimitSeconds, 1, 86_400) * 1000L;
             var resources = executionContext.Resources;
             executionContext.Log?.Invoke($"GapTolerance = {executionContext.GapTolerance.ToString("R", CultureInfo.InvariantCulture)}");
-            reportProgress(5, $"按首事件时刻排序完成，共 {trains.Length} 列车").GetAwaiter().GetResult();
+            reportProgress(0, $"按首事件时刻排序完成，已处理 0/{trains.Length} 列车").GetAwaiter().GetResult();
 
             // 空计划也建一个空模型，保持后端、间隙校验和结果协议的一致性。
             for (var index = 0; index < Math.Max(1, trains.Length); index++)
@@ -726,9 +733,10 @@ namespace SwitchYard.CapacitySolver
                         Log.Warning("SCIP 未接受每任务内存上限参数：{MemoryLimitMb} MB", memoryLimitMb);
                 }
 
-                var round = new RoundProblem(trains.Take(index + 1).ToArray(), horizon, fixedChoices, problem.Settings);
+                // 仅将成功加入的列车带入下一轮，跳过的列车不参与后续约束。
+                var round = new RoundProblem(acceptedTrains.Concat(trains.Skip(index).Take(1)).ToArray(), horizon, fixedChoices, problem.Settings);
                 var label = trains.Length == 0 ? "空计划" : $"第 {index + 1}/{trains.Length} 列：{trains[index].Id}";
-                reportProgress(5 + 90 * index / Math.Max(1, trains.Length), $"逐列加车，正在建模，{label}").GetAwaiter().GetResult();
+                reportProgress(100 * index / Math.Max(1, trains.Length), $"逐列加车，已处理 {index}/{trains.Length} 列车，正在建模，{label}").GetAwaiter().GetResult();
                 cancellationToken.ThrowIfCancellationRequested();
                 var variables = BuildVariables(round, solver);
                 BuildObj(solver, variables);
@@ -749,32 +757,49 @@ namespace SwitchYard.CapacitySolver
                 cancellationToken.ThrowIfCancellationRequested();
                 if (status is not (Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE))
                 {
-                    // 不能把已加入的部分计划冒充全部列车的可行解，也不回退已有离散选择。
                     var failure = ParseSolution(round, solver, variables, status, stopwatch.Elapsed.TotalSeconds);
+                    if (status == Solver.ResultStatus.INFEASIBLE && trains.Length > 0)
+                    {
+                        var warning = $"列车 {trains[index].Id} 在保留已加入列车离散选择的条件下不可行，已跳过；返回结果不包含该列车。";
+                        warnings.Add(warning);
+                        executionContext.Log?.Invoke(warning);
+                        failure.TrainCount = acceptedTrains.Count;
+                        result ??= failure; // 全部不可行时保留无解状态，不把空集当成可行计划。
+                        if (index + 1 < trains.Length)
+                            reportProgress(100 * (index + 1) / trains.Length, $"{label} 不可行，已跳过，已处理 {index + 1}/{trains.Length} 列车").GetAwaiter().GetResult();
+                        continue;
+                    }
+                    // 超时或后端异常不等于不可行，仍按原有失败协议返回。
                     failure.TrainCount = trains.Length;
-                    executionContext.Log?.Invoke($"逐列加车停止，{label} 未获得可行解（{failure.Status}），此前已加入 {index} 列");
+                    failure.Warnings.AddRange(warnings);
+                    executionContext.Log?.Invoke($"逐列加车停止，{label} 未获得可行解（{failure.Status}），此前已加入 {acceptedTrains.Count} 列");
                     return failure;
                 }
 
-                if (index + 1 >= trains.Length)
+                // 每轮保存独立的结果快照，末尾列车被跳过时仍可返回上一轮的可行计划。
+                result = ParseSolution(round, solver, variables, status, stopwatch.Elapsed.TotalSeconds);
+                if (trains.Length > 1)
                 {
-                    var result = ParseSolution(round, solver, variables, status, stopwatch.Elapsed.TotalSeconds);
-                    if (trains.Length > 1)
-                    {
-                        // 最后一轮只对已固定的选择最优，不能宣称原始完整 MIP 全局最优。
-                        result.Status = "feasible";
-                        result.BestBound = variables.EventTimes.Values.Sum(variable => variable.Lb());
-                        result.MipGap = Math.Abs(result.ObjectiveValue) < 1e-9 ? 0
-                            : Math.Max(0, (result.ObjectiveValue - result.BestBound) / Math.Abs(result.ObjectiveValue));
-                    }
-                    cancellationToken.ThrowIfCancellationRequested();
-                    return result;
+                    // 只对保留的列车和已固定的选择可行，不能宣称原始完整 MIP 全局最优。
+                    result.Status = "feasible";
+                    result.BestBound = variables.EventTimes.Values.Sum(variable => variable.Lb());
+                    result.MipGap = Math.Abs(result.ObjectiveValue) < 1e-9 ? 0
+                        : Math.Max(0, (result.ObjectiveValue - result.BestBound) / Math.Abs(result.ObjectiveValue));
                 }
 
-                fixedChoices.Capture(round, variables);
-                reportProgress(5 + 90 * (index + 1) / trains.Length, $"{label} 加入成功，已保留选中的候选项和活动顺序").GetAwaiter().GetResult();
+                if (trains.Length > 0) acceptedTrains.Add(trains[index]);
+                if (index + 1 < trains.Length)
+                {
+                    fixedChoices.Capture(round, variables);
+                    reportProgress(100 * (index + 1) / trains.Length, $"{label} 加入成功，已处理 {index + 1}/{trains.Length} 列车，已保留选中的候选项和活动顺序").GetAwaiter().GetResult();
+                }
             }
-            throw new InvalidOperationException("逐列加车未生成结果。");
+            cancellationToken.ThrowIfCancellationRequested();
+            if (result is null) throw new InvalidOperationException("逐列加车未生成结果。");
+            result.Warnings.AddRange(warnings);
+            result.SolveTimeSeconds = stopwatch.Elapsed.TotalSeconds;
+            result.CompletedAt = DateTimeOffset.UtcNow;
+            return result;
         }
 
         /// <summary>按输入中第一个事件的原始时刻排序，同刻保持输入顺序；旧输入从关联活动恢复参考时刻。</summary>

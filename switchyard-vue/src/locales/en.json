@@ -1470,6 +1470,7 @@
         "logs": {
             "title": "Solver logs",
             "live": "Live logs",
+            "syncing": "Syncing logs",
             "history": "Log history",
             "follow": "Follow latest",
             "refresh": "Refresh logs",
@@ -1481,6 +1482,8 @@
         },
         "progress": {
             "estimate": "Estimated progress",
+            "trainCount": "Train progress",
+            "trainCountHint": "Completed trains / total trains. Skipped infeasible trains count as processed; see result warnings for details.",
             "budget": "{elapsed}s elapsed / {limit}s limit",
             "estimateHint": "Estimated as elapsed solve time / time limit. Reaching the limit or completing early shows 100%; the task status indicates completion."
         },
@@ -1618,6 +1621,12 @@
             "cancel": "Cancel task",
             "retry": "Solve again",
             "delete": "Delete record",
+            "selectAllPage": "Select this page",
+            "selectTask": "Select task {name}",
+            "deleteSelected": "Delete selected ({count})",
+            "deleteSelectedConfirm": "Delete the {count} selected tasks, their inputs and results? Generated operation plans will be kept.",
+            "deleteSelectedSuccess": "Deleted {count} tasks",
+            "deleteSelectedPartial": "Deleted {deleted} tasks; {failed} failed and remain selected.",
             "actions": "Actions",
             "deleteActiveHint": "Cancel the task and wait for the agent to confirm it has stopped before deleting the record.",
             "cancelConfirm": "Cancel task {id}? Its computation cannot be resumed.",

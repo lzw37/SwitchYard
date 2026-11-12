@@ -10,6 +10,7 @@ from .complex_solver import build_model, parse_solution, value
 from .config import normalize_solver_backend
 from .domain import CapacityProblem, Train
 from .process import finite
+from .storage import utc_now
 
 MODEL_ID = "station-capacity-train-by-train-v1"
 
@@ -97,13 +98,16 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
     # Python's stable sort preserves the input order when first-event times tie.
     trains = sorted(problem.trains, key=first_event_start)
     choices = FixedChoices()
+    accepted = []
+    warnings = []
+    result = None
     started = time.monotonic()
     budget = max(1, min(problem.settings["timeLimitSeconds"], 86400))
     resources = resources or {}
     threads = min(max(1, min(problem.settings["threadCount"], 128)),
                   max(1, min(resources.get("cpuCoreCount", 1), 128)))
     log(f"GapTolerance = {gap_tolerance:g}")
-    progress(5, f"按首事件时刻排序完成，共 {len(trains)} 列车")
+    progress(0, f"按首事件时刻排序完成，已处理 0/{len(trains)} 列车")
 
     for index in range(max(1, len(trains))):
         solver = pywraplp.Solver.CreateSolver("SAT" if backend == "CP-SAT" else backend)
@@ -123,9 +127,9 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
             if not solver.SetSolverSpecificParametersAsString(f"limits/memory = {memory_mb}"):
                 log(f"SCIP 未接受每任务内存上限参数：{memory_mb} MB")
 
-        prefix = trains[:index + 1]
+        prefix = accepted + trains[index:index + 1]
         label = "空计划" if not trains else f"第 {index + 1}/{len(trains)} 列：{trains[index].input['id']}"
-        progress(5 + 90 * index // max(1, len(trains)), f"逐列加车，正在建模，{label}")
+        progress(100 * index // max(1, len(trains)), f"逐列加车，已处理 {index}/{len(trains)} 列车，正在建模，{label}")
         model = choices.build_round(problem, solver, prefix)
         remaining_ms = budget * 1000 - int((time.monotonic() - started) * 1000)
         status = pywraplp.Solver.NOT_SOLVED
@@ -135,22 +139,46 @@ def solve(source: dict | CapacityProblem, resources: dict | None = None,
                 f"自由顺序 {len(model.orders)}，已定顺序 {len(model.fixed_orders)}")
             status = solver.Solve(parameters)
         if status not in (pywraplp.Solver.OPTIMAL, pywraplp.Solver.FEASIBLE):
-            result = parse_solution(problem, solver, model, status, time.monotonic() - started, model_id=MODEL_ID)
-            result["trainCount"] = len(trains)
-            log(f"逐列加车停止，{label} 未获得可行解（{result['status']}），此前已加入 {index} 列")
-            progress(100, f"逐列加车未完成（{result['status']}）")
-            return result
-        if index + 1 >= len(trains):
+            failure = parse_solution(problem, solver, model, status, time.monotonic() - started, model_id=MODEL_ID)
+            if status == pywraplp.Solver.INFEASIBLE and trains:
+                warning = f"列车 {trains[index].input['id']} 在保留已加入列车离散选择的条件下不可行，已跳过；返回结果不包含该列车。"
+                warnings.append(warning)
+                log(warning)
+                failure["trainCount"] = len(accepted)
+                if result is None:
+                    result = failure
+                if index + 1 < len(trains):
+                    progress(100 * (index + 1) // len(trains), f"{label} 不可行，已跳过，已处理 {index + 1}/{len(trains)} 列车")
+            else:
+                # A time limit or backend error does not establish infeasibility.
+                failure["trainCount"] = len(trains)
+                failure["warnings"] = warnings
+                log(f"逐列加车停止，{label} 未获得可行解（{failure['status']}），此前已加入 {len(accepted)} 列")
+                progress(100, f"逐列加车未完成（{failure['status']}）")
+                return failure
+        else:
+            # Keep a detached snapshot in case the final train is skipped.
             result = parse_solution(problem, solver, model, status, time.monotonic() - started, model_id=MODEL_ID)
             if len(trains) > 1:
                 result["status"] = "feasible"
                 result["bestBound"] = sum(variable.lb() for variable in model.events.values())
                 objective = result["objectiveValue"]
                 result["mipGap"] = 0 if abs(objective) < 1e-9 else max(0, (objective - result["bestBound"]) / abs(objective))
-            progress(100, "逐列加车完成，求解结果已生成")
-            return result
-        choices.capture(problem, prefix, model)
-        progress(5 + 90 * (index + 1) // len(trains), f"{label} 加入成功，已保留选中的候选项和活动顺序")
+            if trains:
+                accepted.append(trains[index])
+            if index + 1 < len(trains):
+                choices.capture(problem, prefix, model)
+                progress(100 * (index + 1) // len(trains), f"{label} 加入成功，已处理 {index + 1}/{len(trains)} 列车，已保留选中的候选项和活动顺序")
         # Drop the completed native model before constructing the next round.
         del model, solver, parameters
-    raise RuntimeError("逐列加车未生成结果。")
+    if result is None:
+        raise RuntimeError("逐列加车未生成结果。")
+    result["warnings"] = warnings
+    result["solveTimeSeconds"] = time.monotonic() - started
+    result["completedAt"] = utc_now()
+    summary = (f"逐列加车完成，已加入 {result['trainCount']}/{len(trains)} 列车" if result["hasSolution"]
+               else f"逐列加车未完成（{result['status']}）")
+    if warnings:
+        summary += f"，已跳过 {len(warnings)} 列不可行列车，详见结果提示"
+    progress(100, summary)
+    return result

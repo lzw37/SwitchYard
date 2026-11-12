@@ -346,7 +346,7 @@ public sealed class CapacityAgentsController : ControllerBase
 
     [Authorize]
     [HttpGet("jobs/{jobId}/logs")]
-    public IActionResult GetJobLogs(string jobId, [FromQuery] long after = 0, [FromQuery] int limit = 500)
+    public IActionResult GetJobLogs(string jobId, [FromQuery] long after = 0, [FromQuery] int limit = 1000)
     {
         var access = CheckJobAccess(jobId);
         return access ?? Ok(_jobs.GetLogs(jobId, after, limit));
@@ -354,7 +354,7 @@ public sealed class CapacityAgentsController : ControllerBase
 
     private IActionResult? CheckJobAccess(string jobId)
     {
-        var job = _jobs.Get(jobId);
+        var job = _jobs.Get(jobId, includeResult: false);
         if (job == null) return NotFound();
         return !IsAdmin() && !string.Equals(job.RequestedBy, User.Identity?.Name, StringComparison.Ordinal) ? Forbid() : null;
     }

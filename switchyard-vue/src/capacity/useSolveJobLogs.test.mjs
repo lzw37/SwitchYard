@@ -49,17 +49,63 @@ test('switching instances and disposal cannot leak old task data or errors', asy
     assert.equal(f.logs.error.value, '')
     f.stop(); f.requests[1].resolve(page([1])); await flush(); assert.deepEqual(f.logs.entries.value, [])
 })
-test('long histories load in bounded batches without dropping remaining pages', async t => {
+test('long histories continue beyond eight pages without waiting for the next poll', async t => {
     const scope = effectScope(); t.after(() => scope.stop())
     const cursors = []
     const logs = scope.run(() => useSolveJobLogs({ jobId: () => 'A', instanceId: () => 'I', enabled: () => true,
         loadPage: async (_id, after) => { cursors.push(after); return page([after + 1], after < 9) }, errorMessage: () => 'failed' }))
     for (let i = 0; i < 20; i++) await flush()
-    assert.equal(cursors.length, 8); assert.equal(logs.hasMore.value, true)
-    await logs.refresh(); assert.equal(logs.entries.value.length, 10); assert.equal(logs.hasMore.value, false)
+    assert.equal(cursors.length, 10); assert.equal(logs.entries.value.length, 10); assert.equal(logs.hasMore.value, false)
+})
+
+test('closing and reopening the log tab retains history and resumes from its cursor', async t => {
+    const f = fixture(); t.after(f.stop)
+    f.requests[0].resolve(page([1, 2])); await flush()
+    f.enabled.value = false
+    assert.deepEqual(f.logs.entries.value.map(entry => entry.sequence), [1, 2])
+    f.enabled.value = true
+    assert.equal(f.requests[1].after, 2)
+    f.requests[1].resolve(page([3])); await flush()
+    assert.deepEqual(f.logs.entries.value.map(entry => entry.sequence), [1, 2, 3])
+})
+
+test('completed results can still receive trailing logs until the final sequence is reached', async t => {
+    const f = fixture(); t.after(f.stop)
+    f.requests[0].resolve({ ...page([1]), isComplete: false }); await flush()
+    assert.equal(f.logs.complete.value, false)
+    const read = f.logs.refresh()
+    f.requests[1].resolve({ ...page([2]), isComplete: true }); await read
+    assert.equal(f.logs.complete.value, true)
+    assert.deepEqual(f.logs.entries.value.map(entry => entry.sequence), [1, 2])
+})
+
+test('a completion refresh requested during a running read is not lost', async t => {
+    const f = fixture(); t.after(f.stop)
+    await f.logs.refresh()
+    f.requests[0].resolve(page([1])); await flush()
+    await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(f.requests.length, 2)
+    assert.equal(f.requests[1].after, 1)
+    f.requests[1].resolve(page([2])); await flush()
 })
 test('an invalid nonadvancing page reports an error without looping forever', async t => {
     const f = fixture(); t.after(f.stop)
     f.requests[0].resolve(page([], true)); await flush()
     assert.equal(f.requests.length, 1); assert.equal(f.logs.error.value, 'log load failed')
+})
+
+test('a 100000-line backlog drains across scheduling turns without external polling', async t => {
+    const scope = effectScope(); t.after(() => scope.stop())
+    let requests = 0
+    const logs = scope.run(() => useSolveJobLogs({ jobId: () => 'bulk', instanceId: () => 'I', enabled: () => true,
+        loadPage: async (_id, after) => {
+            requests++
+            return { ...page(Array.from({ length: 1000 }, (_, index) => after + index + 1), after < 99000), isComplete: after >= 99000 }
+        }, errorMessage: () => 'failed' }))
+    const deadline = Date.now() + 2000
+    while (!logs.complete.value && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5))
+    assert.equal(logs.entries.value.length, 100000)
+    assert.equal(requests, 100)
+    assert.equal(logs.complete.value, true)
+    assert.equal(logs.entries.value[99999].sequence, 100000)
 })

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Globalization;
+using Dapper;
 using SwitchYard.Capacity;
 
 namespace SwitchYard.Service.Services;
@@ -66,28 +67,39 @@ public sealed class CapacitySolveJobStore
     public long AppendLogs(string jobId, IReadOnlyList<CapacitySolveLogEntry> entries)
     {
         var db = Open();
-        var last = db.Query<long>("SELECT COALESCE(MAX(LogSequence), 0) FROM capacitysolvejoblog WHERE JobID=@jobId", new { jobId }).Single();
-        var pending = entries.Where(entry => entry.Sequence > last).ToList();
-        var expected = last;
-        foreach (var entry in pending)
-            if (entry.Sequence != ++expected) throw new InvalidOperationException("日志序号不连续，请从已确认的位置重传。");
-        if (pending.Count == 0) return last;
         db.BeginTransaction();
         try
         {
+            var last = db.Query<long>("SELECT COALESCE(MAX(LogSequence), 0) FROM capacitysolvejoblog WHERE JobID=@jobId", new { jobId }).Single();
+            var pending = entries.Where(entry => entry.Sequence > last).ToList();
+            var expected = last;
             foreach (var entry in pending)
-                db.ExecuteNonQuery("INSERT INTO capacitysolvejoblog (JobID, LogSequence, LoggedAt, Message) VALUES (@jobId, @sequence, @timestamp, @text)",
-                    new { jobId, sequence = entry.Sequence, timestamp = entry.Timestamp.ToString("O"), text = entry.Text });
+                if (entry.Sequence != ++expected) throw new InvalidOperationException("日志序号不连续，请从已确认的位置重传。");
+            // 每条语句最多 601 个参数，兼容 SQLite 的旧参数上限及 MySQL。
+            foreach (var chunk in pending.Chunk(200))
+            {
+                var parameters = new DynamicParameters(new { jobId });
+                var values = new List<string>();
+                for (var index = 0; index < chunk.Length; index++)
+                {
+                    var entry = chunk[index];
+                    values.Add($"(@jobId, @sequence{index}, @timestamp{index}, @text{index})");
+                    parameters.Add($"sequence{index}", entry.Sequence);
+                    parameters.Add($"timestamp{index}", entry.Timestamp.ToString("O"));
+                    parameters.Add($"text{index}", entry.Text);
+                }
+                db.ExecuteNonQuery("INSERT INTO capacitysolvejoblog (JobID, LogSequence, LoggedAt, Message) VALUES " + string.Join(",", values), parameters);
+            }
             db.Commit();
+            return expected;
         }
         catch { db.Rollback(); throw; }
-        return expected;
     }
 
     public CapacitySolveLogPage GetLogs(string jobId, long after, int limit)
     {
         after = Math.Max(0, after);
-        limit = Math.Clamp(limit, 1, 1000);
+        limit = Math.Clamp(limit, 1, 2000);
         var rows = Open().Query<LogRow>(@"SELECT LogSequence AS Sequence, LoggedAt AS Timestamp, Message AS Text FROM capacitysolvejoblog
             WHERE JobID=@jobId AND LogSequence>@after ORDER BY LogSequence LIMIT @count", new { jobId, after, count = limit + 1 }) ?? new();
         var entries = rows.Take(limit).Select(row => new CapacitySolveLogEntry { Sequence = row.Sequence, Timestamp = DateTimeOffset.Parse(row.Timestamp, CultureInfo.InvariantCulture), Text = row.Text }).ToList();

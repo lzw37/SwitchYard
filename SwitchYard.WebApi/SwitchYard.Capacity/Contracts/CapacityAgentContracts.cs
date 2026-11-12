@@ -153,6 +153,8 @@ public sealed class CapacitySolveLogEntry
 
 public sealed class CapacitySolveLogBatch
 {
+    public const int MaxEntries = 512;
+    public const int MaxTextLength = 128 * 1024;
     public string JobId { get; set; } = string.Empty;
     public List<CapacitySolveLogEntry> Entries { get; set; } = new();
 }
@@ -162,6 +164,7 @@ public sealed class CapacitySolveLogPage
     public List<CapacitySolveLogEntry> Entries { get; set; } = new();
     public long NextSequence { get; set; }
     public bool HasMore { get; set; }
+    public bool IsComplete { get; set; }
 }
 
 public sealed class CapacitySolveJobCompletion
@@ -169,12 +172,14 @@ public sealed class CapacitySolveJobCompletion
     public string JobId { get; set; } = string.Empty;
     public bool Success { get; set; }
     public bool Cancelled { get; set; }
+    public long? FinalLogSequence { get; set; }
     public string? Error { get; set; }
     public JsonElement? Result { get; set; }
 }
 
 public sealed class CapacitySolveJob
 {
+    public long? FinalLogSequence { get; set; }
     public bool RequiresAcknowledgement { get; set; }
     public DateTimeOffset? AcceptedAt { get; set; }
     public bool? AgentConnected { get; set; }

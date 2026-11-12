@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
@@ -400,43 +401,63 @@ internal sealed class CapacityAgentClient
         {
             while (!token.IsCancellationRequested)
             {
-                await FlushLogsAsync();
                 await FlushCompletionsAsync();
-                await Task.Delay(250, token);
+                var backlog = await FlushLogsAsync();
+                await Task.Delay(backlog ? 1 : 50, token);
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    private async Task FlushLogsAsync()
+    private async Task<bool> FlushLogsAsync()
     {
-        if (!await _logLock.WaitAsync(0)) return;
+        if (!await _logLock.WaitAsync(0)) return false;
         try
         {
             var connection = Volatile.Read(ref _registeredConnection);
-            if (connection?.State != HubConnectionState.Connected) return;
-            foreach (var jobId in _logOutbox.JobIds)
-                for (var batchNumber = 0; batchNumber < 32; batchNumber++)
+            if (connection?.State != HubConnectionState.Connected) return false;
+            var timer = Stopwatch.StartNew();
+            // 每轮各任务发送一批，积压时连续补传；定期让出执行权以便回传结果。
+            for (var round = 0; round < 32; round++)
+            {
+                var sent = false;
+                foreach (var jobId in _logOutbox.JobIds)
                 {
                     var batch = _logOutbox.ReadBatch(jobId);
-                    if (batch.Entries.Count == 0) break;
+                    if (batch.Entries.Count == 0) { ForgetDeliveredLogs(jobId); continue; }
                     try
                     {
                         var acknowledged = await InvokeAsync<long?>(connection, "AppendLogs", batch);
                         if (acknowledged == null) { _logOutbox.Forget(jobId); break; }
                         _logOutbox.Acknowledge(jobId, acknowledged.Value);
+                        sent = true;
+                        ForgetDeliveredLogs(jobId);
                     }
-                    catch (OperationCanceledException) when (_shutdownToken.IsCancellationRequested) { return; }
+                    catch (OperationCanceledException) when (_shutdownToken.IsCancellationRequested) { return false; }
                     catch (Exception exception)
                     {
                         Logger.Warning(exception, "任务 {JobId} 日志尚未确认，保留队列等待重传", jobId);
                         if (exception is TimeoutException || connection.State != HubConnectionState.Connected)
                             RequestReconnect(connection, exception, "日志回传");
-                        return;
+                        return false;
                     }
                 }
+                if (!sent || timer.ElapsedMilliseconds >= 200) break;
+            }
+            return _logOutbox.JobIds.Any(_logOutbox.HasPending);
         }
         finally { _logLock.Release(); }
+    }
+
+    private void ForgetDeliveredLogs(string jobId)
+    {
+        try
+        {
+            lock (_jobLock)
+                if (!_activeJobs.ContainsKey(jobId) && !_pendingCompletions.ContainsKey(jobId) && !_logOutbox.HasPending(jobId))
+                    _logOutbox.Forget(jobId);
+        }
+        catch (Exception exception) { Logger.Warning(exception, "任务 {JobId} 日志已送达，但本地队列清理失败，将重试", jobId); }
     }
 
     /// <summary>通过当前已注册连接回传进度，临时通信故障只记录日志，求解继续执行。</summary>
@@ -542,6 +563,7 @@ internal sealed class CapacityAgentClient
     /// </summary>
     private void QueueCompletion(CapacitySolveJobCompletion completion, CapacitySolveCommand command)
     {
+        completion.FinalLogSequence ??= _logOutbox.LastSequence(completion.JobId);
         var persisted = false;
         try { _resultStore.Save(completion); persisted = true; }
         catch (Exception exception)
@@ -571,7 +593,6 @@ internal sealed class CapacityAgentClient
             {
                 try
                 {
-                    if (_logOutbox.HasPending(pending.JobId)) continue;
                     attempted = true;
                     await SendPendingCompletionAsync(connection, pending);
                 }
@@ -596,10 +617,11 @@ internal sealed class CapacityAgentClient
     private async Task SendPendingCompletionAsync(HubConnection connection, CapacityAgentPendingResult pending)
     {
         var completion = pending.Read(_resultStore);
+        completion.FinalLogSequence ??= _logOutbox.LastSequence(pending.JobId);
         await InvokeAsync(connection, "CompleteJob", completion);
         _resultStore.Delete(pending.JobId);
-        _logOutbox.Forget(pending.JobId);
         _pendingCompletions.TryRemove(pending.JobId, out _);
+        ForgetDeliveredLogs(pending.JobId);
     }
 
     /// <summary>

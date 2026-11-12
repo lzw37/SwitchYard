@@ -67,3 +67,20 @@ test('progress clamps elapsed time and handles incomplete legacy data without in
         assert.equal(result.timeLimitSeconds, null)
     }
 })
+
+test('train-by-train progress uses reported train completion even when elapsed time differs', () => {
+    const job = { ...timedJob, modelId: 'station-capacity-train-by-train-v1', progress: 33 }
+    assert.deepEqual(solveJobTiming(job, started + 90000), { elapsedSeconds: 90, timeLimitSeconds: 120, percentage: 33 })
+    assert.equal(solveJobTiming(job, started + 121000).percentage, 33)
+    assert.equal(solveJobTiming({ ...job, progress: 66, agentConnected: false }, started + 121000).percentage, 66)
+    assert.equal(solveJobTiming({ ...job, settings: undefined }, started + 30000).percentage, 33)
+    for (const status of ['draft', 'queued']) assert.equal(solveJobTiming({ ...job, status }, started + 90000).percentage, 0)
+    for (const status of ['cancelling', 'cancelled', 'failed']) {
+        assert.equal(solveJobTiming({ ...job, status }, started + 90000).percentage, 33)
+    }
+    assert.equal(solveJobTiming({ ...job, status: 'completed' }, started + 90000).percentage, 100)
+    for (const progress of [undefined, NaN, Infinity, -10]) {
+        assert.equal(solveJobTiming({ ...job, progress }, started + 90000).percentage, 0)
+    }
+    assert.equal(solveJobTiming({ ...job, progress: 110 }, started + 90000).percentage, 100)
+})

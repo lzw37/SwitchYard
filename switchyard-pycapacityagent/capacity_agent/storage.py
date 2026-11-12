@@ -163,7 +163,9 @@ class JsonHistory(ScopedStore):
 
 
 class LogOutbox(ScopedStore):
-    """Acknowledged lines stay on disk until completion, making replay idempotent."""
+    """Keep the journal until both the result and all logs are acknowledged."""
+    MAX_BATCH_ENTRIES = 512
+    MAX_BATCH_TEXT_LENGTH = 128 * 1024
     def __init__(self, root: Path, server: str, agent_id: str):
         super().__init__(root, "pending-logs", server, agent_id)
         self.jobs: dict[str, dict] = {}
@@ -214,12 +216,29 @@ class LogOutbox(ScopedStore):
                     stream.flush()
                     pending["sequence"] = entry["sequence"]
                     pending["entries"].append(entry)
-            os.fsync(stream.fileno())
+            pending["dirty"] = True
+
+    def sync(self, job_id: str) -> None:
+        pending = self.jobs.get(job_id.lower())
+        if pending and pending.get("dirty"):
+            with (self.directory / (job_key(job_id) + ".jsonl")).open("ab") as stream:
+                os.fsync(stream.fileno())
+            pending["dirty"] = False
+
+    def last_sequence(self, job_id: str) -> int:
+        return self.jobs.get(job_id.lower(), {}).get("sequence", 0)
 
     def read_batch(self, job_id: str) -> dict:
-        from itertools import islice
+        self.sync(job_id)
         pending = self.jobs.get(job_id.lower())
-        return {"jobId": job_id, "entries": list(islice(pending["entries"], 4)) if pending else []}
+        entries, length = [], 0
+        for entry in pending["entries"] if pending else []:
+            size = len(entry["text"].encode("utf-16-le")) // 2
+            if len(entries) >= self.MAX_BATCH_ENTRIES or length + size > self.MAX_BATCH_TEXT_LENGTH:
+                break
+            entries.append(entry)
+            length += size
+        return {"jobId": job_id, "entries": entries}
 
     def acknowledge(self, job_id: str, sequence: int) -> None:
         pending = self.jobs.get(job_id.lower())

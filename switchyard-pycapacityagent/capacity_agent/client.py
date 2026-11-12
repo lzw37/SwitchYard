@@ -197,6 +197,11 @@ class CapacityAgentClient:
             LOGGER.warning("JSON 归档失败，请检查 %s", self.history.directory, exc_info=True)
 
     def queue_completion(self, command: dict, completion: dict) -> None:
+        try:
+            self.logs.sync(completion["jobId"])
+        except OSError:
+            LOGGER.warning("任务 %s 日志同步落盘失败，仍保留结果并重试日志", completion["jobId"], exc_info=True)
+        completion.setdefault("finalLogSequence", self.logs.last_sequence(completion["jobId"]))
         unpersisted = None
         try:
             self.result_store.save(completion)
@@ -302,59 +307,78 @@ class CapacityAgentClient:
     async def _pump(self):
         while not self._stop.is_set():
             try:
-                await self.flush()
+                backlog = await self.flush()
             except Exception:
                 LOGGER.exception("日志和结果补传失败")
-            await self._pause(0.25)
+                backlog = False
+            await self._pause(0.001 if backlog else 0.05)
 
     async def flush(self):
         if self._delivery_lock.locked():
-            return
+            return False
         async with self._delivery_lock:
             connection = self.connection
             if connection is None or not connection.connected:
-                return
-            job_id = ""
-            stage = "日志回传"
-            completion = None
-            try:
-                for pending in list(self.logs.jobs.values()):
-                    job_id = pending["jobId"]
-                    for _ in range(32):
-                        batch = self.logs.read_batch(job_id)
-                        if not batch["entries"]:
-                            break
-                        acknowledged = await self._invoke(connection, "AppendLogs", batch)
-                        if acknowledged is None:
-                            stage = "日志队列清理"
-                            self.logs.forget(job_id)
-                            stage = "日志回传"
-                            break
-                        self.logs.acknowledge(job_id, acknowledged)
-                for key, pending in list(self.pending.items()):
-                    job_id = pending.job_id
-                    if self.logs.has_pending(job_id):
-                        continue
-                    stage = "结果落盘"
+                return False
+            for key, pending in list(self.pending.items()):
+                job_id, stage, completion = pending.job_id, "结果落盘", None
+                try:
                     completion = pending.read()
+                    completion.setdefault("finalLogSequence", self.logs.last_sequence(job_id))
                     stage = "结果回传（CompleteJob）"
                     await self._invoke(connection, "CompleteJob", completion)
                     stage = "已确认结果的本地清理"
                     self.result_store.delete(job_id)
-                    self.logs.forget(job_id)
                     self.pending.pop(key, None)
-                    completion = None
-                    LOGGER.info("任务 %s 的结果已由 Service 确认，已清理本地队列；剩余 %d 项待回传结果",
+                    self._forget_delivered_logs(job_id)
+                    LOGGER.info("任务 %s 的结果已由 Service 确认；日志继续独立补传，剩余 %d 项待回传结果",
                                 job_id, len(self.pending))
-            except Exception as exc:
-                size = ""
-                if stage == "结果回传（CompleteJob）":
-                    # Measure only failed deliveries. Never log the result body.
-                    envelope = {"type": 1, "invocationId": "0", "target": "CompleteJob", "arguments": [completion]}
-                    byte_count = 1 + sum(len(part.encode("utf-8")) for part in
-                                         json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).iterencode(envelope))
-                    size = f"，完整消息约 {byte_count} 字节"
-                LOGGER.warning("任务 %s %s失败%s；原因：%s；保留待处理记录，将重试。结果目录：%s",
-                               job_id, stage, size, describe_error(exc), self.result_store.directory)
-                if isinstance(exc, TimeoutError) or not connection.connected:
-                    self._request_reconnect(connection, exc, stage)
+                except Exception as exc:
+                    self._delivery_failed(connection, job_id, stage, exc, completion)
+                    break
+                finally:
+                    completion = None
+            # A result failure must not starve log delivery on a healthy connection.
+            if self.connection is not connection or not connection.connected:
+                return False
+            started = time.monotonic()
+            for _ in range(32):
+                sent = False
+                for pending in list(self.logs.jobs.values()):
+                    job_id = pending["jobId"]
+                    try:
+                        batch = self.logs.read_batch(job_id)
+                        if not batch["entries"]:
+                            self._forget_delivered_logs(job_id)
+                            continue
+                        acknowledged = await self._invoke(connection, "AppendLogs", batch)
+                        if acknowledged is None:
+                            self.logs.forget(job_id)
+                            continue
+                        self.logs.acknowledge(job_id, acknowledged)
+                        sent = True
+                        self._forget_delivered_logs(job_id)
+                    except Exception as exc:
+                        self._delivery_failed(connection, job_id, "日志回传", exc)
+                        return False
+                if not sent or time.monotonic() - started >= 0.2:
+                    break
+            return any(self.logs.has_pending(item["jobId"]) for item in self.logs.jobs.values())
+
+    def _delivery_failed(self, connection, job_id, stage, exc, completion=None):
+        size = ""
+        if stage == "结果回传（CompleteJob）":
+            # Measure only failed deliveries. Never log the result body.
+            envelope = {"type": 1, "invocationId": "0", "target": "CompleteJob", "arguments": [completion]}
+            byte_count = 1 + sum(len(part.encode("utf-8")) for part in
+                                 json.JSONEncoder(ensure_ascii=False, separators=(",", ":")).iterencode(envelope))
+            size = f"，完整消息约 {byte_count} 字节"
+        LOGGER.warning("任务 %s %s失败%s；原因：%s；保留待处理记录，将重试。结果目录：%s",
+                       job_id, stage, size, describe_error(exc), self.result_store.directory)
+        if isinstance(exc, TimeoutError) or not connection.connected:
+            self._request_reconnect(connection, exc, stage)
+
+    def _forget_delivered_logs(self, job_id: str):
+        key = job_id.lower()
+        if key not in self.active and key not in self.pending and not self.logs.has_pending(job_id):
+            self.logs.forget(job_id)

@@ -48,6 +48,10 @@ MIP 求解器默认开启 OR-Tools 原生输出。Agent 收集各工作进程的
 
 Native OR-Tools output is enabled by default. The Agent captures each worker's stdout/stderr and attributes presolve, node, bound, and gap diagnostics to its job. Serilog writes stage and job events to the console and `logs/capacity-agent-*.log`, and the Agent delivers the logs to Service.
 
+日志上传每批最多 512 条、正文总长最多 128 Ki 个 UTF-16 单元，任务之间轮流发送；积压时连续补传，空闲时每 50 毫秒检查。Service 按批次事务和多行 INSERT 保存，仍按序号确认并去重。完成结果携带 `finalLogSequence` 并优先回传，不再等待日志队列清空；结果确认后，尚未确认的日志仍保留在本地并可重启补传。前端通过日志接口的 `isComplete` 判断尾部是否收齐，每 250 毫秒检查，积压页连续读取；切换日志标签保留游标。升级时先更新 Service，再更新 Agent 和前端。
+
+Log delivery uses batches of up to 512 entries and 128 Ki UTF-16 text units, with round-robin fairness and continuous backlog draining (50 ms idle checks). Service commits multi-row inserts and acknowledges sequences idempotently. Completion includes `finalLogSequence` and is delivered independently of trailing logs, whose local queue survives acknowledgement of the result and restarts. The viewer polls every 250 ms, drains backlog pages immediately, retains its cursor when hidden, and uses `isComplete` to wait for the final tail. Upgrade Service before the Agent and frontend.
+
 内存配置传给 SCIP 作为求解器内部限制，不执行进程工作集硬限制；CBC 和 CP-SAT 当前不应用此内部内存参数。
 
 服务端仅按并发上限和 CPU 配额计算可用槽位。每任务内存配额用于求解器运行时限制，不预留物理内存；系统可用内存、总内存与累计内存配额均不作为提交条件。这一规则统一适用于 .NET 和 Python Agent。系统内存仅供监控展示，每次状态上报直接读取操作系统：Windows 使用 `GlobalMemoryStatusEx`，Linux 使用 `/proc/meminfo` 的 `MemAvailable`，macOS 使用空闲页与 inactive 页之和（与 Python Agent 的 psutil 口径一致）。不使用历史 GC 快照或堆预算；采样失败时记录警告并上报未知容量，下次心跳重试。

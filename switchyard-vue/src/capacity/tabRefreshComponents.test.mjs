@@ -17,7 +17,7 @@ const defer = () => { let resolve, reject; const promise = new Promise((yes, no)
 
 // Execute real SFC setup/watchers and loaders, while leaving presentation components unmounted.
 function componentFixture(filename, overrides = {}) {
-    const requests = [], errors = [], cleanup = []
+    const requests = [], errors = [], cleanup = [], confirmations = []
     const backend = {
         schemes: [{ id: 's', name: 'Station' }],
         plans: [{ instanceID: 'i', stationSchemeID: 's', operationPlanID: 'p', name: 'Plan' }],
@@ -34,7 +34,7 @@ function componentFixture(filename, overrides = {}) {
         input: { trains: ['saved'] },
         ...overrides,
     }
-    let intercept
+    let intercept, confirm = async () => {}
     const response = (method, url, config) => {
         requests.push({ method, url, config })
         const special = intercept?.(method, url, config)
@@ -70,7 +70,7 @@ function componentFixture(filename, overrides = {}) {
     const mocks = {
         vue: lifecycleVue, axios, '@/utils/axios': axios,
         'vue-i18n': { useI18n: () => ({ t: key => key, locale: vue.ref('en') }) },
-        'element-plus': { ElMessage: messages, ElMessageBox: { confirm: async () => {} } },
+        'element-plus': { ElMessage: messages, ElMessageBox: { confirm: async (...args) => { confirmations.push(args); return confirm(...args) } } },
         '@/stores/capacity': { useCapacityStore: () => capacity },
         '@/stores/auth': { useAuthStore: () => ({ isAdmin: false, username: 'test' }) },
     }
@@ -98,7 +98,7 @@ function componentFixture(filename, overrides = {}) {
     const props = vue.reactive({ selectedInstanceId: 'i', instanceID: 'i', stationSchemeID: 's', active: true, preview: false })
     const component = load(fileURLToPath(new URL(filename, import.meta.url))).default
     const state = scope.run(() => component.setup(props, { expose() {}, emit() {} }))
-    return { state, props, backend, requests, errors, capacity, intercept: handler => { intercept = handler },
+    return { state, props, backend, requests, errors, capacity, confirmations, confirm: handler => { confirm = handler }, intercept: handler => { intercept = handler },
         stop() { cleanup.forEach(fn => fn()); scope.stop() } }
 }
 
@@ -288,6 +288,66 @@ test('model solving return refreshes plan options without replacing an open JSON
     f.props.active = false; f.props.active = true; await settle()
     assert.equal(f.state.taskName.value, 'Remote name')
     assert.equal(f.state.currentJob.value.revision, 2)
+})
+
+test('task manager batch delete confirms once, flushes drafts and clears deleted task details', async t => {
+    const f = componentFixture('./ModelSolving.vue'); t.after(f.stop); await settle()
+    await f.state.selectJob('j'); await settle()
+    const removed = []
+    f.state.jobManager.value = { removeFromSelection: ids => removed.push(...ids), refresh: async () => {} }
+    f.state.taskName.value = 'Changed draft'
+    const control = renderControl('./ModelSolving.vue', f, node => node.tag === 'SolveJobManager')
+    await control().props.onDeleteSelected([
+        f.state.currentJob.value,
+        { jobId: 'k', instanceId: 'i', status: 'completed' },
+        { jobId: 'k', instanceId: 'i', status: 'completed' },
+        { jobId: 'running', instanceId: 'i', status: 'running' },
+        { jobId: 'foreign', instanceId: 'other', status: 'completed' },
+    ])
+    assert.equal(f.confirmations.length, 1)
+    assert.deepEqual(f.requests.filter(item => item.method === 'delete').map(item => item.url), ['/api/capacity-agents/jobs/j', '/api/capacity-agents/jobs/k'])
+    const saved = f.requests.findIndex(item => item.method === 'put')
+    const deleted = f.requests.findIndex(item => item.method === 'delete')
+    assert.ok(saved >= 0 && saved < deleted, 'Finish pending draft saves before deletion')
+    assert.deepEqual(removed, ['j', 'k'])
+    assert.equal(f.state.currentJob.value, null)
+    assert.equal(f.state.selectedJobId.value, '')
+    assert.equal(f.state.managementBusy.value, false)
+})
+
+test('batch deletion continues after failures and keeps failed tasks selected', async t => {
+    const f = componentFixture('./ModelSolving.vue'); t.after(f.stop); await settle()
+    const removed = []
+    f.state.jobManager.value = { removeFromSelection: ids => removed.push(...ids), refresh: async () => {} }
+    f.intercept((method, url) => {
+        if (method === 'delete' && url.endsWith('/first')) return Promise.reject({ response: { status: 409, data: { message: 'Task is running' } } })
+        if (method === 'delete' && url.endsWith('/gone')) return Promise.reject({ response: { status: 404 } })
+    })
+    await f.state.deleteSelectedJobs(['first', 'second', 'gone'].map(jobId => ({ jobId, instanceId: 'i', status: 'completed' })))
+    assert.equal(f.requests.filter(item => item.method === 'delete').length, 3)
+    assert.deepEqual(removed, ['second', 'gone'])
+    const message = f.errors.find(item => item.kind === 'warning')?.message
+    assert.match(message.message, /deleteSelectedPartial/)
+    assert.match(message.message, /first: Task is running/)
+    assert.equal(f.state.managementBusy.value, false)
+})
+
+test('batch deletion cancellation sends no deletes and navigation stops remaining requests', async t => {
+    const f = componentFixture('./ModelSolving.vue'); t.after(f.stop); await settle()
+    const jobs = ['one', 'two'].map(jobId => ({ jobId, instanceId: 'i', status: 'completed' }))
+    f.confirm(async () => { throw new Error('cancel') })
+    await f.state.deleteSelectedJobs(jobs)
+    assert.equal(f.requests.filter(item => item.method === 'delete').length, 0)
+    f.confirm(async () => {})
+    const pending = defer()
+    f.intercept((method, url) => method === 'delete' && url.endsWith('/one') ? pending.promise : undefined)
+    const deleting = f.state.deleteSelectedJobs(jobs)
+    await settle()
+    assert.equal(f.state.managementBusy.value, true)
+    f.props.selectedInstanceId = 'other'
+    pending.resolve({}); await deleting
+    assert.equal(f.requests.filter(item => item.method === 'delete').length, 1)
+    assert.equal(f.state.managementBusy.value, false)
 })
 
 test('deleted plan selections are reconciled after a pending editor draft is cancelled', async t => {

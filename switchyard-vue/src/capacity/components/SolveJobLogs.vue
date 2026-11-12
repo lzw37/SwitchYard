@@ -1,6 +1,6 @@
 <template>
     <section class="solve-job-logs">
-        <div class="log-toolbar"><span class="log-state"><span class="log-lamp" :class="{ 'is-live': running }" />{{ t(running ? 'modelSolving.logs.live' : 'modelSolving.logs.history') }}<span v-if="entries.length"> · {{ t('modelSolving.logs.lineCount', { count: entries.length }) }}</span></span><el-checkbox v-model="followLatest" size="small">{{ t('modelSolving.logs.follow') }}</el-checkbox><ActionButton :icon="Refresh" :label="t('modelSolving.logs.refresh')" :loading="loading" :disabled="!jobId" @click="refresh" /><ActionButton :icon="Download" :label="t('modelSolving.logs.download')" :disabled="!entries.length || loading || hasMore" @click="download" /></div>
+        <div class="log-toolbar"><span class="log-state"><span class="log-lamp" :class="{ 'is-live': running || syncing }" />{{ t(running ? 'modelSolving.logs.live' : syncing ? 'modelSolving.logs.syncing' : 'modelSolving.logs.history') }}<span v-if="entries.length"> · {{ t('modelSolving.logs.lineCount', { count: entries.length }) }}</span></span><el-checkbox v-model="followLatest" size="small">{{ t('modelSolving.logs.follow') }}</el-checkbox><ActionButton :icon="Refresh" :label="t('modelSolving.logs.refresh')" :loading="loading" :disabled="!jobId" @click="refresh" /><ActionButton :icon="Download" :label="t('modelSolving.logs.download')" :disabled="!entries.length || loading || hasMore || complete === false" @click="download" /></div>
         <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
         <div ref="viewport" v-loading="loading && !entries.length" class="log-viewport" tabindex="0" role="region" :aria-label="t('modelSolving.logs.title')" @scroll="onScroll">
             <div v-if="entries.length" class="log-spacer" :style="{ height: entries.length * rowHeight + 'px' }"><div class="log-window" :style="{ paddingTop: start * rowHeight + 'px' }"><div v-for="entry in visibleEntries" :key="entry.sequence" class="log-line"><time :datetime="entry.timestamp">{{ formatTime(entry.timestamp) }}</time><span>{{ cleanText(entry.text) || ' ' }}</span></div></div></div>
@@ -20,12 +20,13 @@ import { useSolveJobLogs, type SolveLogPage } from '../useSolveJobLogs'
 
 const props = defineProps<{ jobId: string; instanceId: string; name?: string; status?: SolveJobStatus; enabled: boolean }>()
 const { t } = useI18n()
-const { entries, loading, error, hasMore, refresh } = useSolveJobLogs({
+const { entries, loading, error, hasMore, complete, refresh } = useSolveJobLogs({
     jobId: () => props.jobId, instanceId: () => props.instanceId, enabled: () => props.enabled,
-    loadPage: async (jobId, after, signal) => (await axios.get<SolveLogPage>('/api/capacity-agents/jobs/' + encodeURIComponent(jobId) + '/logs', { params: { after, limit: 500 }, signal })).data,
+    loadPage: async (jobId, after, signal) => (await axios.get<SolveLogPage>('/api/capacity-agents/jobs/' + encodeURIComponent(jobId) + '/logs', { params: { after, limit: 1000 }, signal })).data,
     errorMessage: () => t('modelSolving.logs.loadFailed'),
 })
 const running = computed(() => props.status !== undefined && isSolveJobActive(props.status))
+const syncing = computed(() => !running.value && complete.value === false)
 const viewport = ref<HTMLElement>()
 const followLatest = ref(true), scrollTop = ref(0), viewportHeight = ref(400)
 const rowHeight = 20
@@ -65,7 +66,7 @@ watch(() => props.status, () => { void refresh() }) // Includes a final read aft
 onMounted(() => {
     observer = new ResizeObserver(([entry]) => { if (entry) { viewportHeight.value = entry.contentRect.height; void scrollToLatest() } })
     if (viewport.value) observer.observe(viewport.value)
-    timer = window.setInterval(() => { if (props.enabled && (running.value || hasMore.value)) void refresh() }, 1000)
+    timer = window.setInterval(() => { if (props.enabled && (running.value || hasMore.value || complete.value === false)) void refresh() }, 250)
 })
 onBeforeUnmount(() => { observer?.disconnect(); window.clearInterval(timer); if (frame !== undefined) cancelAnimationFrame(frame) })
 </script>

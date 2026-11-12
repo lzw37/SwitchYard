@@ -62,8 +62,21 @@ internal sealed class CapacityAgentLogOutbox
     }
     public CapacitySolveLogBatch ReadBatch(string jobId)
     {
-        lock (_gate) return new() { JobId = jobId, Entries = _jobs.TryGetValue(jobId, out var pending) ? pending.Entries.Take(4).ToList() : new() };
+        lock (_gate)
+        {
+            var batch = new CapacitySolveLogBatch { JobId = jobId };
+            if (!_jobs.TryGetValue(jobId, out var pending)) return batch;
+            var length = 0;
+            foreach (var entry in pending.Entries)
+            {
+                if (batch.Entries.Count >= CapacitySolveLogBatch.MaxEntries || length + entry.Text.Length > CapacitySolveLogBatch.MaxTextLength) break;
+                batch.Entries.Add(entry);
+                length += entry.Text.Length;
+            }
+            return batch;
+        }
     }
+    public long LastSequence(string jobId) { lock (_gate) return _jobs.TryGetValue(jobId, out var pending) ? pending.Sequence : 0; }
     public void Acknowledge(string jobId, long sequence)
     {
         lock (_gate) if (_jobs.TryGetValue(jobId, out var pending)) while (pending.Entries.TryPeek(out var entry) && entry.Sequence <= sequence) pending.Entries.Dequeue();

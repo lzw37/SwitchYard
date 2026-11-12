@@ -55,7 +55,11 @@ export function solveJobDisplayStatus(job: SolveJob): SolveJobStatus | 'waitingR
     return job.status
 }
 
-/** Elapsed time is independent of the solver's arbitrary stage percentages. */
+export function isTrainByTrainJob(job: SolveJob) {
+    return job.modelId === 'station-capacity-train-by-train-v1'
+}
+
+/** Sequential solves report completed train ratios; other models use elapsed time. */
 export function solveJobTiming(job: SolveJob, now = Date.now()) {
     const limit = job.settings?.timeLimitSeconds
     const timeLimitSeconds = typeof limit === 'number' && Number.isFinite(limit) && limit > 0 ? limit : null
@@ -66,6 +70,9 @@ export function solveJobTiming(job: SolveJob, now = Date.now()) {
     return {
         elapsedSeconds: Math.floor(elapsed),
         timeLimitSeconds,
-        percentage: job.status === 'completed' ? 100 : timeLimitSeconds === null ? 0 : Math.min(100, Math.floor(elapsed / timeLimitSeconds * 100)),
+        percentage: job.status === 'draft' || job.status === 'queued' ? 0
+            : job.status === 'completed' ? 100
+            : isTrainByTrainJob(job) ? Math.max(0, Math.min(100, Math.floor(Number.isFinite(job.progress) ? job.progress : 0)))
+            : timeLimitSeconds === null ? 0 : Math.min(100, Math.floor(elapsed / timeLimitSeconds * 100)),
     }
 }

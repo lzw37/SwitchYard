@@ -1,7 +1,7 @@
 <template>
     <el-config-provider size="small">
     <section ref="workspaceElement" class="model-solving" :style="{ '--sidebar-width': sidebarWidth + 'px' }">
-        <SolveJobManager ref="jobManager" :instance-id="selectedInstanceId" :selected-job-id="selectedJobId" :busy="managementBusy || submitting || creatingTask" :now="progressNow" :auto-select="!draftMode" @new="startNewTask" @select="selectJob" />
+        <SolveJobManager ref="jobManager" :instance-id="selectedInstanceId" :selected-job-id="selectedJobId" :busy="managementBusy || submitting || creatingTask" :now="progressNow" :auto-select="!draftMode" @new="startNewTask" @select="selectJob" @delete-selected="deleteSelectedJobs" />
         <PaneDivider :model-value="sidebarWidth" :min="sidebarMin" :max="sidebarMax" :reset-value="defaultSidebarWidth" :label="t('modelSolving.workspace.resize')" @update:model-value="resizeSidebar" @reset="resetSidebar" />
         <main class="task-workspace">
             <el-card v-loading="pollingJob && !currentJob" class="configuration-card" shadow="never">
@@ -75,7 +75,7 @@
                         <el-button v-if="isSolveJobActive(currentJob.status)" type="warning" plain size="small" :disabled="managementBusy || currentJob.status === 'cancelling'" @click="manageJob('cancel')">{{ t('modelSolving.manager.cancel') }}</el-button>
                         <el-button v-else type="danger" plain size="small" :disabled="managementBusy || submitting" @click="manageJob('delete')">{{ t('modelSolving.manager.delete') }}</el-button>
                     </div></div></template>
-                <template v-if="currentJob"><div class="job-progress-row"><el-tooltip :content="t('modelSolving.progress.estimateHint')"><span class="job-progress-label">{{ t('modelSolving.progress.estimate') }}</span></el-tooltip><el-progress class="job-progress-track" :percentage="currentTiming?.percentage || 0" :stroke-width="4" :show-text="false" :status="currentJob.status === 'failed' ? 'exception' : currentJob.status === 'completed' ? 'success' : undefined" /><strong class="job-progress-percent">{{ currentTiming?.percentage || 0 }}%</strong><span v-if="currentTiming?.timeLimitSeconds" class="job-duration">{{ t('modelSolving.progress.budget', { elapsed: currentTiming.elapsedSeconds, limit: currentTiming.timeLimitSeconds }) }}</span></div><p v-if="currentJob.progressMessage" class="job-progress-message">{{ currentJob.progressMessage }}</p>
+                <template v-if="currentJob"><div class="job-progress-row"><el-tooltip :content="t(isTrainByTrainJob(currentJob) ? 'modelSolving.progress.trainCountHint' : 'modelSolving.progress.estimateHint')"><span class="job-progress-label">{{ t(isTrainByTrainJob(currentJob) ? 'modelSolving.progress.trainCount' : 'modelSolving.progress.estimate') }}</span></el-tooltip><el-progress class="job-progress-track" :percentage="currentTiming?.percentage || 0" :stroke-width="4" :show-text="false" :status="currentJob.status === 'failed' ? 'exception' : currentJob.status === 'completed' ? 'success' : undefined" /><strong class="job-progress-percent">{{ currentTiming?.percentage || 0 }}%</strong><span v-if="currentTiming?.timeLimitSeconds" class="job-duration">{{ t('modelSolving.progress.budget', { elapsed: currentTiming.elapsedSeconds, limit: currentTiming.timeLimitSeconds }) }}</span></div><p v-if="currentJob.progressMessage" class="job-progress-message">{{ currentJob.progressMessage }}</p>
                     <el-alert v-if="isSolveJobWaitingForAgent(currentJob)" class="recovery-alert" :title="t('modelSolving.recovery.title')" :description="t(currentJob.status === 'cancelling' ? 'modelSolving.recovery.cancelHint' : 'modelSolving.recovery.hint')" type="warning" :closable="false" show-icon />
                     <el-alert v-else-if="solveJobDisplayStatus(currentJob) === 'awaitingReceipt'" class="recovery-alert" :title="t('modelSolving.jobs.awaitingReceipt')" :description="t('modelSolving.recovery.receiptHint')" type="info" :closable="false" show-icon />
                     <el-alert v-if="currentJob.error" :title="currentJob.error" type="error" :closable="false" show-icon />
@@ -217,7 +217,8 @@ import SolverParametersForm from './components/SolverParametersForm.vue'
 import { applySolveSettings, normalizeSolveSettings } from './solveSettings'
 import { sameSolveInputIdentities } from './persistedIdentity'
 import JsonViewer from '@/components/ui/JsonViewer.vue'
-import { isSolveJobActive, isSolveJobWaitingForAgent, solveJobDisplayStatus, solveJobTagType, solveJobTiming, type SolveJob } from './solveJobs'
+import { isTrainByTrainJob, isSolveJobActive, isSolveJobWaitingForAgent, solveJobDisplayStatus, solveJobTagType, solveJobTiming, type SolveJob } from './solveJobs'
+import { canDeleteSolveJob } from './useSolveJobSelection'
 import { SolveDraftSaveQueue } from './solveDraftSaveQueue'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
@@ -310,7 +311,7 @@ const creatingTask = ref(false)
 const draftReady = ref(false)
 const taskName = ref('')
 const saveTick = ref(0)
-const formLocked = computed(() => !currentJob.value || currentJob.value.status !== 'draft' || !draftReady.value || creatingTask.value || submitting.value)
+const formLocked = computed(() => !currentJob.value || currentJob.value.status !== 'draft' || !draftReady.value || creatingTask.value || submitting.value || managementBusy.value)
 const workspaceElement = ref<HTMLElement>()
 const workspaceWidth = ref(1280)
 const sidebarWidth = ref(318)
@@ -700,6 +701,7 @@ async function manageJob(action: 'cancel' | 'delete', job = currentJob.value) {
             await axios.delete(url)
             draftQueue.forget(job.jobId)
             if (!isCurrentInstance(instanceRequestVersion)) return
+            jobManager.value?.removeFromSelection([job.jobId])
             if (selectedJobId.value === job.jobId) {
                 clearTaskSelection()
             }
@@ -716,6 +718,58 @@ async function manageJob(action: 'cancel' | 'delete', job = currentJob.value) {
     } catch (error) {
         if (!isCurrentInstance(instanceRequestVersion)) return
         ElMessage.error(apiErrorMessage(error, t('modelSolving.manager.actionFailed')))
+    } finally {
+        managementBusy.value = false
+        if (!disposed) {
+            void jobManager.value?.refresh(false)
+            void loadAgents(true)
+        }
+    }
+}
+
+async function deleteSelectedJobs(jobs: SolveJob[]) {
+    if (managementBusy.value || submitting.value || creatingTask.value || !props.selectedInstanceId) return
+    const instanceRequestVersion = instanceVersion
+    const targets = [...new Map(jobs.filter(job => job.instanceId === props.selectedInstanceId && canDeleteSolveJob(job))
+        .map(job => [job.jobId, job])).values()]
+    if (!targets.length) return
+    managementBusy.value = true
+    try {
+        try {
+            await ElMessageBox.confirm(t('modelSolving.manager.deleteSelectedConfirm', { count: targets.length }),
+                t('modelSolving.manager.delete'), { type: 'warning' })
+        } catch { return }
+        if (!isCurrentInstance(instanceRequestVersion)) return
+        jobRequestVersion++
+        pollingJob.value = false
+        const failures: string[] = []
+        let deleted = 0
+        for (const job of targets) {
+            if (!isCurrentInstance(instanceRequestVersion)) break
+            try {
+                if (job.status === 'draft') await flushDraft(job.jobId).catch(() => {})
+                if (!isCurrentInstance(instanceRequestVersion)) break
+                try { await axios.delete(`/api/capacity-agents/jobs/${encodeURIComponent(job.jobId)}`) }
+                catch (error: any) { if (error?.response?.status !== 404) throw error }
+                draftQueue.forget(job.jobId)
+                deleted++
+                if (!isCurrentInstance(instanceRequestVersion)) break
+                jobManager.value?.removeFromSelection([job.jobId])
+                if (selectedJobId.value === job.jobId) {
+                    clearTaskSelection()
+                    inputEditorVisible.value = false
+                    draftMode.value = false
+                }
+            } catch (error) {
+                failures.push(`${job.name || job.jobId}: ${apiErrorMessage(error, t('modelSolving.manager.actionFailed'))}`)
+            }
+        }
+        if (!isCurrentInstance(instanceRequestVersion)) return
+        if (failures.length) {
+            ElMessage.warning({ message: t('modelSolving.manager.deleteSelectedPartial', { deleted, failed: failures.length }) + '\n' + failures.join('\n'), duration: 0, showClose: true })
+        } else {
+            ElMessage.success(t('modelSolving.manager.deleteSelectedSuccess', { count: deleted }))
+        }
     } finally {
         managementBusy.value = false
         if (!disposed) {
