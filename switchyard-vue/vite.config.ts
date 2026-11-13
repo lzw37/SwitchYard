@@ -15,6 +15,14 @@ export default defineConfig(({ mode }) => {
         resolve: {
             alias: [
                 {
+                    find: /^@switchyard\/operation-plan\/core$/,
+                    replacement: fileURLToPath(new URL('../SwitchYard.OperationPlan/frontend/src/core.ts', import.meta.url)),
+                },
+                {
+                    find: /^@switchyard\/operation-plan$/,
+                    replacement: fileURLToPath(new URL('../SwitchYard.OperationPlan/frontend/src/index.ts', import.meta.url)),
+                },
+                {
                     find: /^vue$/,
                     replacement: fileURLToPath(
                         new URL("./node_modules/vue/dist/vue.runtime.esm-bundler.js", import.meta.url),

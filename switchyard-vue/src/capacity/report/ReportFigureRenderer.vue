@@ -1,14 +1,16 @@
 <template>
     <div class="report-render-host" aria-hidden="true" inert :style="{ width: `${width}px`, height: `${height}px` }">
-        <StationPlanView v-if="station" :key="renderKey" ref="stationRef" :rows="station.rows" :trains="station.trains"
+        <StationPlanView :translate="t" v-if="station" :key="renderKey" ref="stationRef" :rows="station.rows" :trains="station.trains"
             :tracks="station.tracks" :start-minutes="station.startMinutes" :end-minutes="station.endMinutes" :editable="false" />
-        <TrackOccupancyGantt v-if="occupancy" :key="renderKey" ref="occupancyRef" :rows="occupancy.rows" :ticks="occupancy.ticks"
+        <TrackOccupancyGantt :translate="t" v-if="occupancy" :key="renderKey" ref="occupancyRef" :rows="occupancy.rows" :ticks="occupancy.ticks"
             :timeline-width="occupancy.timelineWidth" :disabled="occupancy.disabled" :cell-axis-label="job.cellAxisLabel" :time-axis-label="job.timeAxisLabel" editable />
         <ProcessDiagram v-if="process" :key="renderKey" ref="processRef" :model="process" :catalog="processCatalog" :zoom="processZoom" />
     </div>
 </template>
 
 <script setup lang="ts">
+import { useI18n } from 'vue-i18n'
+const { t } = useI18n()
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import StationPlanView from '../components/StationPlanView.vue'
 import TrackOccupancyGantt from '../components/TrackOccupancyGantt.vue'
@@ -17,6 +19,7 @@ import { processReportFigureKey, type RenderedReportFigures } from './stationCap
 import type { ReportRenderJob } from './reportRenderTypes'
 import type { ProcessTemplate } from '../operationProcess'
 
+const { t } = useI18n()
 const props = defineProps<{ job: ReportRenderJob }>()
 const station = shallowRef<ReportRenderJob['stationPlans'][number] | null>(null)
 const occupancy = shallowRef<ReportRenderJob['occupancies'][number] | null>(null)

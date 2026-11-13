@@ -752,7 +752,7 @@
                         </div>
                     </header>
 
-                    <TrackOccupancyGantt
+                    <TrackOccupancyGantt :translate="t"
                         ref="operationPlanChartGanttRef"
                         v-model:scale-x="operationPlanChartScaleX"
                         v-model:auto-fit="operationPlanChartAutoFit"
@@ -824,7 +824,7 @@
                         <el-button link type="primary" :disabled="!canConfigureStationPlanCharts" @click="retryStationPlanChartSave">{{ t('operationPlan.stationPlanCharts.retry') }}</el-button>
                     </el-alert>
                     <el-alert v-if="!loadingOperationPlanChart && !loadingTrainOperationPlan && !loadingProcessConstraintCatalog && stationPlanUnresolvedMovements.length" :title="t('stationPlanView.unresolvedMovements', { count: stationPlanUnresolvedMovements.length })" type="warning" :closable="false" show-icon />
-                    <StationPlanView
+                    <StationPlanView :translate="t"
                         ref="stationPlanViewRef"
                         :rows="stationPlanPickMode ? stationPlanAxisOptions : stationPlanRows"
                         :tracks="stationPlanTracks"

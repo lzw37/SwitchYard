@@ -7,6 +7,8 @@
 
     "paths": {
       "@/*": ["./src/*"],
+      "@switchyard/operation-plan": ["../SwitchYard.OperationPlan/frontend/src/index.ts"],
+      "@switchyard/operation-plan/core": ["../SwitchYard.OperationPlan/frontend/src/core.ts"],
       "@switchyard/station-layout": ["../SwitchYard.StationLayout/frontend/src/index.ts"],
       "vue": ["./node_modules/vue"],
       "element-plus": ["./node_modules/element-plus"],

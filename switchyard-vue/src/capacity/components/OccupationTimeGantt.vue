@@ -1,5 +1,5 @@
 <template>
-    <TrackOccupancyGantt
+    <TrackOccupancyGantt :translate="t"
         class="operation-occupancy-gantt"
         ref="ganttRef"
         :rows="displayRows"

@@ -19,6 +19,8 @@ ENTRIES = (
     "README.md", "README.en.md", "switchyard-vue/README.md",
     "SwitchYard.StationLayout/README.md",
     "SwitchYard.StationLayout/frontend/README.md",
+    "SwitchYard.OperationPlan/README.md",
+    "SwitchYard.OperationPlan/frontend/README.md",
     "SwitchYard.WebApi/SwitchYard.CapacityAgent/README.md",
     "SwitchYard.WebApi/SwitchYard.CapacitySolver/README.md",
 )

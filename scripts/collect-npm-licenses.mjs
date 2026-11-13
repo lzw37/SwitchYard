@@ -27,7 +27,7 @@ const lock = JSON.parse(lockBytes.toString('utf8'));
 if (lock.lockfileVersion !== 3 || !lock.packages) {
   throw new Error('Expected switchyard-vue/package-lock.json lockfileVersion 3.');
 }
-const manifests = ['switchyard-vue/package.json', 'SwitchYard.StationLayout/frontend/package.json'];
+const manifests = ['switchyard-vue/package.json', 'SwitchYard.StationLayout/frontend/package.json', 'SwitchYard.OperationPlan/frontend/package.json'];
 const projects = manifests.map(file => {
   const bytes = fs.readFileSync(path.join(root, file));
   const data = JSON.parse(bytes.toString('utf8'));
@@ -58,10 +58,10 @@ for (const project of projects) {
       structural: true, field, manifestValue, lockValue });
   }
 }
-const licensePaths = ['LICENSE', 'SwitchYard.StationLayout/frontend/LICENSE'];
+const licensePaths = ['LICENSE', 'SwitchYard.StationLayout/frontend/LICENSE', 'SwitchYard.OperationPlan/frontend/LICENSE'];
 const projectLicense = licensePaths.map(file => ({ file,
   sha256: fs.existsSync(path.join(root, file)) ? sha256(fs.readFileSync(path.join(root, file))) : null }));
-if (!projectLicense[0].sha256 || projectLicense[0].sha256 !== projectLicense[1].sha256) {
+if (!projectLicense[0].sha256 || projectLicense.some(item => item.sha256 !== projectLicense[0].sha256)) {
   findings.push({ code: 'project-license-copy-mismatch', structural: true, files: projectLicense });
 }
 

@@ -18,6 +18,7 @@ The Docker deployment chapter was reviewed on 15 October 2026; each chapter's re
 | Deploy, upgrade, back up, restore, or migrate | 08 Deployment and operations |
 | Deploy frontend and backend with Docker | 12 Docker deployment → 08 Deployment and operations |
 | Develop the frontend or embed station layouts | 09 Development and integration |
+| Reuse station plan and resource occupancy charts in another project | 13 Standalone operation-plan graphics integration |
 | Integrate APIs or investigate revisions and related deletion | 10 API and data reference → HTTP API inventory |
 | Distribute the application or update third party notices | 11 Licensing and third party notices |
 
@@ -37,6 +38,7 @@ The Docker deployment chapter was reviewed on 15 October 2026; each chapter's re
 | [10 API and data reference](10-api-data-reference.md) | Authentication, examples, errors, concurrent revisions, databases, copying, and deletion scope |
 | [11 Open source licensing and third party notices](11-licensing.md) | Project MIT license, dependencies and assets, packaging, maintenance commands, and outstanding checks |
 | [12 Docker deployment](12-docker-deployment.md) | Frontend/backend images, Compose, environment variables, external MySQL, HTTPS, persistence, and offline delivery |
+| [13 Standalone operation-plan graphics integration](13-operation-plan-integration.md) | Station/resource charts, component contracts, translation, edit/persistence boundaries, builds, and offline reuse |
 | [Appendix HTTP API inventory](appendix-api-routes.md) | All 175 main service HTTP operations, standalone module endpoints, and SignalR notes |
 
 ## Archive and maintenance

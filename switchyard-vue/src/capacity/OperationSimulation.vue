@@ -218,7 +218,7 @@
                             </div>
                         </div>
                     </div>
-                    <TrackOccupancyGantt
+                    <TrackOccupancyGantt :translate="t"
                         ref="ganttRef"
                         v-model:scale-x="ganttScaleX"
                         :rows="ganttDisplayRows"

@@ -13,21 +13,28 @@
   "lock": {
     "file": "switchyard-vue/package-lock.json",
     "version": 3,
-    "sha256": "1d4065baa0788762e8d9f3232798bb47220e10f94d108064f033333ffbcbfa0e"
+    "sha256": "35c829a3f378c26544d4a2321951d9643fe69eb74cf1d4bdf55f3ed890fd3b28"
   },
   "manifests": [
     {
       "file": "switchyard-vue/package.json",
-      "sha256": "e79d3cb04e78d1b2edf51b015be7d2bec230be4737032b046af6301f4c3df5ab",
+      "sha256": "a1d639c9ccfda1a10e56571b10ca505c28dfaedb4663ea7dd6b8b1d95ec76877",
       "name": "switchyard-vue",
       "version": "0.0.0",
       "license": "MIT"
     },
     {
       "file": "SwitchYard.StationLayout/frontend/package.json",
-      "sha256": "1ff38dffdd2a86095b3165ebbe72a6c44c9766f6cbb41987755a642a9fc0d3ba",
+      "sha256": "5193b3c28114f8e544af3be4924074f0f88c11c4899fca0cc18d2f7b88e9b972",
       "name": "@switchyard/station-layout",
       "version": "0.1.0-alpha.2",
+      "license": "MIT"
+    },
+    {
+      "file": "SwitchYard.OperationPlan/frontend/package.json",
+      "sha256": "0a132ee7e2a387c8b27c468c6bd5f5a00072f8bd5395b6820b8e57ac173a329d",
+      "name": "@switchyard/operation-plan",
+      "version": "0.1.0-alpha.1",
       "license": "MIT"
     }
   ],
@@ -39,14 +46,18 @@
     {
       "file": "SwitchYard.StationLayout/frontend/LICENSE",
       "sha256": "8fb1e575ae9323d9103eb6d71343c2667080f446bbfb0c6ad458fa59bfadf347"
+    },
+    {
+      "file": "SwitchYard.OperationPlan/frontend/LICENSE",
+      "sha256": "8fb1e575ae9323d9103eb6d71343c2667080f446bbfb0c6ad458fa59bfadf347"
     }
   ],
   "summary": {
-    "packages": 322,
-    "versionMatched": 263,
+    "packages": 323,
+    "versionMatched": 264,
     "optionalNotInstalled": 59,
     "missingOrPartialLicenseText": 10,
-    "noticeSources": 269,
+    "noticeSources": 270,
     "distinctNoticeTexts": 163,
     "structuralFailures": 0
   },
@@ -467,6 +478,43 @@
     }
   ],
   "packages": [
+    {
+      "name": "@switchyard/operation-plan",
+      "installName": "@switchyard/operation-plan",
+      "npmAlias": false,
+      "version": "0.1.0-alpha.1",
+      "lockPath": "../SwitchYard.OperationPlan/frontend",
+      "localPackage": true,
+      "aliases": [
+        "node_modules/@switchyard/operation-plan"
+      ],
+      "mainDirect": true,
+      "dev": false,
+      "optional": false,
+      "devOptional": false,
+      "declarations": [
+        {
+          "manifest": "switchyard-vue/package.json",
+          "kind": "dependencies",
+          "range": "file:../SwitchYard.OperationPlan/frontend"
+        }
+      ],
+      "lockLicense": "MIT",
+      "installedLicense": "MIT",
+      "installedVersion": "0.1.0-alpha.1",
+      "repository": null,
+      "installation": "version-matched",
+      "notices": [
+        {
+          "file": "SwitchYard.OperationPlan/frontend/LICENSE",
+          "sourceSha256": "8fb1e575ae9323d9103eb6d71343c2667080f446bbfb0c6ad458fa59bfadf347",
+          "textId": "8fb1e575ae9323d9103eb6d71343c2667080f446bbfb0c6ad458fa59bfadf347",
+          "encoding": "utf-8",
+          "kind": "license-or-notice-file"
+        }
+      ],
+      "evidence": "license-files-collected"
+    },
     {
       "name": "@switchyard/station-layout",
       "installName": "@switchyard/station-layout",
@@ -1580,6 +1628,16 @@
         },
         {
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
+          "kind": "peerDependencies",
+          "range": ">=2.3.0 <3"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^2.3.2"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
           "kind": "peerDependencies",
           "range": ">=2.3.0 <3"
         }
@@ -3913,6 +3971,11 @@
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
           "kind": "devDependencies",
           "range": "^6.0.2"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^6.0.2"
         }
       ],
       "lockLicense": "MIT",
@@ -4208,7 +4271,13 @@
       "dev": false,
       "optional": false,
       "devOptional": false,
-      "declarations": [],
+      "declarations": [
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^3.5.25"
+        }
+      ],
       "lockLicense": "MIT",
       "installedLicense": "MIT",
       "installedVersion": "3.5.40",
@@ -4633,7 +4702,13 @@
       "dev": false,
       "optional": false,
       "devOptional": false,
-      "declarations": [],
+      "declarations": [
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^3.5.25"
+        }
+      ],
       "lockLicense": "MIT",
       "installedLicense": "MIT",
       "installedVersion": "3.5.40",
@@ -5980,6 +6055,16 @@
         },
         {
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
+          "kind": "peerDependencies",
+          "range": ">=2.10.0 <3"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^2.13.0"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
           "kind": "peerDependencies",
           "range": ">=2.10.0 <3"
         }
@@ -9317,6 +9402,11 @@
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
           "kind": "devDependencies",
           "range": "~5.9.0"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "~5.9.0"
         }
       ],
       "lockLicense": "Apache-2.0",
@@ -9522,6 +9612,11 @@
         },
         {
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^7.2.4"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
           "kind": "devDependencies",
           "range": "^7.2.4"
         }
@@ -9928,6 +10023,16 @@
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
           "kind": "peerDependencies",
           "range": ">=3.5.0 <4"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^3.5.25"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
+          "kind": "peerDependencies",
+          "range": ">=3.5.0 <4"
         }
       ],
       "lockLicense": "MIT",
@@ -10129,6 +10234,11 @@
         },
         {
           "manifest": "SwitchYard.StationLayout/frontend/package.json",
+          "kind": "devDependencies",
+          "range": "^3.1.5"
+        },
+        {
+          "manifest": "SwitchYard.OperationPlan/frontend/package.json",
           "kind": "devDependencies",
           "range": "^3.1.5"
         }

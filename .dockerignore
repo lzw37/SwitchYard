@@ -19,6 +19,9 @@
 !SwitchYard.StationLayout/backend/**
 !SwitchYard.StationLayout/frontend/
 !SwitchYard.StationLayout/frontend/**
+!SwitchYard.OperationPlan/
+!SwitchYard.OperationPlan/frontend/
+!SwitchYard.OperationPlan/frontend/**
 !switchyard-vue/
 !switchyard-vue/**
 !scripts/

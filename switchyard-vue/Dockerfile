@@ -1,14 +1,16 @@
 # syntax=docker/dockerfile:1
-# Run from the repository root; the local station-layout package is outside switchyard-vue.
+# Run from the repository root; reusable packages are outside switchyard-vue.
 FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS build
 WORKDIR /src/switchyard-vue
 
 COPY switchyard-vue/package.json switchyard-vue/package-lock.json ./
 COPY SwitchYard.StationLayout/frontend/package.json /src/SwitchYard.StationLayout/frontend/package.json
+COPY SwitchYard.OperationPlan/frontend/package.json /src/SwitchYard.OperationPlan/frontend/package.json
 RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
-# Vite and TypeScript resolve station-layout directly to this sibling source directory.
+# Vite and TypeScript resolve the reusable packages to sibling source directories.
 COPY SwitchYard.StationLayout/frontend/ /src/SwitchYard.StationLayout/frontend/
+COPY SwitchYard.OperationPlan/frontend/ /src/SwitchYard.OperationPlan/frontend/
 COPY switchyard-vue/ ./
 # The runtime config selects the browser's origin unless an API origin is explicitly supplied.
 # Keep the image's build-time fallback independent of the developer's production server.

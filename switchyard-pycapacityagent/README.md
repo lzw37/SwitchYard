@@ -53,7 +53,7 @@ switchyard-capacityagent --check-config
 | `allowAllUsers` | false | 仅管理员认证时生效 |
 | `allowedUsers` | [] | 仅管理员生效；最多 500 项，每项不超过 100 个 UTF-16 字符 |
 
-Agent ID 与 C# 版本使用相同算法：`agent-` 加 `SHA256(agentName + "\n" + username)` 的前 16 位小写十六进制。**同时运行 Python 和 C# 版本时，请设置不同的 `agentName`**，避免两个进程注册为同一 Agent。
+Agent ID 与 C# 版本使用相同算法：`agent-` 加 `SHA256(agentName + "\n" + username)` 的前 16 位小写十六进制。**同一账号同时运行多个 Agent（包括 Python 和 C# 版本）时，请设置不同的 `agentName`**。Service 对同一账号下的在线名称去除首尾空白并忽略大小写检查重复；后注册者会收到“名称已被占用”的错误，已有连接和正在求解的任务保持不变。原连接断开后可重新注册；不同账号可以使用相同名称。
 
 在 `capacity-agent.json` 的 `solvers` 对象中分别设置各模型参数，例如：
 

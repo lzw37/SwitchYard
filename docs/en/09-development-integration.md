@@ -6,6 +6,8 @@ This guide describes development, reuse and validation from project files, gatew
 Use the index for environment setup, databases and deployment; this chapter does not require access to a business database.
 Earlier documentation is retained and linked at the end. Outdated method counts and missing test entry points are identified below.
 
+The standalone station plan and resource occupancy charts added on 2026-11-13 are documented in [chapter 13](13-operation-plan-integration.md), including self-contained `@switchyard/operation-plan` examples, component contracts, translation, and offline packaging. The station Gateway guidance in this chapter continues to describe `@switchyard/station-layout`.
+
 ## 1. Directories and runtime boundaries
 
 | Path | Responsibility |
@@ -17,6 +19,7 @@ Earlier documentation is retained and linked at the end. Outdated method counts 
 | `switchyard-vue/src/components/ui` | Shared buttons, dividers and icons |
 | `switchyard-vue/src/locales` | Chinese and English messages |
 | `SwitchYard.StationLayout/frontend` | Reusable Vue station-layout component |
+| `SwitchYard.OperationPlan/frontend` | Reusable Vue station plan chart, resource occupancy chart, and pure algorithms |
 | `SwitchYard.StationLayout/backend` | Host-independent layout contracts and application logic |
 | `SwitchYard.WebApi/SwitchYard.Service/StationLayout` | SwitchYard database, authorization, migration and ID adapters |
 

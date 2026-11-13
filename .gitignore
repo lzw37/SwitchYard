@@ -394,6 +394,8 @@ switchyardvid
 !/switchyard-vue/src/assets/capacity_fig/2D_operation_playback.gif
 !/switchyard-vue/src/assets/capacity_fig/3D_operation_playback.gif
 SwitchYard.StationLayout/frontend/dist
+SwitchYard.OperationPlan/frontend/dist
+SwitchYard.OperationPlan/frontend/*.tgz
 SwitchYard.WebApi/SwitchYard.OperationProcess.Tests
 switchyard-vue/checks
 switchyard-vue/tests

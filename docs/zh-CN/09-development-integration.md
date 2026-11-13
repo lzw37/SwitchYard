@@ -6,6 +6,8 @@
 环境安装、数据库和发布操作请从文档目录进入相应章节；本篇不要求访问业务数据库。
 保留的旧文档见文末，其中已过时的接口数量和缺失测试入口在本文明确说明。
 
+2026-11-13 新增的独立作业计划大表与资源占用图见[第 13 章](13-operation-plan-integration.md)，包含 `@switchyard/operation-plan` 的自包含接入示例、组件契约、翻译和离线打包说明。本章其余站场 Gateway 说明继续针对 `@switchyard/station-layout`。
+
 ## 1. 目录与运行边界
 
 | 路径 | 责任 |
@@ -17,6 +19,7 @@
 | `switchyard-vue/src/components/ui` | 共享按钮、分隔条与图标 |
 | `switchyard-vue/src/locales` | 中英文词条 |
 | `SwitchYard.StationLayout/frontend` | 可复用 Vue 站场布局组件 |
+| `SwitchYard.OperationPlan/frontend` | 可复用 Vue 作业计划大表、资源占用图和纯算法 |
 | `SwitchYard.StationLayout/backend` | 宿主无关的布局契约与应用逻辑 |
 | `SwitchYard.WebApi/SwitchYard.Service/StationLayout` | SwitchYard 的数据库、权限、迁移和 ID 适配 |
 
