@@ -10,7 +10,6 @@
 
 <script setup lang="ts">
 import { useI18n } from 'vue-i18n'
-const { t } = useI18n()
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef } from 'vue'
 import StationPlanView from '../components/StationPlanView.vue'
 import TrackOccupancyGantt from '../components/TrackOccupancyGantt.vue'
