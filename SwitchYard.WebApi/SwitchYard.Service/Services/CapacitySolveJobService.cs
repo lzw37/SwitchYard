@@ -87,7 +87,7 @@ public sealed class CapacitySolveJobService
         return (Clone(job), null);
     }
 
-    public (CapacitySolveJob? Job, string? Error) UpdateDraft(string jobId, CapacitySolveDraftRequest request)
+    public (CapacitySolveJob? Job, string? Error) UpdateDraft(string jobId, CapacitySolveDraftRequest request, string currentUsername)
     {
         if (!_jobs.TryGetValue(jobId, out var record)) return (null, "任务不存在。");
         lock (record)
@@ -103,7 +103,7 @@ public sealed class CapacitySolveJobService
             var job = Clone(record.Job);
             job.Name = string.IsNullOrWhiteSpace(request.Name) ? job.Name : request.Name.Trim();
             job.AgentId = request.AgentId?.Trim() ?? string.Empty;
-            job.AgentName = _agents.GetAgents(job.RequestedBy).FirstOrDefault(agent => agent.AgentId == job.AgentId)?.Name ?? job.AgentId;
+            job.AgentName = _agents.GetAgents(currentUsername).FirstOrDefault(agent => agent.AgentId == job.AgentId)?.Name ?? job.AgentId;
             job.ModelId = request.ModelId?.Trim() ?? string.Empty;
             job.Settings = CapacitySolvePresetService.NormalizeSettings(request.Settings ?? ReadSettings(input) ?? record.Job.Settings);
             input = ApplySettings(input, job.Settings);
@@ -172,13 +172,13 @@ public sealed class CapacitySolveJobService
         return null;
     }
 
-    public Task<(CapacitySolveJob? Job, string? Error)> StartAsync(string jobId, long revision, CancellationToken cancellationToken, bool requestedByAdmin = false) =>
-        StartRunAsync(jobId, revision, cancellationToken, requestedByAdmin);
+    public Task<(CapacitySolveJob? Job, string? Error)> StartAsync(string jobId, long revision, string currentUsername, CancellationToken cancellationToken, bool requestedByAdmin = false) =>
+        StartRunAsync(jobId, revision, currentUsername, cancellationToken, requestedByAdmin);
 
-    public Task<(CapacitySolveJob? Job, string? Error)> RetryAsync(string jobId, CancellationToken cancellationToken, bool requestedByAdmin = false) =>
-        StartRunAsync(jobId, null, cancellationToken, requestedByAdmin);
+    public Task<(CapacitySolveJob? Job, string? Error)> RetryAsync(string jobId, string currentUsername, CancellationToken cancellationToken, bool requestedByAdmin = false) =>
+        StartRunAsync(jobId, null, currentUsername, cancellationToken, requestedByAdmin);
 
-    private async Task<(CapacitySolveJob? Job, string? Error)> StartRunAsync(string jobId, long? revision, CancellationToken cancellationToken, bool requestedByAdmin)
+    private async Task<(CapacitySolveJob? Job, string? Error)> StartRunAsync(string jobId, long? revision, string currentUsername, CancellationToken cancellationToken, bool requestedByAdmin)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_jobs.TryGetValue(jobId, out var record)) return (null, "任务不存在。");
@@ -201,7 +201,7 @@ public sealed class CapacitySolveJobService
             candidate.SaturatedPlanContext = planContext;
             if (rerun) candidate.RunNumber++;
             executionId = candidate.ExecutionId;
-            if (!_agents.TryReserve(record.Request.AgentId, record.Request.ModelId, executionId, job.RequestedBy,
+            if (!_agents.TryReserve(record.Request.AgentId, record.Request.ModelId, executionId, currentUsername,
                 out connectionId, out var agent, out resources, out var error, RequiredModelVersion(record.Request))) return (null, error);
             job.RequiresAcknowledgement = true; job.AcceptedAt = null;
             job.StartedAt = null; job.CompletedAt = null; job.Error = null; job.Progress = 0;

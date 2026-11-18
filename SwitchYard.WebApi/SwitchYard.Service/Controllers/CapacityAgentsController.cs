@@ -157,9 +157,9 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpPut("jobs/{jobId}/draft")]
     public IActionResult UpdateDraft(string jobId, [FromBody] CapacitySolveDraftRequest request)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out var username);
         if (access != null) return access;
-        var (job, error) = _jobs.UpdateDraft(jobId, request);
+        var (job, error) = _jobs.UpdateDraft(jobId, request, username);
         return job == null ? Conflict(new { message = error }) : Ok(job);
     }
 
@@ -167,9 +167,9 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpPost("jobs/{jobId}/start")]
     public async Task<IActionResult> StartJob(string jobId, [FromBody] CapacitySolveStartRequest request, CancellationToken cancellationToken)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out var username);
         if (access != null) return access;
-        var (job, error) = await _jobs.StartAsync(jobId, request.Revision, cancellationToken, IsAdmin());
+        var (job, error) = await _jobs.StartAsync(jobId, request.Revision, username, cancellationToken, IsAdmin());
         if (job == null) return Conflict(new { message = error });
         if (error != null) return StatusCode(503, job);
         return AcceptedAtAction(nameof(GetJob), new { jobId = job.JobId }, job);
@@ -310,7 +310,7 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpPost("jobs/{jobId}/cancel")]
     public async Task<IActionResult> CancelJob(string jobId)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out _);
         if (access != null) return access;
         return Ok(await _jobs.CancelAsync(jobId));
     }
@@ -319,9 +319,9 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpPost("jobs/{jobId}/retry")]
     public async Task<IActionResult> RetryJob(string jobId, CancellationToken cancellationToken)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out var username);
         if (access != null) return access;
-        var (job, error) = await _jobs.RetryAsync(jobId, cancellationToken, IsAdmin());
+        var (job, error) = await _jobs.RetryAsync(jobId, username, cancellationToken, IsAdmin());
         if (job == null) return Conflict(new { message = error });
         if (error != null) return StatusCode(503, job);
         return AcceptedAtAction(nameof(GetJob), new { jobId = job.JobId }, job);
@@ -331,7 +331,7 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpDelete("jobs/{jobId}")]
     public IActionResult DeleteJob(string jobId)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out _);
         if (access != null) return access;
         return _jobs.Delete(jobId) ? NoContent() : Conflict(new { message = "请先取消任务并等待计算代理确认停止，再删除记录。" });
     }
@@ -340,7 +340,7 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpGet("jobs/{jobId}/input")]
     public IActionResult GetJobInput(string jobId)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out _);
         return access ?? Ok(_jobs.GetInput(jobId));
     }
 
@@ -348,15 +348,17 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpGet("jobs/{jobId}/logs")]
     public IActionResult GetJobLogs(string jobId, [FromQuery] long after = 0, [FromQuery] int limit = 1000)
     {
-        var access = CheckJobAccess(jobId);
+        var access = CheckJobAccess(jobId, out _);
         return access ?? Ok(_jobs.GetLogs(jobId, after, limit));
     }
 
-    private IActionResult? CheckJobAccess(string jobId)
+    private IActionResult? CheckJobAccess(string jobId, out string username)
     {
+        username = User.Identity?.Name ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(username)) return Unauthorized();
         var job = _jobs.Get(jobId, includeResult: false);
         if (job == null) return NotFound();
-        return !IsAdmin() && !string.Equals(job.RequestedBy, User.Identity?.Name, StringComparison.Ordinal) ? Forbid() : null;
+        return !IsAdmin() && !string.Equals(job.RequestedBy, username, StringComparison.Ordinal) ? Forbid() : null;
     }
 
     [Authorize]
