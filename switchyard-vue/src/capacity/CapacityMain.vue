@@ -2,27 +2,27 @@
     <section class="capacity-main">
         <div class="capacity-tabs-wrapper">
             <div class="workspace-topbar">
-            <div class="left-controls">
-                <ActionButton :label="t('capacityMain.buttons.instanceManager')" :icon="actionIcons.folder" @click="showInstanceManager = true" />
-                <el-select
-                    v-model="selectedInstance"
-                    :placeholder="t('capacityMain.placeholders.selectInstance')"
-                    :loading="loadingInstances"
-                    :disabled="loadingInstances"
-                    class="instance-select"
-                >
-                    <el-option v-for="inst in activeInstances" :key="inst.id" :label="inst.name" :value="inst.id" />
-                    <el-option v-if="unavailableInstance" :label="unavailableInstance.name" :value="unavailableInstance.id" disabled />
-                </el-select>
-            </div>
+            <CapacityBrand class="workspace-brand" />
             <div class="right-controls">
-                <ActionButton :label="t(currentLocale === 'zh' ? 'common.language.en' : 'common.language.zh')"
+                <button class="project-switch" type="button" :title="currentInstance ? `${currentInstance.name} · ${currentInstance.id}` : t('capacityProjects.selectOrCreate')"
+                    :aria-label="t('capacityProjects.title')" @click="openProjectManager">
+                    <el-icon><FolderOpened /></el-icon>
+                    <span class="project-copy"><span class="project-label">{{ t('capacityProjects.current') }}</span><strong>{{ currentInstance?.name || t('capacityProjects.select') }}</strong></span>
+                    <el-icon><ArrowRight /></el-icon>
+                </button>
+                <button class="language-switch" type="button"
+                    :aria-label="t(currentLocale === 'zh' ? 'common.language.en' : 'common.language.zh')"
+                    :title="t(currentLocale === 'zh' ? 'common.language.en' : 'common.language.zh')"
                     @click="switchLanguage(currentLocale === 'zh' ? 'en' : 'zh')">
                     <span class="language-code">{{ currentLocale === 'zh' ? 'EN' : '中' }}</span>
-                </ActionButton>
+                </button>
                 <el-dropdown class="user-dropdown" @command="handleUserMenuCommand">
                     <button class="user-menu-trigger" type="button" :aria-label="`${userDisplayName} · ${userDisplayRole}`"
-                        :title="`${userDisplayName} · ${userDisplayRole}`"><el-icon><User /></el-icon></button>
+                        :title="`${userDisplayName} · ${userDisplayRole}`">
+                        <span class="user-avatar" aria-hidden="true"><el-icon><User /></el-icon></span>
+                        <span class="user-menu-copy"><span class="user-menu-name">{{ userDisplayName }}</span><span class="user-menu-role">{{ userDisplayRole }}</span></span>
+                        <el-icon class="user-menu-arrow" aria-hidden="true"><ArrowDown /></el-icon>
+                    </button>
                     <template #dropdown>
                         <el-dropdown-menu>
                             <el-dropdown-item command="userinfo">
@@ -40,42 +40,42 @@
             </div>
             </div>
             <el-tabs v-model="activeTab" class="capacity-tabs">
-                <el-tab-pane :label="t('capacityMain.tabs.stationLayout')" name="stationLayout">
+                <el-tab-pane :label="t('capacityMain.tabs.stationLayout')" name="stationLayout" :disabled="!hasSelectedInstance">
                     <div v-if="hasSelectedInstance" class="station-layout-pane">
                         <StationLayout :selected-instance-id="selectedInstance || ''" :active="activeTab === 'stationLayout'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.routeDesign')" name="routeDesign" lazy>
+                <el-tab-pane :label="t('capacityMain.tabs.routeDesign')" name="routeDesign" :disabled="!hasSelectedInstance" lazy>
                     <div v-if="hasSelectedInstance" class="route-design-pane">
                         <RouteDesign :selected-instance-id="selectedInstance || ''" :active="activeTab === 'routeDesign'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.traction')" name="traction" lazy>
+                <el-tab-pane :label="t('capacityMain.tabs.traction')" name="traction" :disabled="!hasSelectedInstance" lazy>
                     <div v-if="hasSelectedInstance" class="traction-pane">
                         <TractionMain :selected-instance-id="selectedInstance || ''" :active="activeTab === 'traction'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.calcParams')" name="calcParams" lazy>
+                <el-tab-pane :label="t('capacityMain.tabs.calcParams')" name="calcParams" :disabled="!hasSelectedInstance" lazy>
                     <div v-if="hasSelectedInstance" class="calculation-parameters-pane">
                         <CalculationParameters :selected-instance-id="selectedInstance || ''" :active="activeTab === 'calcParams'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.operationPlan')" name="operationPlan">
+                <el-tab-pane :label="t('capacityMain.tabs.operationPlan')" name="operationPlan" :disabled="!hasSelectedInstance">
                     <div v-if="hasSelectedInstance" class="operation-plan-pane">
                         <OperationPlan :selected-instance-id="selectedInstance || ''" :active="activeTab === 'operationPlan'" :view-plan-request="viewPlanRequest" :creating-solve-task="!!newSolveTaskRequest" @model-solve="openModelSolving" @view-plan-request-handled="finishViewPlanRequest" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.modelSolving')" name="modelSolving" lazy>
+                <el-tab-pane :label="t('capacityMain.tabs.modelSolving')" name="modelSolving" :disabled="!hasSelectedInstance" lazy>
                     <div class="model-solving-pane">
-                        <ModelSolving :selected-instance-id="selectedInstance || ''" :active="activeTab === 'modelSolving'" :new-task-request="newSolveTaskRequest" @new-task-request-handled="finishNewTaskRequest" @view-plan="openResultPlan" />
+                        <ModelSolving v-if="hasSelectedInstance" :selected-instance-id="selectedInstance || ''" :active="activeTab === 'modelSolving'" :new-task-request="newSolveTaskRequest" @new-task-request-handled="finishNewTaskRequest" @view-plan="openResultPlan" />
                     </div>
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.resultAnalysis')" name="resultAnalysis" lazy>
+                <el-tab-pane :label="t('capacityMain.tabs.resultAnalysis')" name="resultAnalysis" :disabled="!hasSelectedInstance" lazy>
                     <div v-if="hasSelectedInstance" class="result-analysis-pane">
                         <el-config-provider size="small">
                             <ResultAnalysis :key="selectedInstance || ''" :selected-instance-id="selectedInstance || ''" :active="activeTab === 'resultAnalysis'" />
@@ -83,7 +83,7 @@
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
-                <el-tab-pane :label="t('capacityMain.tabs.simulation')" name="simulation">
+                <el-tab-pane :label="t('capacityMain.tabs.simulation')" name="simulation" :disabled="!hasSelectedInstance">
                     <div v-if="hasSelectedInstance" class="operation-simulation-pane">
                         <OperationSimulation :selected-instance-id="selectedInstance || ''" :active="activeTab === 'simulation'" />
                     </div>
@@ -92,9 +92,12 @@
             </el-tabs>
         </div>
 
-        <el-dialog v-model="showInstanceManager" :title="t('capacityMain.dialogs.instanceManagerTitle')" width="90%"
-            :close-on-click-modal="false" :before-close="handleCloseInstanceManager">
-            <CapacityInstanceManager :active="showInstanceManager" @instances-changed="loadInstances" />
+        <el-dialog v-model="showInstanceManager" :title="t('capacityProjects.title')" width="96%" top="4vh"
+            :close-on-click-modal="false" append-to-body>
+            <div class="project-manager-pane">
+                <CapacityInstanceManager :instances="instances" :current-instance="currentInstance" :loading="loadingInstances" :unavailable="!!unavailableInstance"
+                    @refresh="loadInstances" @load="loadProject" @unload="unloadProject" @instances-changed="handleInstancesChanged" @deleted="handleProjectDeleted" />
+            </div>
         </el-dialog>
         <el-dialog
             v-model="showUserManagement"
@@ -114,9 +117,7 @@ import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
-import ActionButton from '@/components/ui/ActionButton.vue'
-import { actionIcons } from '@/components/ui/actionIcons'
-import { User } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, FolderOpened, User } from '@element-plus/icons-vue'
 import StationLayout from './StationLayout.vue'
 import RouteDesign from './RouteDesign.vue'
 import TractionMain from '@/traction/TractionMain.vue'
@@ -127,21 +128,15 @@ import ModelSolving from './ModelSolving.vue'
 import ResultAnalysis from './ResultAnalysis.vue'
 import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationRequest } from './planNavigation'
 import CapacityInstanceManager from './CapacityInstanceManager.vue'
+import CapacityBrand from '@/components/ui/WorkspaceBrand.vue'
 import UserManagement from '@/views/UserManagement.vue'
+import type { CapacityInstance } from './capacityProjects'
 
 const router = useRouter()
 const { t, locale } = useI18n()
 const authStore = useAuthStore()
 
 authStore.hydrateFromStorage()
-
-interface CapacityInstance {
-    id: string
-    name: string
-    owner: string
-    createdDate: string
-    isActive: number
-}
 
 const activeTab = ref('stationLayout')
 const selectedInstance = ref<string | null>(null)
@@ -177,7 +172,42 @@ const showInstanceManager = ref(false)
 const showUserManagement = ref(false)
 const loadingInstances = ref(false)
 const activeInstances = computed(() => instances.value.filter((item) => Number(item.isActive) === 1))
+const currentInstance = computed(() => instances.value.find(item => item.id === selectedInstance.value) || unavailableInstance.value)
 const hasSelectedInstance = computed(() => Boolean(selectedInstance.value))
+
+// Keep the loaded project separate from the row being inspected in project management.
+const projectStorageKey = `capacity:current-project:${authStore.username.trim().toLowerCase()}`
+let restoreStoredProject = true
+watch(selectedInstance, id => {
+    try {
+        if (id) localStorage.setItem(projectStorageKey, id)
+        else localStorage.removeItem(projectStorageKey)
+    } catch { /* Project selection also works when browser storage is unavailable. */ }
+}, { flush: 'sync' })
+
+function loadProject(instance: CapacityInstance) {
+    if (!activeInstances.value.some(item => item.id === instance.id)) return
+    restoreStoredProject = false
+    selectedInstance.value = instance.id
+    activeTab.value = 'stationLayout'
+    showInstanceManager.value = false
+}
+function unloadProject() {
+    restoreStoredProject = false
+    selectedInstance.value = null
+    activeTab.value = 'stationLayout'
+    showInstanceManager.value = true
+}
+function openProjectManager() {
+    showInstanceManager.value = true
+    void loadInstances({ preserveSelection: true })
+}
+function handleProjectDeleted(id: string) {
+    if (selectedInstance.value === id) unloadProject()
+}
+function handleInstancesChanged() {
+    void loadInstances({ preserveSelection: false })
+}
 const userDisplayName = computed(() => authStore.username.trim() || t('common.userMenu.guest'))
 const userDisplayRole = computed(() => {
     const role = authStore.role.trim()
@@ -211,6 +241,7 @@ const handleUserMenuCommand = (command: string) => {
     }
 
     if (command === 'logout') {
+        unloadProject()
         authStore.clearAuth()
         ElMessage.success(t('common.userMenu.loggedOut'))
         router.replace('/login')
@@ -231,11 +262,21 @@ const loadInstances = async (options?: { preserveSelection?: boolean }) => {
             isActive: Number(item.isActive ?? 1),
         }))
 
+        if (restoreStoredProject) {
+            restoreStoredProject = false
+            let storedId: string | null = null
+            try { storedId = localStorage.getItem(projectStorageKey) } catch { /* Storage is optional. */ }
+            selectedInstance.value = activeInstances.value.find(item => item.id === storedId)?.id || null
+            if (!selectedInstance.value) {
+                try { localStorage.removeItem(projectStorageKey) } catch { /* Storage is optional. */ }
+            }
+        }
+
         if (!activeInstances.value.some((item) => item.id === selectedInstance.value)) {
             // A background refresh must not unmount pages containing unsaved drafts.
-            if (options?.preserveSelection && selectedInstance.value) {
+            if (options?.preserveSelection !== false && selectedInstance.value) {
                 unavailableInstance.value = previousSelection || { id: selectedInstance.value, name: selectedInstance.value, owner: '', createdDate: '', isActive: 0 }
-            } else selectedInstance.value = activeInstances.value[0]?.id || null
+            } else if (selectedInstance.value) unloadProject()
         } else unavailableInstance.value = null
     } catch (error: any) {
         if (version !== instanceLoadVersion) return
@@ -248,30 +289,40 @@ const loadInstances = async (options?: { preserveSelection?: boolean }) => {
 watch(activeTab, () => { void loadInstances({ preserveSelection: true }) })
 onBeforeUnmount(() => { instanceLoadVersion++ })
 
-// 关闭实例管理对话框
-const handleCloseInstanceManager = (done: () => void) => {
-    done()
-    void loadInstances()
+async function initializeProjects() {
+    await loadInstances()
+    if (!selectedInstance.value) showInstanceManager.value = true
 }
-
-// 组件挂载时加载实例
-onMounted(() => {
-    void loadInstances()
-})
+onMounted(() => { void initializeProjects() })
 
 </script>
 
 <style scoped>
 .capacity-main { display:flex; flex-direction:column; width:100%; height:100dvh; padding:12px 16px; overflow:hidden; background:var(--sy-surface,#fff); }
-.capacity-tabs-wrapper { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-rows:40px minmax(0,1fr); gap:10px 12px; flex:1; min-height:0; min-width:0; }
+.capacity-tabs-wrapper { display:grid; grid-template-columns:auto minmax(0,1fr) auto; grid-template-rows:40px minmax(0,1fr); gap:10px 16px; flex:1; min-height:0; min-width:0; }
 .workspace-topbar { display:contents; }
-.left-controls, .right-controls { display:flex; align-items:center; align-self:center; gap:8px; min-width:0; grid-row:1; }
-.left-controls { grid-column:1; }
-.right-controls { grid-column:3; }
-.instance-select { width:clamp(90px,17vw,220px); min-width:0; }
-.language-code { font-size:11px; font-weight:600; }
-.user-menu-trigger { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border:1px solid var(--sy-border,#dfe4ea); border-radius:50%; color:var(--el-color-primary); background:#fff; cursor:pointer; }
+.workspace-brand { grid-column:1; grid-row:1; align-self:center; justify-content:center; width:clamp(200px,calc(18vw - 20px),236px); padding-inline:18px; }
+.right-controls { display:flex; align-items:center; align-self:center; gap:8px; min-width:0; grid-row:1; grid-column:3; }
+.project-manager-pane { height:min(76dvh,900px); min-height:0; overflow:hidden; }
+.project-switch { display:flex; align-items:center; gap:8px; width:clamp(112px,12vw,170px); min-width:0; height:40px; padding:4px 10px; border:1px solid var(--sy-border,#dfe4ea); border-radius:6px; background:var(--sy-surface-muted,#f6f8fa); color:var(--el-color-primary); cursor:pointer; text-align:left; }
+.project-switch:hover { background:var(--el-color-primary-light-9); }
+.project-switch:focus-visible { outline:2px solid var(--el-color-primary); outline-offset:2px; }
+.project-switch > .el-icon { flex-shrink:0; }
+.project-copy { display:flex; flex:1; flex-direction:column; gap:2px; min-width:0; }
+.project-label { color:var(--el-text-color-secondary); font-size:10px; }
+.project-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+.language-switch { display:inline-flex; align-items:center; justify-content:center; flex:0 0 44px; width:44px; height:40px; padding:0; border:1px solid var(--sy-border,#dfe4ea); border-radius:6px; color:var(--el-color-primary); background:var(--sy-surface,#fff); font-family:inherit; cursor:pointer; }
+.language-switch:hover { background:var(--el-color-primary-light-9); }
+.language-code { font-size:12px; font-weight:600; }
+.user-dropdown { min-width:0; }
+.user-menu-trigger { display:inline-flex; align-items:center; gap:8px; min-width:110px; max-width:230px; height:40px; padding:4px 8px; border:1px solid var(--sy-border,#dfe4ea); border-radius:6px; color:var(--sy-text,#334155); background:var(--sy-surface,#fff); font-family:inherit; text-align:left; cursor:pointer; }
 .user-menu-trigger:hover { background:var(--el-color-primary-light-9); }
+.user-avatar { display:inline-flex; align-items:center; justify-content:center; flex:0 0 28px; width:28px; height:28px; border-radius:50%; color:var(--el-color-primary); background:var(--el-color-primary-light-9); }
+.user-menu-copy { display:flex; flex:1; flex-direction:column; gap:2px; min-width:0; }
+.user-menu-name, .user-menu-role { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.user-menu-name { font-size:12px; font-weight:600; line-height:15px; }
+.user-menu-role { color:var(--el-text-color-secondary); font-size:10px; line-height:12px; }
+.user-menu-arrow { flex-shrink:0; color:var(--el-text-color-secondary); font-size:11px; }
 .capacity-tabs { display:contents; }
 .capacity-tabs :deep(> .el-tabs__header) { grid-column:2; grid-row:1; min-width:0; margin:0; }
 .capacity-tabs :deep(> .el-tabs__header > .el-tabs__nav-wrap) { min-width:0; }
@@ -279,5 +330,18 @@ onMounted(() => {
 .capacity-tabs :deep(> .el-tabs__content) { grid-column:1 / -1; grid-row:2; }
 .capacity-tabs :deep(> .el-tabs__content > .el-tab-pane) { height:100%; }
 .station-layout-pane, .traction-pane, .route-design-pane, .calculation-parameters-pane, .operation-plan-pane, .operation-simulation-pane, .model-solving-pane, .result-analysis-pane { width:100%; height:100%; min-width:0; min-height:0; overflow:hidden; }
+@media (max-width:1100px) {
+    .capacity-tabs-wrapper { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:40px 40px minmax(0,1fr); }
+    .workspace-brand { width:auto; }
+    .right-controls { grid-column:2; }
+    .capacity-tabs :deep(> .el-tabs__header) { grid-column:1 / -1; grid-row:2; }
+    .capacity-tabs :deep(> .el-tabs__content) { grid-row:3; }
+}
 @media (max-width:768px) { .capacity-main { padding:8px; } .capacity-tabs-wrapper { column-gap:8px; } }
+@media (max-width:600px) {
+    .capacity-tabs-wrapper { grid-template-columns:minmax(0,1fr); grid-template-rows:36px 40px 40px minmax(0,1fr); }
+    .right-controls { grid-column:1; grid-row:2; justify-self:end; }
+    .capacity-tabs :deep(> .el-tabs__header) { grid-row:3; }
+    .capacity-tabs :deep(> .el-tabs__content) { grid-row:4; }
+}
 </style>

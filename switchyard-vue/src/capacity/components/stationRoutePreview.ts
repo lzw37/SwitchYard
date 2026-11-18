@@ -1,4 +1,5 @@
 import { conflictMovementKey, conflictOccupationKey, findOccupationConflicts } from '../operationPlanConflicts.ts'
+import { getStationRouteHighlightColor } from '../routeColors.ts'
 
 export interface PreviewMovement {
     trainID: string
@@ -11,6 +12,7 @@ export interface PreviewMovement {
 export interface PreviewRoute {
     id: string
     name?: string
+    type?: string
     linkIDs?: string[]
     nodeIDs?: string[]
     startNodeID?: string
@@ -28,7 +30,7 @@ export interface PreviewHighlight {
     occupancy?: boolean
 }
 
-// Reserve red for conflicts, including when many trains are selected.
+// Distinct colors identify the traction calculation route and its continuation.
 const trainColors = ['#2563eb', '#059669', '#9333ea', '#d97706', '#0891b2', '#4f46e5']
 export const previewTrainColor = (index: number) => trainColors[index % trainColors.length]!
 
@@ -66,7 +68,7 @@ export function buildStationRoutePreview(
     for (const movement of selectedMovements) {
         const route = routeMap.get(movement.routeID)
         const highlight = route && routeHighlight(route, `route:${conflictMovementKey(movement.trainID, movement.movementID)}`,
-            previewTrainColor(selectedTrainIDs.indexOf(movement.trainID)))
+            getStationRouteHighlightColor(route.type || ''))
         if (!highlight) {
             missingRouteIDs.add(conflictMovementKey(movement.trainID, movement.movementID))
             continue

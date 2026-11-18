@@ -1,56 +1,58 @@
 <template>
     <div class="hump-instance-manager">
-        <div class="toolbar">
-            <el-button type="primary" @click="openCreate">
-                {{ t('humpInstance.buttons.create') }}
-            </el-button>
-            <el-button type="primary" :loading="loading" @click="loadInstances">
-                {{ t('humpInstance.buttons.refresh') }}
-            </el-button>
+        <div v-if="currentInstance" class="current-instance-banner">
+            <div class="current-instance-copy"><span>{{ t('humpMain.instances.current') }}</span><strong>{{ currentInstance.name }}</strong><span>{{ currentInstance.id }}</span></div>
+            <el-button type="warning" :disabled="busy" @click="emit('unload')">{{ t('humpMain.instances.leave') }}</el-button>
         </div>
+        <el-alert v-else :title="t('humpMain.instances.noInstance')" :description="t('humpMain.instances.loadHint')" type="warning" :closable="false" show-icon />
+        <el-alert v-if="unavailable" :title="t('humpMain.instances.unavailableHint')" type="warning" :closable="false" show-icon />
+        <div class="instance-page" :style="{ '--instance-list-width': `${listWidth}px` }">
+            <section class="instance-list">
+                <div class="panel-header">
+                    <h3>{{ t('humpMain.instances.list') }}</h3>
+                    <div class="header-actions">
+                        <el-button size="small" :icon="Refresh" :loading="parentLoading" :disabled="busy" @click="emit('refresh')">{{ t('humpInstance.buttons.refresh') }}</el-button>
+                        <el-button size="small" type="primary" :icon="Plus" :disabled="busy" @click="openCreate">{{ t('humpInstance.buttons.create') }}</el-button>
+                    </div>
+                </div>
+                <el-input v-model="filter" :placeholder="t('humpMain.instances.search')" :aria-label="t('humpMain.instances.search')" clearable :prefix-icon="Search" />
+                <el-table :data="pagedInstances" class="instance-table" height="100%" v-loading="parentLoading" highlight-current-row row-key="id" :current-row-key="selectedId" @row-click="selectRow">
+                    <el-table-column prop="id" label="ID" width="180" show-overflow-tooltip />
+                    <el-table-column prop="name" :label="t('humpInstance.columns.name')" min-width="140" show-overflow-tooltip />
+                    <el-table-column prop="owner" :label="t('humpInstance.columns.owner')" min-width="110" show-overflow-tooltip />
+                    <el-table-column :label="t('humpInstance.columns.isActive')" width="90">
+                        <template #default="{ row }"><el-tag :type="row.isActive === 1 ? 'success' : 'info'" size="small">{{ t(row.isActive === 1 ? 'humpInstance.status.active' : 'humpInstance.status.inactive') }}</el-tag></template>
+                    </el-table-column>
+                    <el-table-column :label="t('humpInstance.columns.actions')" width="100" fixed="right">
+                        <template #default="{ row }"><el-button type="primary" size="small" :disabled="row.isActive !== 1 || parentLoading || busy" @click.stop="loadInstance(row)">{{ t('humpMain.instances.load') }}</el-button></template>
+                    </el-table-column>
+                </el-table>
+                <div class="table-footer">
+                    <el-pagination background v-model:current-page="pagination.pageNumber" v-model:page-size="pagination.pageSize" :page-sizes="pageSizes"
+                        :total="filteredInstances.length" :pager-count="5" layout="total, sizes, prev, pager, next" small />
+                </div>
+            </section>
 
-        <el-table :data="instances" style="width: 100%" v-loading="loading">
-            <el-table-column prop="id" label="ID" width="200" />
-            <el-table-column prop="name" :label="t('humpInstance.columns.name')" min-width="200" />
-            <el-table-column prop="owner" :label="t('humpInstance.columns.owner')" width="150" />
-            <el-table-column prop="createdDate" :label="t('humpInstance.columns.createdDate')" width="180">
-                <template #default="{ row }">
-                    {{ formatDate(row.createdDate) }}
-                </template>
-            </el-table-column>
-            <el-table-column :label="t('humpInstance.columns.isActive')" width="100">
-                <template #default="{ row }">
-                    <el-tag :type="row.isActive === 1 ? 'success' : 'info'">
-                        {{ row.isActive === 1 ? t('humpInstance.status.active') : t('humpInstance.status.inactive') }}
-                    </el-tag>
-                </template>
-            </el-table-column>
-            <el-table-column :label="t('humpInstance.columns.actions')" width="280" fixed="right">
-                <template #default="{ row }">
-                    <el-button size="small" type="success" @click="openCopy(row)">
-                        {{ tr('humpInstance.buttons.copy', '复制', 'Copy') }}
-                    </el-button>
-                    <el-button size="small" @click="openEdit(row)">
-                        {{ t('humpInstance.buttons.edit') }}
-                    </el-button>
-                    <el-button size="small" type="danger" @click="confirmDelete(row)">
-                        {{ t('humpInstance.buttons.delete') }}
-                    </el-button>
-                </template>
-            </el-table-column>
-        </el-table>
+            <PaneDivider v-model="listWidth" class="instance-divider" :min="380" :max="Math.max(380, viewportWidth - 420)" :reset-value="720" />
 
-        <div class="table-footer">
-            <el-pagination
-                background
-                :current-page="pagination.pageNumber"
-                :page-size="pagination.pageSize"
-                :page-sizes="pageSizes"
-                :total="pagination.totalCount"
-                layout="total, sizes, prev, pager, next, jumper"
-                @current-change="handleCurrentChange"
-                @size-change="handleSizeChange"
-            />
+            <section class="instance-detail">
+                <div class="panel-header">
+                    <h3>{{ t('humpMain.instances.details') }}</h3>
+                    <div v-if="selectedInstance" class="header-actions">
+                        <el-button size="small" type="success" :icon="CopyDocument" :disabled="busy || parentLoading" @click="openCopy(selectedInstance)">{{ t('humpInstance.buttons.copy') }}</el-button>
+                        <el-button size="small" :icon="Edit" :disabled="busy || parentLoading" @click="openEdit(selectedInstance)">{{ t('humpInstance.buttons.edit') }}</el-button>
+                        <el-button size="small" type="danger" :icon="Delete" :disabled="busy || parentLoading" @click="confirmDelete(selectedInstance)">{{ t('humpInstance.buttons.delete') }}</el-button>
+                    </div>
+                </div>
+                <el-descriptions v-if="selectedInstance" :column="1" border>
+                    <el-descriptions-item label="ID">{{ selectedInstance.id }}</el-descriptions-item>
+                    <el-descriptions-item :label="t('humpInstance.columns.name')">{{ selectedInstance.name }}</el-descriptions-item>
+                    <el-descriptions-item :label="t('humpInstance.columns.owner')">{{ selectedInstance.owner }}</el-descriptions-item>
+                    <el-descriptions-item :label="t('humpInstance.columns.createdDate')">{{ formatDate(selectedInstance.createdDate) }}</el-descriptions-item>
+                    <el-descriptions-item :label="t('humpInstance.columns.isActive')"><el-tag :type="selectedInstance.isActive === 1 ? 'success' : 'info'">{{ t(selectedInstance.isActive === 1 ? 'humpInstance.status.active' : 'humpInstance.status.inactive') }}</el-tag></el-descriptions-item>
+                </el-descriptions>
+                <el-empty v-else :description="t('humpMain.instances.selectDetails')" />
+            </section>
         </div>
 
         <el-dialog
@@ -58,6 +60,9 @@
             v-model="dialogVisible"
             width="500px"
             :close-on-click-modal="false"
+            :close-on-press-escape="!saving"
+            :show-close="!saving"
+            append-to-body
         >
             <el-form ref="formRef" :model="formData" :rules="rules" label-width="120px">
                 <el-form-item :label="t('humpInstance.columns.name')" prop="name">
@@ -74,7 +79,7 @@
                 </el-form-item>
             </el-form>
             <template #footer>
-                <el-button @click="dialogVisible = false">
+                <el-button :disabled="saving" @click="dialogVisible = false">
                     {{ t('humpInstance.buttons.cancel') }}
                 </el-button>
                 <el-button type="primary" :loading="saving" @click="handleSubmit">
@@ -88,6 +93,9 @@
             v-model="copyDialogVisible"
             width="500px"
             :close-on-click-modal="false"
+            :close-on-press-escape="!copying"
+            :show-close="!copying"
+            append-to-body
         >
             <el-form ref="copyFormRef" :model="copyForm" :rules="copyRules" label-width="120px">
                 <el-form-item :label="tr('humpInstanceManagement.copy.source', '原实例', 'Source Instance')">
@@ -123,7 +131,7 @@
                 />
             </el-form>
             <template #footer>
-                <el-button @click="copyDialogVisible = false">
+                <el-button :disabled="copying" @click="copyDialogVisible = false">
                     {{ t('humpInstance.buttons.cancel') }}
                 </el-button>
                 <el-button type="primary" :loading="copying" @click="handleCopy">
@@ -135,13 +143,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { CopyDocument, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import PaneDivider from '@/components/ui/PaneDivider.vue'
+import { useViewportSize } from '@/components/ui/useViewportSize'
 import axios from '@/utils/axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
 import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
-import { DEFAULT_PAGE_SIZES, type PagedResult } from '@/types/pagination'
+import { DEFAULT_PAGE_SIZES } from '@/types/pagination'
 import { getHumpMissingReferenceMessage } from '@/utils/humpMissingReference'
 
 interface HumpInstance {
@@ -152,14 +163,37 @@ interface HumpInstance {
     isActive: number
 }
 
+const props = withDefaults(defineProps<{
+    instances?: HumpInstance[]
+    currentInstance?: HumpInstance | null
+    parentLoading?: boolean
+    unavailable?: boolean
+}>(), { instances: () => [], currentInstance: null, parentLoading: false, unavailable: false })
+const emit = defineEmits<{
+    refresh: []
+    load: [id: string]
+    unload: []
+    instancesChanged: []
+    deleted: [id: string]
+}>()
+
 const { t, te, locale } = useI18n()
 const authStore = useAuthStore()
 authStore.hydrateFromStorage()
 
-const instances = ref<HumpInstance[]>([])
-const loading = ref(false)
+const filter = ref('')
+const selectedId = ref('')
+const listWidth = ref(720)
+const { width: viewportWidth } = useViewportSize()
+const selectedInstance = computed(() => props.instances.find(item => item.id === selectedId.value) || null)
+const filteredInstances = computed(() => {
+    const query = filter.value.trim().toLowerCase()
+    return query ? props.instances.filter(item => [item.id, item.name, item.owner].some(value => (value || '').toLowerCase().includes(query))) : props.instances
+})
 const saving = ref(false)
 const copying = ref(false)
+const deleting = ref(false)
+const busy = computed(() => saving.value || copying.value || deleting.value)
 const dialogVisible = ref(false)
 const copyDialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
@@ -170,7 +204,6 @@ const pageSizes = [...DEFAULT_PAGE_SIZES]
 const pagination = reactive({
     pageNumber: 1,
     pageSize: 10,
-    totalCount: 0,
 })
 
 const formData = reactive<HumpInstance>({
@@ -225,50 +258,22 @@ const copyRules = reactive<FormRules>({
     ],
 })
 
-const loadInstances = async () => {
-    loading.value = true
-    try {
-        const response = await axios.get<PagedResult<HumpInstance>>('/Hump/GetInstancePage', {
-            params: {
-                pageNumber: pagination.pageNumber,
-                pageSize: pagination.pageSize,
-            },
-        })
-
-        const result = response.data
-        const totalPages = Math.max(1, Math.ceil((result.totalCount || 0) / (result.pageSize || pagination.pageSize)))
-        if (result.totalCount > 0 && pagination.pageNumber > totalPages) {
-            pagination.pageNumber = totalPages
-            await loadInstances()
-            return
-        }
-
-        instances.value = (result.items || []).map((item) => ({
-            ...item,
-            isActive: Number(item.isActive ?? 1),
-        }))
-        pagination.pageNumber = result.pageNumber || pagination.pageNumber
-        pagination.pageSize = result.pageSize || pagination.pageSize
-        pagination.totalCount = result.totalCount || 0
-    } catch (error: any) {
-        console.error('Failed to load instances:', error)
-        instances.value = []
-        pagination.totalCount = 0
-        ElMessage.error(t('humpInstance.messages.loadError'))
-    } finally {
-        loading.value = false
+const pagedInstances = computed(() => filteredInstances.value.slice((pagination.pageNumber - 1) * pagination.pageSize, pagination.pageNumber * pagination.pageSize))
+watch([filter, () => pagination.pageSize], () => { pagination.pageNumber = 1 })
+watch(() => props.instances, rows => {
+    if (!rows.some(item => item.id === selectedId.value)) {
+        selectedId.value = rows.find(item => item.id === props.currentInstance?.id)?.id || rows[0]?.id || ''
     }
-}
+}, { immediate: true })
+watch(() => filteredInstances.value.length, count => {
+    pagination.pageNumber = Math.min(pagination.pageNumber, Math.max(1, Math.ceil(count / pagination.pageSize)))
+})
 
-const handleCurrentChange = (pageNumber: number) => {
-    pagination.pageNumber = pageNumber
-    void loadInstances()
-}
-
-const handleSizeChange = (pageSize: number) => {
-    pagination.pageSize = pageSize
-    pagination.pageNumber = 1
-    void loadInstances()
+function selectRow(row: HumpInstance) { selectedId.value = row.id || '' }
+function loadInstance(row: HumpInstance) {
+    if (!row.id || row.isActive !== 1 || busy.value || props.parentLoading) return
+    selectedId.value = row.id
+    emit('load', row.id)
 }
 
 const openCreate = () => {
@@ -312,7 +317,7 @@ const openCopy = (row: HumpInstance) => {
 }
 
 const handleSubmit = async () => {
-    if (!formRef.value) return
+    if (!formRef.value || busy.value) return
 
     try {
         await formRef.value.validate()
@@ -333,7 +338,7 @@ const handleSubmit = async () => {
 }
 
 const handleCopy = async () => {
-    if (!copyFormRef.value) return
+    if (!copyFormRef.value || busy.value) return
 
     try {
         await copyFormRef.value.validate()
@@ -347,9 +352,11 @@ const handleCopy = async () => {
             sourceInstanceID: copyForm.sourceInstanceID,
             newInstanceName: copyForm.newInstanceName.trim(),
             owner: copyForm.owner || authStore.username.trim(),
-        })
+        }, { timeout: 0 })
 
         pagination.pageNumber = 1
+        filter.value = ''
+        selectedId.value = response.data.id || ''
         ElMessage.success(
             tr(
                 'humpInstanceManagement.messages.copySuccess',
@@ -359,7 +366,7 @@ const handleCopy = async () => {
             ),
         )
         copyDialogVisible.value = false
-        await loadInstances()
+        emit('instancesChanged')
     } catch (error: any) {
         console.error('Failed to copy instance:', error)
         ElMessage.error(getHumpMissingReferenceMessage(error, 'humpInstanceManagement.messages.copyError'))
@@ -370,15 +377,17 @@ const handleCopy = async () => {
 
 const createInstance = async () => {
     try {
-        await axios.post('/Hump/CreateInstance', {
+        const response = await axios.post<HumpInstance>('/Hump/CreateInstance', {
             name: formData.name.trim(),
             owner: formData.owner || authStore.username.trim(),
             isActive: formData.isActive,
         })
         pagination.pageNumber = 1
+        filter.value = ''
+        selectedId.value = response.data.id || ''
         ElMessage.success(t('humpInstance.messages.createSuccess'))
         dialogVisible.value = false
-        await loadInstances()
+        emit('instancesChanged')
     } catch (error: any) {
         console.error('Failed to create instance:', error)
         ElMessage.error(t('humpInstance.messages.createError'))
@@ -395,7 +404,7 @@ const editInstance = async () => {
         })
         ElMessage.success(t('humpInstance.messages.editSuccess'))
         dialogVisible.value = false
-        await loadInstances()
+        emit('instancesChanged')
     } catch (error: any) {
         console.error('Failed to edit instance:', error)
         ElMessage.error(t('humpInstance.messages.editError'))
@@ -422,21 +431,20 @@ const confirmDelete = (row: HumpInstance) => {
 }
 
 const deleteInstance = async (id: string) => {
-    loading.value = true
+    if (busy.value) return
+    deleting.value = true
     try {
         await axios.delete('/Hump/DeleteInstance', {
-            params: { id },
+            params: { id }, timeout: 0,
         })
         ElMessage.success(t('humpInstance.messages.deleteSuccess'))
-        if (instances.value.length === 1 && pagination.pageNumber > 1) {
-            pagination.pageNumber -= 1
-        }
-        await loadInstances()
+        emit('deleted', id)
+        emit('instancesChanged')
     } catch (error: any) {
         console.error('Failed to delete instance:', error)
         ElMessage.error(t('humpInstance.messages.deleteError'))
     } finally {
-        loading.value = false
+        deleting.value = false
     }
 }
 
@@ -446,33 +454,30 @@ const formatDate = (dateString?: string) => {
     return Number.isNaN(date.getTime()) ? dateString : date.toLocaleString()
 }
 
-onMounted(() => {
-    void loadInstances()
-})
 </script>
 
 <style scoped>
-.hump-instance-manager {
-    padding: 20px;
-}
-
-.toolbar {
-    margin-bottom: 20px;
-    display: flex;
-    gap: 10px;
-}
-
-.el-table {
-    margin-top: 10px;
-}
-
-.table-footer {
-    display: flex;
-    justify-content: flex-end;
-    margin-top: 12px;
-}
-
-.copy-hint {
-    margin-top: 8px;
+.hump-instance-manager { display:flex; flex:1; flex-direction:column; gap:14px; width:100%; height:100%; min-height:0; overflow:hidden; }
+.current-instance-banner { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 16px; border:1px solid #d9ecff; border-radius:8px; background:#ecf5ff; }
+.current-instance-copy { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 12px; min-width:0; overflow-wrap:anywhere; }
+.current-instance-copy > span { color:#909399; font-size:12px; }
+.current-instance-copy strong { color:#303133; font-weight:600; }
+.instance-page { display:flex; flex:1; min-width:0; min-height:0; overflow:hidden; }
+.instance-list { display:flex; flex:0 0 min(var(--instance-list-width), calc(100% - 320px)); flex-direction:column; gap:12px; min-width:380px; min-height:0; padding:4px 8px 4px 0; }
+.panel-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.panel-header h3 { margin:0; color:#303133; font-size:14px; font-weight:600; }
+.header-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.header-actions > .el-button + .el-button { margin-left:0; }
+.instance-table { flex:1; min-height:180px; }
+.table-footer { overflow-x:auto; padding:2px 0; }
+.instance-detail { display:flex; flex:1; flex-direction:column; gap:16px; min-width:300px; padding:4px 0 4px 12px; overflow:auto; }
+.instance-detail :deep(.el-descriptions__content) { overflow-wrap:anywhere; }
+.copy-hint { margin-top:8px; }
+@media (max-width:900px) {
+    .hump-instance-manager { overflow:auto; }
+    .instance-page { flex:none; flex-direction:column; overflow:visible; gap:20px; }
+    .instance-list { flex:none; width:100%; height:440px; min-width:0; padding:4px 0; }
+    .instance-divider { display:none; }
+    .instance-detail { flex:none; min-width:0; padding:4px 0; overflow:visible; }
 }
 </style>

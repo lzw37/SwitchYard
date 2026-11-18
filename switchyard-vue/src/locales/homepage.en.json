@@ -1,0 +1,180 @@
+{
+  "nav": {
+    "label": "Main navigation",
+    "tools": "Modules",
+    "about": "Technology",
+    "source": "Source code",
+    "login": "Sign in",
+    "menu": "Toggle navigation menu",
+    "skip": "Skip to content"
+  },
+  "hero": {
+    "eyebrow": "SwitchYard / Railway Engineering",
+    "title": "Rail Yard and Hub Teaching Toolkit",
+    "description": "Tools for teaching rail yard and hub engineering: hump profile design, wagon release calculations, station capacity analysis and facility layout analysis, with visualization of calculation results and operations.",
+    "secondary": "Technical characteristics"
+  },
+  "tools": {
+    "eyebrow": "Functional Modules",
+    "title": "Main functional modules",
+    "description": "The hump, station capacity and layout analysis modules use separate data models to organize schemes, calculation conditions and results.",
+    "details": "View feature descriptions",
+    "preview": "In phased development",
+    "hump": {
+      "label": "Hump Profile",
+      "description": "Calculate energy heights, speed, elapsed time and headways between successive cuts from track geometry, longitudinal profiles, vehicle parameters and operating conditions.",
+      "link": "Open hump profile design"
+    },
+    "capacity": {
+      "label": "Station Capacity",
+      "description": "Use station topology, routes and operation plans to calculate section occupancy and utilization, identify bottlenecks and estimate capacity under specified statistical conditions.",
+      "link": "View station capacity overview",
+      "diagram": {
+        "caption": "Fig. 3-5-2 · Station layout",
+        "platform1": "Platform 1",
+        "platform2": "Platform 2",
+        "privateSiding": "Private siding",
+        "locomotiveDepot": "Loco depot",
+        "shuntingTrack": "Shunting track"
+      }
+    },
+    "sketchlayout": {
+      "label": "Layout Analysis",
+      "description": "Model facilities, links and workflows, classify SLP relationships by flow volume and estimate occupancy conflict probabilities under specified duration and arrival distribution assumptions.",
+      "link": "Open station layout analysis",
+      "diagram": {
+        "mainLine": "Main lines",
+        "passengerTracks": "Passenger tracks",
+        "freightYard1": "Freight yard 1",
+        "freightYard2": "Freight yard 2",
+        "reclassificationTracks": "Reclassification arrival/departure",
+        "depot": "Loco depot",
+        "runningLine": "Loco running line",
+        "waitingLine": "Loco wait",
+        "leftLead": "Shunt lead",
+        "rightLead": "Shunt lead",
+        "shuntingYard": "Shunting yard",
+        "passenger": "Passenger",
+        "freight": "Freight",
+        "locomotive": "Loco",
+        "shunting": "Shunting",
+        "crossing": "Crossing"
+      }
+    }
+  },
+  "about": {
+    "eyebrow": "Technology And Implementation",
+    "title": "Technical characteristics",
+    "description": "The frontend and backend are separate applications. The following lists the main technologies used for the interface, data services, calculation agent and authentication.",
+    "frontend": {
+      "title": "Frontend technologies",
+      "items": {
+        "framework": {
+          "label": "Framework",
+          "value": "Vue 3 + TypeScript"
+        },
+        "build": {
+          "label": "Build tool",
+          "value": "Vite 7"
+        },
+        "ui": {
+          "label": "UI components",
+          "value": "Element Plus 2"
+        },
+        "router": {
+          "label": "Routing",
+          "value": "Vue Router 4"
+        },
+        "http": {
+          "label": "HTTP client",
+          "value": "Axios"
+        }
+      }
+    },
+    "backend": {
+      "title": "Backend and data services",
+      "items": {
+        "framework": {
+          "label": "Framework",
+          "value": "ASP.NET Core 8"
+        },
+        "language": {
+          "label": "Language",
+          "value": "C# (.NET 8)"
+        },
+        "database": {
+          "label": "Database",
+          "value": "SQLite / MySQL"
+        },
+        "access": {
+          "label": "Data access",
+          "value": "Dapper"
+        },
+        "solver": {
+          "label": "Constraint solving",
+          "value": "CapacityAgent calls the OR-Tools solver library"
+        }
+      }
+    },
+    "security": {
+      "title": "Authentication and transport",
+      "items": {
+        "password": {
+          "label": "Passwords",
+          "value": "The frontend computes SHA-256 digests; the backend uses random salts and Argon2id to generate and store password hashes."
+        },
+        "auth": {
+          "label": "Authentication",
+          "value": "JWT access tokens with configurable expiry and a refresh token mechanism."
+        },
+        "https": {
+          "label": "Transport",
+          "value": "HTTPS redirection and HSTS in non-development environments are supported."
+        }
+      }
+    }
+  },
+  "tech": {
+    "title": "Development and deployment documentation",
+    "description": "See the project documentation for data structures, interfaces, calculation agent configuration and deployment procedures.",
+    "link": "Read the technical docs"
+  },
+  "footer": {
+    "tools": "Modules",
+    "project": "Resources",
+    "team": "Maintainers",
+    "docs": "Documentation",
+    "license": "MIT License",
+    "tagline": "Model construction · Calculation · Result visualization"
+  },
+  "source": {
+    "eyebrow": "Source Code And License",
+    "title": "Source Code And Open Source License",
+    "description": "The project is released under the MIT License. The repositories and license terms are listed below.",
+    "repositories": {
+      "title": "View Project Source Code",
+      "description": "Browse the project source code and development documentation in these repositories."
+    },
+    "license": {
+      "title": "MIT License",
+      "permissions": {
+        "label": "Permissions",
+        "description": "You may use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software."
+      },
+      "notice": {
+        "label": "Required Notices",
+        "description": "Include the original copyright and permission notices in all copies or substantial portions of the software."
+      },
+      "warranty": {
+        "label": "Warranty And Liability",
+        "description": "The software is provided as is, without warranties. The authors and copyright holders disclaim liability for claims, damages or other liabilities arising from the software or its use."
+      },
+      "link": "Read The Full License"
+    }
+  },
+  "maintainers": {
+    "teamLabel": "Project maintenance",
+    "team": "Rail Yard and Hub Engineering teaching group",
+    "peopleLabel": "Maintainers"
+  }
+}

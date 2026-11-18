@@ -1,56 +1,40 @@
 <template>
     <section class="hump-main">
-        <header class="page-header">
-            <span class="page-header-brand">SwitchYard.Hump</span>
-            <span class="page-header-sep"></span>
-            <span class="page-header-title">{{ t('humpMain.title') }}</span>
-            <a class="page-header-video-link" href="https://www.bilibili.com/video/BV1gMRmBRER9" target="_blank"
-                rel="noopener noreferrer">
-                {{ t('humpMain.tutorial') }}
-            </a>
-        </header>
         <div ref="tabsHostRef" class="hump-tabs-wrapper">
             <div class="hump-main-toolbar">
-                <div class="left-controls">
-                    <el-button type="primary" @click="showInstanceManager = true">
-                        {{ t('humpMain.buttons.instanceManager') }}
-                    </el-button>
-                    <el-select v-model="selectedLine" class="line-select"
-                        :placeholder="t('humpMain.placeholders.selectInstance')" :loading="loadingInstances"
-                        :disabled="loadingInstances">
-                        <el-option v-for="line in activeLines" :key="line.id" :label="line.name" :value="line.id" />
-                    </el-select>
-                </div>
+                <WorkspaceBrand name="Switchyard.Hump" class="workspace-brand" />
                 <div ref="tabSlotRef" class="tab-nav-slot">
                     <div v-show="!tabsInDropdown" class="main-tab-nav" role="tablist">
                         <button v-for="tab in mainTabs" :key="tab.name" type="button" class="main-tab-button"
-                            :class="{ 'is-active': activeTab === tab.name }" role="tab"
-                            :aria-selected="activeTab === tab.name" @click="activeTab = tab.name">
+                            :class="{ 'is-active': !showInstanceManager && activeTab === tab.name }" role="tab"
+                            :disabled="!hasSelectedInstance"
+                            :aria-selected="!showInstanceManager && activeTab === tab.name" @click="openWorkspaceTab(tab.name)">
                             {{ tab.label }}
                         </button>
                     </div>
                     <div v-show="tabsInDropdown" class="tab-dropdown-control">
-                        <el-select v-model="activeTab" class="tab-select" :placeholder="activeTabLabel">
+                        <el-select v-model="activeTab" class="tab-select" :placeholder="activeTabLabel" :disabled="!hasSelectedInstance" @change="openWorkspaceTab">
                             <el-option v-for="tab in mainTabs" :key="tab.name" :label="tab.label" :value="tab.name" />
                         </el-select>
                     </div>
                 </div>
                 <div class="right-controls">
-                    <el-button-group class="language-switch">
-                        <el-button size="small" :type="currentLocale === 'zh' ? 'primary' : 'default'"
-                            @click="switchLanguage('zh')">
-                            {{ t('common.language.zh') }}
-                        </el-button>
-                        <el-button size="small" :type="currentLocale === 'en' ? 'primary' : 'default'"
-                            @click="switchLanguage('en')">
-                            {{ t('common.language.en') }}
-                        </el-button>
-                    </el-button-group>
+                    <button class="instance-switch" :class="{ 'is-active': showInstanceManager }" type="button" :title="currentInstance ? `${currentInstance.name} · ${currentInstance.id}` : t('humpMain.buttons.instanceManager')"
+                        :aria-label="t('humpMain.buttons.instanceManager')" :aria-pressed="showInstanceManager" @click="openInstanceManager">
+                        <el-icon><FolderOpened /></el-icon>
+                        <span class="instance-copy"><span class="instance-label">{{ t('humpMain.instances.current') }}</span><strong>{{ currentInstance?.name || t('humpMain.placeholders.selectInstance') }}</strong></span>
+                        <el-icon><ArrowRight /></el-icon>
+                    </button>
+                    <button class="language-switch" type="button" :aria-label="t(currentLocale === 'zh' ? 'common.language.en' : 'common.language.zh')"
+                        :title="t(currentLocale === 'zh' ? 'common.language.en' : 'common.language.zh')" @click="switchLanguage(currentLocale === 'zh' ? 'en' : 'zh')">
+                        <span class="language-code">{{ currentLocale === 'zh' ? 'EN' : '中' }}</span>
+                    </button>
                     <el-dropdown class="user-dropdown" @command="handleUserMenuCommand">
-                        <span class="user-menu-trigger">
-                            <span class="user-menu-name">{{ userDisplayName }}</span>
-                            <span class="user-menu-role">{{ userDisplayRole }}</span>
-                        </span>
+                        <button class="user-menu-trigger" type="button" :aria-label="`${userDisplayName} · ${userDisplayRole}`" :title="`${userDisplayName} · ${userDisplayRole}`">
+                            <span class="user-avatar" aria-hidden="true"><el-icon><User /></el-icon></span>
+                            <span class="user-menu-copy"><span class="user-menu-name">{{ userDisplayName }}</span><span class="user-menu-role">{{ userDisplayRole }}</span></span>
+                            <el-icon class="user-menu-arrow" aria-hidden="true"><ArrowDown /></el-icon>
+                        </button>
                         <template #dropdown>
                             <el-dropdown-menu>
                                 <el-dropdown-item command="userinfo">
@@ -61,6 +45,9 @@
                                 </el-dropdown-item>
                                 <el-dropdown-item v-if="authStore.isAdmin" command="humpInstanceManagement">
                                     {{ t('humpMain.menu.instanceManagement') }}
+                                </el-dropdown-item>
+                                <el-dropdown-item>
+                                    <a class="tutorial-link" href="https://www.bilibili.com/video/BV1gMRmBRER9" target="_blank" rel="noopener noreferrer">{{ t('humpMain.tutorial') }}</a>
                                 </el-dropdown-item>
                                 <el-dropdown-item divided command="logout">
                                     {{ t('common.userMenu.logout') }}
@@ -73,7 +60,15 @@
             <div ref="tabMeasureRef" class="tab-measure" aria-hidden="true">
                 <span v-for="tab in mainTabs" :key="tab.name" class="tab-measure-item">{{ tab.label }}</span>
             </div>
-            <el-tabs v-model="activeTab" class="hump-main-tabs">
+            <section v-show="showInstanceManager" class="instance-manager-page" :aria-label="t('humpMain.dialogs.instanceManagerTitle')">
+                <div class="instance-manager-heading">
+                    <h2>{{ t('humpMain.dialogs.instanceManagerTitle') }}</h2>
+                    <el-button :disabled="!hasSelectedInstance" @click="closeInstanceManager">{{ t('humpMain.instances.back') }}</el-button>
+                </div>
+                <HumpInstanceManager :instances="lines" :current-instance="currentInstance" :parent-loading="loadingInstances" :unavailable="!!unavailableInstance"
+                    @refresh="loadInstances" @load="loadInstance" @unload="unloadInstance" @instances-changed="handleInstancesChanged" @deleted="handleInstanceDeleted" />
+            </section>
+            <el-tabs v-show="!showInstanceManager" v-model="activeTab" class="hump-main-tabs">
                 <el-tab-pane :label="getTabLabel('plan')" name="plan" lazy>
                     <HumpLayout v-if="hasSelectedInstance" :selectedInstanceId="selectedLine"
                         :activation-key="tabActivationKeys.plan" />
@@ -114,10 +109,6 @@
                 </el-tab-pane>
             </el-tabs>
         </div>
-        <el-dialog v-model="showInstanceManager" :title="t('humpMain.dialogs.instanceManagerTitle')" width="90%"
-            :close-on-click-modal="false" :before-close="handleCloseInstanceManager">
-            <HumpInstanceManager />
-        </el-dialog>
     </section>
 </template>
 
@@ -128,6 +119,8 @@ import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
 import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
+import { ArrowDown, ArrowRight, FolderOpened, User } from '@element-plus/icons-vue'
+import WorkspaceBrand from '@/components/ui/WorkspaceBrand.vue'
 import HumpLayout from './HumpLayout.vue';
 import HumpSlopeDesigner from './HumpSlopeDesigner.vue';
 import Wagon from './Wagon.vue';
@@ -157,6 +150,9 @@ type RefreshableTabName = 'plan' | 'vehicle' | 'profile' | 'release' | 'simulati
 const activeTab = ref('plan')
 const selectedLine = ref<string | null>(null)
 const lines = ref<HumpInstance[]>([])
+const unavailableInstance = ref<HumpInstance | null>(null)
+const currentInstance = computed(() => lines.value.find(item => item.id === selectedLine.value) || unavailableInstance.value)
+watch(selectedLine, () => { unavailableInstance.value = null }, { flush: 'sync' })
 const showInstanceManager = ref(false)
 const loadingInstances = ref(false)
 const tabsHostRef = ref<HTMLElement | null>(null)
@@ -172,6 +168,44 @@ const tabActivationKeys = ref<Record<RefreshableTabName, number>>({
 })
 const activeLines = computed(() => lines.value.filter((item) => Number(item.isActive) === 1))
 const hasSelectedInstance = computed(() => Boolean(selectedLine.value))
+const instanceStorageKey = `hump:current-instance:${authStore.username.trim().toLowerCase()}`
+let restoreStoredInstance = true
+watch(selectedLine, id => {
+    try {
+        if (id) localStorage.setItem(instanceStorageKey, id)
+        else localStorage.removeItem(instanceStorageKey)
+    } catch { /* Instance selection also works when browser storage is unavailable. */ }
+}, { flush: 'sync' })
+
+function loadInstance(id: string) {
+    if (loadingInstances.value || !activeLines.value.some(item => item.id === id)) return
+    const refreshCurrentPlan = selectedLine.value === id && activeTab.value === 'plan'
+    restoreStoredInstance = false
+    selectedLine.value = id
+    activeTab.value = 'plan'
+    if (refreshCurrentPlan) bumpTabActivationKey('plan')
+    showInstanceManager.value = false
+}
+function unloadInstance() {
+    restoreStoredInstance = false
+    selectedLine.value = null
+    activeTab.value = 'plan'
+    showInstanceManager.value = true
+}
+function openInstanceManager() {
+    showInstanceManager.value = true
+    void loadInstances()
+}
+function closeInstanceManager() {
+    if (hasSelectedInstance.value) showInstanceManager.value = false
+}
+function openWorkspaceTab(name: string) {
+    if (!hasSelectedInstance.value) return
+    activeTab.value = name
+    showInstanceManager.value = false
+}
+function handleInstancesChanged() { void loadInstances({ preserveSelection: false }) }
+function handleInstanceDeleted(id: string) { if (selectedLine.value === id) unloadInstance() }
 const mainTabs = computed(() => [
     { name: 'plan', label: t('humpMain.tabs.plan') },
     { name: 'vehicle', label: t('humpMain.tabs.vehicle') },
@@ -252,6 +286,7 @@ const handleUserMenuCommand = (command: string) => {
     }
 
     if (command === 'logout') {
+        unloadInstance()
         authStore.clearAuth()
         ElMessage.success(t('common.userMenu.loggedOut'))
         router.replace('/login')
@@ -259,44 +294,54 @@ const handleUserMenuCommand = (command: string) => {
 }
 
 // Load instance list
-const loadInstances = async () => {
+let instanceLoadVersion = 0
+const loadInstances = async (options?: { preserveSelection?: boolean }) => {
+    const version = ++instanceLoadVersion
     loadingInstances.value = true
     try {
         const response = await axios.get<HumpInstance[]>('/Hump/GetInstances')
+        if (version !== instanceLoadVersion) return
+        const previousSelection = currentInstance.value
         lines.value = (response.data || []).map((item) => ({
             ...item,
-            isActive: Number(item.isActive),
+            isActive: Number(item.isActive ?? 1),
         }))
 
-        const currentSelected = selectedLine.value
-        const hasCurrent = currentSelected !== null && activeLines.value.some(item => item.id === currentSelected)
-        if (!hasCurrent) {
-            selectedLine.value = activeLines.value[0]?.id || null
+        if (restoreStoredInstance) {
+            restoreStoredInstance = false
+            let storedId: string | null = null
+            try { storedId = localStorage.getItem(instanceStorageKey) } catch { /* Storage is optional. */ }
+            selectedLine.value = activeLines.value.find(item => item.id === storedId)?.id || null
+            if (!selectedLine.value) {
+                try { localStorage.removeItem(instanceStorageKey) } catch { /* Storage is optional. */ }
+            }
         }
+        if (selectedLine.value && !activeLines.value.some(item => item.id === selectedLine.value)) {
+            // Refreshing metadata must not discard unfinished work in a retained tab.
+            if (options?.preserveSelection !== false) unavailableInstance.value = previousSelection
+            else unloadInstance()
+        } else unavailableInstance.value = null
     } catch (error: any) {
+        if (version !== instanceLoadVersion) return
         console.error('Failed to load instances:', error)
-        lines.value = []
-        selectedLine.value = null
         if (error?.response?.status !== 401) {
             ElMessage.error(t('humpMain.messages.loadInstancesError'))
         }
     } finally {
-        loadingInstances.value = false
+        if (version === instanceLoadVersion) loadingInstances.value = false
     }
 }
 
-// Close instance manager dialog
-const handleCloseInstanceManager = (done: () => void) => {
-    done()
-    // Refresh instance list
-    void loadInstances()
+async function initializeInstances() {
+    await loadInstances()
+    if (!selectedLine.value) showInstanceManager.value = true
 }
 
 // Load instances when component is mounted
 let tabsResizeObserver: ResizeObserver | null = null
 
 onMounted(() => {
-    void loadInstances()
+    void initializeInstances()
     updateTabDisplayMode()
 
     nextTick(() => {
@@ -312,6 +357,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+    instanceLoadVersion++
     if (tabsResizeObserver) {
         tabsResizeObserver.disconnect()
         tabsResizeObserver = null
@@ -324,6 +370,7 @@ watch(currentLocale, () => {
 })
 
 watch(activeTab, (newTab, oldTab) => {
+    void loadInstances()
     if (!newTab || newTab === oldTab || newTab === 'simulation3d') return
     bumpTabActivationKey(newTab as RefreshableTabName)
 })
@@ -331,67 +378,19 @@ watch(activeTab, (newTab, oldTab) => {
 
 <style scoped lang="css">
 .hump-main {
+    --hump-toolbar-height: 40px;
+    --hump-page-padding: 12px;
+    --hump-simulation-height: calc(100dvh - var(--hump-toolbar-height) - var(--hump-page-padding) - var(--hump-page-padding) - 10px);
     width: 100%;
     min-height: 100dvh;
-    padding: 0 24px 24px;
+    padding: var(--hump-page-padding) 16px;
     background-color: white;
     box-sizing: border-box;
     overflow-x: hidden;
     overflow-y: auto;
 }
 
-.page-header {
-    height: 32px;
-    line-height: 28px;
-    margin: 0 -24px 10px;
-    padding: 0 20px;
-    background: linear-gradient(90deg, #1a3860 0%, #254e8e 55%, #3568b0 100%);
-    display: flex;
-    align-items: center;
-    /* justify-content: center; */
-    gap: 0;
-    user-select: none;
-    flex-shrink: 0;
-}
-
-.page-header-brand {
-    font-family: 'Consolas', 'Monaco', monospace;
-    font-weight: 700;
-    font-size: 15px;
-    color: #ffffff;
-    letter-spacing: 0.03em;
-}
-
-.page-header-sep {
-    display: inline-block;
-    width: 1px;
-    height: 13px;
-    background: rgba(255, 255, 255, 0.3);
-    margin: 0 10px;
-    flex-shrink: 0;
-}
-
-.page-header-title {
-    color: #aecfe8;
-    font-size: 14px;
-    font-weight: 600;
-    letter-spacing: 0.04em;
-}
-
-.page-header-video-link {
-    margin-left: auto;
-    color: #ffffff;
-    font-size: 14px;
-    font-weight: 600;
-    line-height: 32px;
-    text-decoration: none;
-    white-space: nowrap;
-}
-
-.page-header-video-link:hover {
-    color: #d7ebff;
-    text-decoration: underline;
-}
+.tutorial-link, .tutorial-link:hover { color:inherit; background:transparent; padding:0; text-decoration:none; }
 
 .hump-tabs-wrapper {
     position: relative;
@@ -404,33 +403,22 @@ watch(activeTab, (newTab, oldTab) => {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
     align-items: center;
-    gap: 0 14px;
+    gap: 10px 16px;
     width: 100%;
     margin-bottom: 10px;
-    border-bottom: 1px solid #e4e7ed;
 }
 
-.left-controls {
-    display: flex;
-    align-items: center;
-    flex-wrap: nowrap;
-    gap: 10px;
-    min-width: 0;
-}
-
-.line-select {
-    flex: 0 1 200px;
-    width: clamp(150px, 18vw, 200px);
-    min-width: 0;
-    max-width: 200px;
-}
+.workspace-brand { --workspace-brand-color:#1f3a68; grid-column:1; grid-row:1; justify-content:center; width:clamp(200px,calc(18vw - 20px),236px); padding-inline:18px; }
 
 .tab-nav-slot {
+    grid-column: 2;
+    grid-row: 1;
     display: flex;
     align-self: stretch;
     align-items: flex-end;
     min-width: 0;
     overflow: hidden;
+    box-shadow: inset 0 -2px 0 var(--el-border-color-light, #e4e7ed);
 }
 
 .main-tab-nav {
@@ -504,65 +492,36 @@ watch(activeTab, (newTab, oldTab) => {
     font-weight: 500;
 }
 
-.right-controls {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex-wrap: nowrap;
-    gap: 10px;
-    min-width: 0;
-}
-
-.language-switch {
-    margin-left: 0;
-}
-
-.user-dropdown {
-    display: inline-flex;
-}
-
-.user-menu-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    height: 30px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid #c9d8ea;
-    background: linear-gradient(180deg, #f9fbff 0%, #eef4fb 100%);
-    color: #1f3a68;
-    font-size: 13px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-}
-
-.user-menu-trigger:hover {
-    border-color: #8eb0d8;
-    background: linear-gradient(180deg, #ffffff 0%, #e8f1fb 100%);
-}
-
-.user-menu-name {
-    max-width: clamp(64px, 14vw, 120px);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    font-weight: 600;
-}
-
-.user-menu-role {
-    padding: 1px 6px;
-    border-radius: 999px;
-    border: 1px solid #adc4e3;
-    color: #24528a;
-    background: #f0f6ff;
-    font-size: 12px;
-}
+.main-tab-button:disabled { cursor:default; opacity:.55; }
+.right-controls { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; grid-column:3; grid-row:1; }
+.instance-switch { display:flex; align-items:center; gap:8px; width:clamp(112px,12vw,170px); min-width:0; height:40px; padding:4px 10px; border:1px solid #dcdfe6; border-radius:6px; background:#fff; color:#409eff; font-family:inherit; cursor:pointer; text-align:left; }
+.instance-switch:hover, .instance-switch.is-active { border-color:#c6e2ff; background:#ecf5ff; }
+.instance-switch > .el-icon { flex-shrink:0; }
+.instance-copy { display:flex; flex:1; flex-direction:column; gap:2px; min-width:0; }
+.instance-label { color:#909399; font-size:10px; }
+.instance-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+.language-switch { display:inline-flex; align-items:center; justify-content:center; flex:0 0 44px; width:44px; height:40px; padding:0; border:1px solid #dcdfe6; border-radius:6px; color:#409eff; background:#fff; font-family:inherit; cursor:pointer; }
+.language-switch:hover { border-color:#c6e2ff; background:#ecf5ff; }
+.language-code { font-size:12px; font-weight:600; }
+.user-dropdown { display:inline-flex; min-width:0; }
+.user-menu-trigger { display:inline-flex; align-items:center; gap:8px; min-width:110px; max-width:230px; height:40px; padding:4px 8px; border-radius:6px; border:1px solid #c9d8ea; background:linear-gradient(180deg,#f9fbff 0%,#eef4fb 100%); color:#1f3a68; font-family:inherit; text-align:left; cursor:pointer; transition:all .2s ease; }
+.user-menu-trigger:hover { border-color:#8eb0d8; background:linear-gradient(180deg,#ffffff 0%,#e8f1fb 100%); }
+.user-avatar { display:inline-flex; align-items:center; justify-content:center; flex:0 0 28px; width:28px; height:28px; border-radius:50%; color:#24528a; background:#f0f6ff; }
+.user-menu-copy { display:flex; flex:1; flex-direction:column; gap:2px; min-width:0; }
+.user-menu-name, .user-menu-role { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.user-menu-name { font-size:12px; font-weight:600; line-height:15px; }
+.user-menu-role { color:#24528a; font-size:10px; line-height:12px; }
+.user-menu-arrow { flex-shrink:0; color:#24528a; font-size:11px; }
+.instance-switch:focus-visible, .language-switch:focus-visible, .user-menu-trigger:focus-visible { outline:2px solid #409eff; outline-offset:2px; }
 
 .hump-main-tabs {
     margin: 0 auto;
     min-width: 0;
     max-width: 100%;
 }
+.instance-manager-page { display:flex; flex-direction:column; gap:16px; height:var(--hump-simulation-height); min-height:0; }
+.instance-manager-heading { display:flex; flex:0 0 auto; align-items:center; justify-content:space-between; gap:12px; }
+.instance-manager-heading h2 { margin:0; color:#303133; font-size:16px; font-weight:600; }
 
 .hump-main-tabs> :deep(.el-tabs__header) {
     display: none;
@@ -577,8 +536,8 @@ watch(activeTab, (newTab, oldTab) => {
 }
 
 .hump-main-tabs :deep(#pane-simulation3d) {
-    height: calc(100dvh - 104px);
-    max-height: calc(100dvh - 104px);
+    height: var(--hump-simulation-height);
+    max-height: var(--hump-simulation-height);
     min-height: 0;
     overflow: hidden;
 }
@@ -619,63 +578,23 @@ el-card {
     overflow-x: auto;
 }
 
-@media (max-width: 768px) {
-    .hump-main {
-        padding: 0 12px 12px;
-    }
-
-    .page-header {
-        margin: 0 -12px 8px;
-    }
-
-    .hump-main-toolbar {
-        grid-template-columns: auto minmax(96px, 1fr) auto;
-        gap: 0 8px;
-    }
-
-    .left-controls {
-        gap: 8px;
-    }
-
-    .right-controls {
-        gap: 8px;
-    }
-
-    .line-select {
-        width: clamp(128px, 20vw, 170px);
-    }
-
-    .main-tab-button,
-    .tab-measure-item {
-        padding: 0 14px;
-    }
-
-    .user-menu-trigger {
-        padding: 0 8px;
-        gap: 6px;
-    }
+@media (max-width:1100px) {
+    .hump-main { --hump-toolbar-height:90px; }
+    .hump-main-toolbar { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:40px 40px; }
+    .workspace-brand { width:auto; }
+    .right-controls { grid-column:2; }
+    .tab-nav-slot { grid-column:1 / -1; grid-row:2; }
 }
-
-@media (max-width: 560px) {
-    .hump-main-toolbar {
-        grid-template-columns: minmax(0, 1fr) minmax(92px, 120px) auto;
-    }
-
-    .left-controls {
-        flex-wrap: wrap;
-        gap: 6px;
-    }
-
-    .line-select {
-        width: 120px;
-    }
-
-    .tab-select {
-        width: 100%;
-    }
-
-    .user-menu-role {
-        display: none;
-    }
+@media (max-width:768px) {
+    .hump-main { --hump-page-padding:8px; padding:var(--hump-page-padding) 8px; }
+    .hump-main-toolbar { column-gap:8px; }
+    .main-tab-button, .tab-measure-item { padding:0 14px; }
+}
+@media (max-width:600px) {
+    .hump-main { --hump-toolbar-height:136px; }
+    .hump-main-toolbar { grid-template-columns:minmax(0,1fr); grid-template-rows:36px 40px 40px; }
+    .right-controls { grid-column:1; grid-row:2; }
+    .tab-nav-slot { grid-column:1; grid-row:3; }
+    .tab-select { width:100%; }
 }
 </style>

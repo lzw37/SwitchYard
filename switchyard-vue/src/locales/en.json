@@ -883,6 +883,19 @@
             "simulation": "Simulation",
             "simulation3d": "3D Simulation"
         },
+        "instances": {
+            "back": "Back to workspace",
+            "list": "Instance list",
+            "details": "Instance details",
+            "search": "Search instance name, ID or owner",
+            "selectDetails": "Select an instance to view its details",
+            "current": "Current instance",
+            "load": "Load instance",
+            "leave": "Leave instance",
+            "noInstance": "No instance loaded",
+            "loadHint": "Choose an instance below and click Load instance, then open a workspace tab.",
+            "unavailableHint": "The current instance is disabled or no longer accessible. Preserve unsaved work before leaving or loading another instance."
+        },
         "headings": {
             "wagonParams": "Wagon Parameters",
             "calcCondition": "Calculation Conditions"
@@ -961,9 +974,9 @@
                     }
                 },
                 "capacity": {
-                    "title": "Station Capacity Analysis",
+                    "title": "Station Capacity Calculation",
                     "description": "Develop station operation plans, estimate capacity and analyze bottlenecks using track topology, operation timing and section occupancy.",
-                    "preview": "In phased development · Phase 1 Preview expected around the end of 2026.",
+                    "preview": "The module is being developed in phases. This homepage links to the module overview; constraint solving requires a separately deployed calculation agent.",
                     "link": "View capacity module overview",
                     "items": {
                         "layout": {
@@ -972,11 +985,11 @@
                         },
                         "planning": {
                             "title": "Operation Modeling and Planning",
-                            "description": "Represent operations through activities, events and precedence constraints. Create plans manually, with automatic generation planned through solver integration."
+                            "description": "Represent operations through activities, events and precedence constraints. Create plans manually or generate initial plans from processes, and use the calculation agent to solve duration, precedence and section occupancy exclusion constraints."
                         },
                         "analysis": {
                             "title": "Section Occupancy and Capacity",
-                            "description": "Calculate occupancy durations and utilization from operation plans, identify bottleneck sections, and summarize capacity estimates by route category."
+                            "description": "Use operation plans and section occupancy parameters to calculate occupancy and utilization for a specified analysis period and allowance factor, identify bottlenecks, and summarize capacity estimates by route category."
                         },
                         "playback": {
                             "title": "2D and 3D Operation Playback",
@@ -985,7 +998,7 @@
                     }
                 },
                 "sketchlayout": {
-                    "title": "Sketch Layout Planning",
+                    "title": "Station Layout Analysis",
                     "description": "Draw facilities and logistics links, design processes, and evaluate flow relationships and occupancy conflicts.",
                     "link": "Open Sketch Layout Planning",
                     "items": {
@@ -999,11 +1012,11 @@
                         },
                         "slp": {
                             "title": "SLP flow relationships",
-                            "description": "Generate graded relationship diagrams from process flows."
+                            "description": "Aggregate bidirectional flows between facilities and assign relationship grades using relative flow intensity and configured thresholds."
                         },
                         "conflicts": {
                             "title": "Conflict analysis",
-                            "description": "Estimate occupancy conflicts on shared facilities and crossing links."
+                            "description": "Estimate occupancy conflict probabilities and expected numbers of conflicting operation pairs on shared facilities and crossing links, assuming independent uniform start times and fixed step durations."
                         }
                     }
                 }
@@ -1369,7 +1382,7 @@
     },
     "capacityInstance": {
         "buttons": {
-            "create": "Create Instance",
+            "create": "Create Project",
             "copy": "Copy",
             "edit": "Edit",
             "delete": "Delete",
@@ -1379,7 +1392,7 @@
             "confirm": "Confirm"
         },
         "columns": {
-            "name": "Instance Name",
+            "name": "Project Name",
             "owner": "Owner",
             "createdDate": "Created Date",
             "isActive": "Status",
@@ -1390,26 +1403,26 @@
             "inactive": "Inactive"
         },
         "dialogs": {
-            "createTitle": "Create Capacity Instance",
-            "editTitle": "Edit Capacity Instance",
+            "createTitle": "Create Capacity Project",
+            "editTitle": "Edit Capacity Project",
             "deleteTitle": "Delete Confirmation"
         },
         "placeholder": {
-            "name": "Please enter instance name"
+            "name": "Please enter project name"
         },
         "validation": {
-            "nameRequired": "Please enter instance name",
-            "nameLength": "Instance name length should be between 2 and 100 characters"
+            "nameRequired": "Please enter project name",
+            "nameLength": "Project name length should be between 2 and 100 characters"
         },
         "messages": {
-            "loadError": "Failed to load capacity instances",
-            "createSuccess": "Instance created successfully",
-            "createError": "Failed to create instance",
-            "editSuccess": "Instance updated successfully",
-            "editError": "Failed to update instance",
-            "deleteSuccess": "Instance deleted successfully",
-            "deleteError": "Failed to delete instance",
-            "deleteConfirm": "Are you sure you want to delete instance {name}? This action cannot be undone."
+            "loadError": "Failed to load capacity projects",
+            "createSuccess": "Project created successfully",
+            "createError": "Failed to create project",
+            "editSuccess": "Project updated successfully",
+            "editError": "Failed to update project",
+            "deleteSuccess": "Project deleted successfully",
+            "deleteError": "Failed to delete project",
+            "deleteConfirm": "Are you sure you want to delete project {name}? This action cannot be undone."
         }
     },
     "capacityInstanceManagement": {
@@ -1419,33 +1432,48 @@
             "ownerNotFound": "Owner account not found. Check the username or user ID."
         },
         "dialogs": {
-            "copyTitle": "Copy Capacity Instance"
+            "copyTitle": "Copy Capacity Project"
         },
         "copy": {
-            "source": "Source Instance",
-            "newName": "New Instance Name",
+            "source": "Source Project",
+            "newName": "New Project Name",
             "defaultName": "{name} Copy",
             "generatedIdHint": "Copies the entire project and its data with new IDs and updated references. Active solve jobs become drafts."
         },
         "placeholder": {
-            "newName": "Please enter a new instance name",
+            "newName": "Please enter a new project name",
             "owner": "Enter the owner's username or user ID"
         },
         "messages": {
-            "copySuccess": "Instance copied successfully. New ID: {id}",
-            "copyError": "Failed to copy instance"
+            "copySuccess": "Project copied successfully. New ID: {id}",
+            "copyError": "Failed to copy project"
         }
+    },
+    "capacityProjects": {
+        "title": "Projects",
+        "current": "Current project",
+        "select": "Select a project",
+        "selectOrCreate": "Select or create a project",
+        "noProject": "No project loaded",
+        "loadHint": "Select a project below and click Load project, then open a workspace tab.",
+        "list": "Project list",
+        "details": "Project details",
+        "search": "Search project name, ID or owner",
+        "load": "Load project",
+        "leave": "Leave project",
+        "selectDetails": "Select a project to view its details",
+        "unavailableHint": "The current project is disabled or no longer accessible. Preserve any unsaved work before leaving or loading another project."
     },
     "capacityMain": {
         "buttons": {
-            "instanceManager": "Instance Manager"
+            "instanceManager": "Project Manager"
         },
         "placeholders": {
-            "selectInstance": "Select an instance",
+            "selectInstance": "Load a project in Projects first",
             "stationLayout": "Station Layout (Coming soon)",
             "calcParams": "Calculation Parameters (Coming soon)",
             "operationPlan": "Operation Plan (Coming soon)",
-            "instanceManager": "Instance Manager (Coming soon)",
+            "instanceManager": "Project Manager (Coming soon)",
             "simulation": "Simulation (Coming soon)"
         },
         "tabs": {
@@ -1460,10 +1488,10 @@
             "simulation": "Simulation"
         },
         "dialogs": {
-            "instanceManagerTitle": "Capacity Instance Manager"
+            "instanceManagerTitle": "Capacity Project Manager"
         },
         "messages": {
-            "loadInstancesError": "Failed to load instance list"
+            "loadInstancesError": "Failed to load project list"
         }
     },
     "modelSolving": {

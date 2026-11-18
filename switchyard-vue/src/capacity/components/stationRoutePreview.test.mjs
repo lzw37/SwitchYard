@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildSelectedRoutePreview, buildStationRoutePreview } from './stationRoutePreview.ts'
+import { routeHighlightColors } from '../routeColors.ts'
 
 const routes = [
-    { id: 'R1', linkIDs: ['L1', 'L2'], nodeIDs: ['A', 'B', 'C'], startNodeID: 'A', endNodeID: 'C' },
-    { id: 'R2', linkIDs: ['L2', 'L3'], nodeIDs: ['C', 'B', 'D'], startNodeID: 'C', endNodeID: 'D' },
+    { id: 'R1', type: 'Arrival', linkIDs: ['L1', 'L2'], nodeIDs: ['A', 'B', 'C'], startNodeID: 'A', endNodeID: 'C' },
+    { id: 'R2', type: 'Departure', linkIDs: ['L2', 'L3'], nodeIDs: ['C', 'B', 'D'], startNodeID: 'C', endNodeID: 'D' },
 ]
 const cells = [{ id: 'C1', name: '咽喉', linkIDs: ['L2'] }, { id: 'interrupt', linkIDs: ['L4'] }]
 const movement = (trainID, movementID, routeID, startSeconds, endSeconds, cellID = 'C1') => ({
@@ -31,11 +32,11 @@ test('牵引计算切换、清空或移除接续进路时只保留当前所选�
     assert.equal(result.highlights.length, 1)
 })
 
-test('仅绘制所选列车全部实际进路，保留进路方向和每列车配色', () => {
+test('仅绘制所选列车全部实际进路，保留进路方向并采用进路设计的类型配色', () => {
     const result = build(['T1'], [movement('T1', 'arrival', 'R1', 0, 10), movement('T1', 'departure', 'R2', 20, 30), movement('T2', 'other', 'R2', 0, 10)])
     assert.equal(result.highlights.length, 2)
     assert.deepEqual(result.highlights[1].arrowNodeIds, ['C', 'B', 'D'])
-    assert.equal(result.highlights[0].color, result.highlights[1].color)
+    assert.deepEqual(result.highlights.map(highlight => highlight.color), [routeHighlightColors.arrival, routeHighlightColors.departure])
     assert.deepEqual(result.conflicts, [])
     assert.deepEqual(build([], [movement('T1', 'a', 'R1', 0, 10)]).highlights, [])
 })

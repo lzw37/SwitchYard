@@ -13,13 +13,16 @@ function fixture(t, file, props, api, extras = {}) {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText
     const exports = {}, unmount = [], events = []
-    runInNewContext(source, { exports, console: { error() {} }, AbortController, localStorage: { setItem() {} }, require(name) {
+    const storage = extras.storage || new Map()
+    runInNewContext(source, { exports, console: { error() {} }, AbortController, localStorage: {
+        getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
+    }, require(name) {
         if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { unmount.push(fn) } }
         if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key, locale: vue.ref('zh') }) }
         if (name === 'vue-router') return { useRouter: () => ({}) }
-        if (name === '@/stores/auth') return { useAuthStore: () => ({ hydrateFromStorage() {}, username: '', role: '' }) }
+        if (name === '@/stores/auth') return { useAuthStore: () => ({ hydrateFromStorage() {}, username: 'test', role: '' }) }
         if (name === '@/utils/axios') return { default: api }
-        if (name === 'element-plus') return { ElMessage: { error() {} } }
+        if (name === 'element-plus') return { ElMessage: { error() {}, success() {} }, ElMessageBox: { confirm: async () => {} } }
         if (name === '@element-plus/icons-vue') return {}
         if (name in extras) return extras[name]
         if (name.endsWith('.vue') || name.endsWith('/actionIcons') || name === './planNavigation') return {}
@@ -29,13 +32,15 @@ function fixture(t, file, props, api, extras = {}) {
     const reactiveProps = vue.reactive(props)
     const state = scope.run(() => exports.default.setup(reactiveProps, { expose() {}, emit: (...args) => events.push(args) }))
     t.after(() => { unmount.forEach(fn => fn()); scope.stop() })
-    return { state, props: reactiveProps, events }
+    return { state, props: reactiveProps, events, storage }
 }
 
 test('switching tabs refreshes instance names without discarding a draft when its instance disappears', async t => {
     let rows = [{ id: 'i', name: 'Before', isActive: 1 }]
     const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) })
     await f.state.loadInstances()
+    assert.equal(f.state.selectedInstance.value, null, 'listing projects does not load the first project')
+    f.state.loadProject(rows[0])
     assert.equal(f.state.selectedInstance.value, 'i')
     rows = [{ id: 'i', name: 'Renamed', isActive: 1 }]
     f.state.activeTab.value = 'routeDesign'
@@ -57,11 +62,175 @@ test('instance refresh errors and older responses cannot clear or replace the se
     await second
     requests[0].resolve({ data: [{ id: 'old', name: 'Earlier', isActive: 1 }] })
     await first
+    assert.equal(f.state.selectedInstance.value, null)
+    f.state.loadProject(f.state.instances.value[0])
     const failed = f.state.loadInstances({ preserveSelection: true })
     requests[2].reject(new Error('offline'))
     await failed
     assert.equal(f.state.selectedInstance.value, 'new')
     assert.equal(f.state.instances.value[0].name, 'Latest')
+})
+
+test('project loading is explicit, remembers the account selection, and leaving clears navigation', async t => {
+    const rows = [{ id: 'A', name: 'Alpha', isActive: 1 }, { id: 'B', name: 'Beta', isActive: 0 }]
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) })
+    await f.state.initializeProjects()
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+    assert.equal(f.state.showInstanceManager.value, true, 'startup without a loaded project opens management')
+    f.state.loadProject(rows[1])
+    assert.equal(f.state.selectedInstance.value, null, 'disabled projects cannot be loaded')
+    assert.equal(f.state.showInstanceManager.value, true)
+    f.state.loadProject(rows[0])
+    assert.equal(f.state.showInstanceManager.value, false, 'loading a project closes management')
+    assert.equal(f.storage.get('capacity:current-project:test'), 'A')
+    const restored = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) }, { storage: f.storage })
+    await restored.state.initializeProjects()
+    assert.equal(restored.state.selectedInstance.value, 'A')
+    assert.equal(restored.state.activeTab.value, 'stationLayout')
+    assert.equal(restored.state.showInstanceManager.value, false, 'a restored project opens the station layout directly')
+    f.state.newSolveTaskRequest.value = { requestId: 1 }
+    f.state.viewPlanRequest.value = { requestId: 2 }
+    f.state.activeTab.value = 'routeDesign'
+    f.state.unloadProject()
+    assert.equal(f.state.selectedInstance.value, null)
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+    assert.equal(f.state.showInstanceManager.value, true)
+    assert.equal(f.state.newSolveTaskRequest.value, null)
+    assert.equal(f.state.viewPlanRequest.value, null)
+    assert.equal(f.storage.size, 0)
+    await f.state.loadInstances()
+    assert.equal(f.state.selectedInstance.value, null, 'refresh cannot reload a project after leaving it')
+})
+
+test('restoration rejects unavailable projects and never uses another account selection', async t => {
+    for (const storedId of ['missing', 'disabled']) {
+        const storage = new Map([['capacity:current-project:test', storedId], ['capacity:current-project:other', 'active']])
+        const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: [{ id: 'active', isActive: 1 }, { id: 'disabled', isActive: 0 }] }) }, { storage })
+        await f.state.initializeProjects()
+        assert.equal(f.state.selectedInstance.value, null)
+        assert.equal(f.state.showInstanceManager.value, true)
+        assert.equal(storage.has('capacity:current-project:test'), false)
+        assert.equal(storage.get('capacity:current-project:other'), 'active')
+    }
+})
+
+test('deleting or disabling the loaded project leaves it without loading a replacement', async t => {
+    let rows = [{ id: 'A', name: 'Alpha', isActive: 1 }, { id: 'B', name: 'Beta', isActive: 1 }]
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) })
+    await f.state.loadInstances()
+    f.state.loadProject(rows[0])
+    f.state.handleProjectDeleted('B')
+    assert.equal(f.state.selectedInstance.value, 'A')
+    rows = [{ ...rows[0], isActive: 0 }, rows[1]]
+    await f.state.loadInstances({ preserveSelection: false })
+    assert.equal(f.state.selectedInstance.value, null)
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+    assert.equal(f.state.showInstanceManager.value, true)
+    f.state.loadProject(rows[1])
+    f.state.handleProjectDeleted('B')
+    assert.equal(f.state.selectedInstance.value, null)
+    assert.equal(f.storage.size, 0)
+})
+
+test('management opens on demand without changing the workspace tab and loading returns to station layout', async t => {
+    const rows = [{ id: 'A', name: 'Alpha', isActive: 1 }, { id: 'B', name: 'Beta', isActive: 1 }]
+    let requests = 0
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => { requests++; return { data: rows } } })
+    await f.state.initializeProjects()
+    f.state.loadProject(rows[0])
+    f.state.activeTab.value = 'routeDesign'
+    await flush()
+    assert.equal(f.state.showInstanceManager.value, false, 'switching tabs cannot open management')
+    const before = requests
+    f.state.openProjectManager()
+    await flush()
+    assert.equal(requests, before + 1, 'opening management refreshes project metadata')
+    assert.equal(f.state.showInstanceManager.value, true)
+    assert.equal(f.state.activeTab.value, 'routeDesign', 'management overlays the current workspace')
+    f.state.showInstanceManager.value = false
+    await f.state.loadInstances()
+    assert.equal(f.state.showInstanceManager.value, false, 'background refresh cannot reopen a dismissed dialog')
+    f.state.openProjectManager()
+    await flush()
+    f.state.loadProject(rows[1])
+    assert.equal(f.state.selectedInstance.value, 'B')
+    assert.equal(f.state.showInstanceManager.value, false)
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+})
+
+test('startup lookup failure still opens project management for retry', async t => {
+    let fail = true
+    const rows = [{ id: 'A', name: 'Alpha', isActive: 1 }]
+    const storage = new Map([['capacity:current-project:test', 'A']])
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => {
+        if (fail) throw new Error('offline')
+        return { data: rows }
+    } }, { storage })
+    await f.state.initializeProjects()
+    assert.equal(f.state.showInstanceManager.value, true)
+    assert.equal(f.state.selectedInstance.value, null)
+    assert.equal(storage.get('capacity:current-project:test'), 'A', 'network failures keep the remembered selection')
+    fail = false
+    await f.state.loadInstances()
+    assert.equal(f.state.selectedInstance.value, 'A')
+    f.state.loadProject(rows[0])
+    assert.equal(f.state.showInstanceManager.value, false)
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+})
+
+function projectManagerFixture(t, rows, api = {}) {
+    return fixture(t, './CapacityInstanceManager.vue', { instances: rows, currentInstance: rows[0] || null, loading: false, unavailable: false }, api, {
+        '@/components/ui/useViewportSize': { useViewportSize: () => ({ width: vue.ref(1280) }) },
+        '@/types/pagination': { DEFAULT_PAGE_SIZES: [10, 20, 50, 100] },
+    })
+}
+
+test('project details and cross-page search do not change the loaded project', async t => {
+    const rows = Array.from({ length: 25 }, (_, i) => ({ id: `id-${i}`, name: `Name ${i}`, owner: i === 24 ? 'Alice' : 'Bob', isActive: 1 }))
+    const f = projectManagerFixture(t, rows)
+    f.state.selectRow(rows[12])
+    assert.equal(f.state.selectedProject.value.id, 'id-12')
+    assert.equal(f.props.currentInstance.id, 'id-0')
+    assert.equal(f.events.length, 0)
+    f.state.pagination.pageNumber = 2
+    f.state.filter.value = '  ALICE  '
+    await flush()
+    assert.equal(f.state.pagination.pageNumber, 1)
+    assert.equal(f.state.pagedInstances.value.length, 1)
+    assert.equal(f.state.pagedInstances.value[0].id, 'id-24')
+    for (const query of ['id-24', 'Name 24']) {
+        f.state.filter.value = query
+        assert.equal(f.state.filteredInstances.value[0].id, 'id-24')
+    }
+    assert.equal(f.events.length, 0)
+    f.state.loadProject(rows[24])
+    assert.equal(f.events[0][0], 'load')
+    assert.equal(f.events[0][1].id, 'id-24')
+    f.props.loading = true
+    f.state.loadProject(rows[0])
+    assert.equal(f.events.length, 1, 'a pending refresh cannot load a stale row')
+})
+
+test('creating and copying select the resulting details without replacing the loaded project', async t => {
+    const rows = [{ id: 'original', name: 'Original', owner: 'test', createdDate: '', isActive: 1 }]
+    const requests = []
+    const f = projectManagerFixture(t, rows, { post: async (url, payload) => {
+        requests.push({ url, payload })
+        return { data: { ...rows[0], id: url.includes('Copy') ? 'copy' : 'created', name: 'New project' } }
+    } })
+    f.state.formRef.value = { validate: async () => true, clearValidate() {} }
+    f.state.openCreate()
+    f.state.formData.name = 'New project'
+    await f.state.handleSubmit()
+    assert.equal(f.state.selectedId.value, 'created')
+    assert.equal(f.props.currentInstance.id, 'original')
+    f.state.copyFormRef.value = { validate: async () => true, clearValidate() {} }
+    f.state.openCopy(rows[0])
+    await f.state.handleCopy()
+    assert.equal(f.state.selectedId.value, 'copy')
+    assert.equal(f.props.currentInstance.id, 'original')
+    assert.equal(f.events.some(([name]) => name === 'load'), false)
+    assert.equal(requests[1].payload.sourceInstanceID, 'original')
 })
 
 test('parameter metadata refresh preserves a dirty selection removed on the server', async t => {

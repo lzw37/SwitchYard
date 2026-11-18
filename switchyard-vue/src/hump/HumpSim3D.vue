@@ -1549,7 +1549,7 @@ onBeforeUnmount(() => {
     flex-direction: column;
     width: 100%;
     height: 100%;
-    max-height: calc(100dvh - 104px);
+    max-height: var(--hump-simulation-height, calc(100dvh - 104px));
     min-height: 0;
     background: #ffffff;
     overflow: hidden;

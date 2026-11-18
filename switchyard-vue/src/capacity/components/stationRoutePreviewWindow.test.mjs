@@ -7,6 +7,7 @@ import ts from 'typescript'
 import * as vue from 'vue'
 import * as windowGeometry from './stationRoutePreviewWindow.ts'
 import * as routePreview from './stationRoutePreview.ts'
+import * as routeColors from '../routeColors.ts'
 
 const { constrainPreviewWindow: constrain, transformPreviewWindow: transform, previewWindowHandles } = windowGeometry
 const screen = { width: 1600, height: 1000 }
@@ -80,6 +81,7 @@ function componentFixture(t, overrides = {}) {
             if (name === 'vue-i18n') return { useI18n: () => ({ t: value => value }) }
             if (name === '@/utils/axios') return { default: { post: () => { requests++; return new Promise(() => {}) } } }
             if (name === './stationRoutePreview') return routePreview
+            if (name === '../routeColors') return routeColors
             if (name === './stationRoutePreviewWindow') return windowGeometry
             if (name === './stationPlanView') return { stationPlanTimeLabel: String }
             if (name === '@element-plus/icons-vue') return {}

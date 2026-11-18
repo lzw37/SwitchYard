@@ -405,3 +405,4 @@ SwitchYard.WebApi/SwitchYard.StationLayout.SmokeTests
 
 # Local Sketch Layout Planning database (business data is not source).
 SwitchYard.WebApi/SwitchYard.Service/sketchlayout.db*
+switchyard-vue/src/assets/capacity_fig

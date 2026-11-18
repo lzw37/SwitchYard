@@ -15,6 +15,7 @@ function evaluate(
     if (name === '@/utils/clientId') return { createClientId };
     throw new Error("Unexpected import");
   },
+  storage = { getItem() { return null; }, setItem() {}, removeItem() {} },
 ) {
   const exports = {};
   runInNewContext(
@@ -30,7 +31,7 @@ function evaluate(
       console,
       crypto: { randomUUID },
       window: {},
-      localStorage: { setItem() {} },
+      localStorage: storage,
     },
   );
   return exports;
@@ -97,7 +98,7 @@ const doc = () => ({
   links: [],
   plans: [],
 });
-function component(file, props, extra = {}) {
+function component(file, props, extra = {}, storage) {
   const { descriptor } = parse(
     readFileSync(new URL(file, import.meta.url), "utf8"),
   );
@@ -112,7 +113,7 @@ function component(file, props, extra = {}) {
       if (name === "vue")
         return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "vue-i18n")
-        return { useI18n: () => ({ locale: vue.ref("zh") }) };
+        return { useI18n: () => ({ locale: vue.ref("zh"), t: key => key }) };
       if (name === "element-plus")
         return {
           ElMessage: {
@@ -137,9 +138,13 @@ function component(file, props, extra = {}) {
       if (name === "./viewport") return viewport;
       if (name === "./colors") return colors;
       if (name === "@/components/ui/actionIcons") return { actionIcons: {} };
+      if (name === "@/components/ui/useViewportSize") return { useViewportSize: () => ({ width: vue.ref(1280) }) };
+      if (name === "@/types/pagination") return { DEFAULT_PAGE_SIZES: [10, 20, 50, 100] };
+      if (name === "@element-plus/icons-vue") return {};
       if (name.endsWith(".vue")) return {};
       throw new Error(`Unexpected import: ${name}`);
     },
+    storage,
   ).default;
   const state = result.setup(vue.reactive(props), {
     expose() {},
@@ -295,7 +300,7 @@ test("self-intersecting polygons and zero area are rejected; straight links stay
     "M 0 0 L 10 10",
   );
 });
-const main = (api) =>
+const main = (api, extra = {}, storage) =>
   component(
     "./SketchLayoutMain.vue",
     {},
@@ -306,10 +311,104 @@ const main = (api) =>
         onBeforeRouteLeave() {},
       },
       "@/stores/auth": {
-        useAuthStore: () => ({ hydrateFromStorage() {}, username: "test" }),
+        useAuthStore: () => ({ hydrateFromStorage() {}, username: "test", role: "User", isAdmin: false }),
       },
+      ...extra,
     },
+    storage,
   ).state;
+
+function headerControl(state, className) {
+  const { descriptor } = parse(readFileSync(new URL('./SketchLayoutMain.vue', import.meta.url), 'utf8'));
+  const find = node => node.props?.some(prop => prop.name === 'class' && prop.value?.content === className)
+    ? node : (node.children || []).map(find).find(Boolean);
+  const node = find(descriptor.template.ast);
+  assert.ok(node, `Missing ${className}`);
+  const template = compileTemplate({ source: node.loc.source, filename: 'SketchLayoutMain.vue', id: 'sketch-header' });
+  assert.deepEqual(template.errors, []);
+  const render = evaluate(template.code, () => ({ ...vue, resolveComponent: name => ({ name }) })).render;
+  return render(vue.proxyRefs(state), []);
+}
+
+test('header shows the loaded scheme and opens management without losing edits or the selected tab', () => {
+  const s = main({});
+  s.accept({ id: 'scheme', document: { ...doc(), name: 'Current scheme' } });
+  s.doc.value.description = 'Unsaved drawing';
+  s.tab.value = 'process';
+  const button = headerControl(s, 'project-switch');
+  assert.equal(button.props.title, 'Current scheme · scheme');
+  button.props.onClick();
+  assert.equal(s.manager.value, true);
+  assert.equal(s.tab.value, 'process');
+  assert.equal(s.doc.value.description, 'Unsaved drawing');
+  assert.equal(s.dirty.value, true);
+  s.manager.value = false;
+  s.busy.value = true;
+  assert.equal(headerControl(s, 'project-switch').props.disabled, true);
+  s.openSchemeManager();
+  assert.equal(s.manager.value, false);
+});
+
+test('header language button and account menu use the current locale and enforce administrator access', async () => {
+  const auth = vue.reactive({ username: 'test', role: 'User', isAdmin: false, hydrateFromStorage() {} });
+  const navigation = [];
+  const s = main({}, {
+    '@/stores/auth': { useAuthStore: () => auth },
+    'vue-router': { useRouter: () => ({ push: path => navigation.push(path) }), onBeforeRouteLeave() {} },
+  });
+  headerControl(s, 'language-switch').props.onClick();
+  assert.equal(s.locale.value, 'en');
+  headerControl(s, 'language-switch').props.onClick();
+  assert.equal(s.locale.value, 'zh');
+  assert.equal(s.userDisplayName.value, 'test');
+  assert.equal(s.userDisplayRole.value, 'createUser.roles.user');
+  const menu = headerControl(s, 'user-dropdown');
+  await menu.props.onCommand('userinfo');
+  assert.deepEqual(navigation, ['/userinfo']);
+  await menu.props.onCommand('usermanagement');
+  assert.equal(s.showUserManagement.value, false);
+  auth.isAdmin = true;
+  auth.role = 'Admin';
+  await menu.props.onCommand('usermanagement');
+  assert.equal(s.showUserManagement.value, true);
+  assert.equal(s.userDisplayRole.value, 'createUser.roles.admin');
+});
+
+test('logout retains authentication when discard is cancelled and confirms only once when accepted', async () => {
+  let acceptDiscard = false, confirmations = 0, cleared = 0, leaveGuard;
+  const navigation = [];
+  const s = main({}, {
+    '@/stores/auth': { useAuthStore: () => ({ username: 'test', role: 'User', hydrateFromStorage() {}, clearAuth() { cleared++; } }) },
+    'element-plus': { ElMessage: { success() {} }, ElMessageBox: { confirm: async () => {
+      confirmations++;
+      if (!acceptDiscard) throw new Error('cancel');
+    } } },
+    'vue-router': {
+      onBeforeRouteLeave: guard => { leaveGuard = guard; },
+      useRouter: () => ({ replace: async path => {
+        assert.equal(await leaveGuard(), true);
+        navigation.push(path);
+      } }),
+    },
+  });
+  s.accept({ id: 'scheme', document: doc() });
+  s.doc.value.description = 'Unsaved';
+  await headerControl(s, 'user-dropdown').props.onCommand('logout');
+  assert.equal(confirmations, 1);
+  assert.equal(cleared, 0);
+  assert.deepEqual(navigation, []);
+  assert.equal(s.dirty.value, true);
+  s.busy.value = true;
+  await s.handleUserMenuCommand('logout');
+  assert.equal(confirmations, 1, 'saving blocks logout');
+  s.busy.value = false;
+  acceptDiscard = true;
+  await s.handleUserMenuCommand('logout');
+  assert.equal(confirmations, 2, 'the route guard must not ask a second time');
+  assert.equal(cleared, 1);
+  assert.deepEqual(navigation, ['/login']);
+});
+
 test("save marks the submitted document clean despite JSON property reordering", async () => {
   let resolve;
   const s = main({
@@ -340,6 +439,192 @@ test("save marks the submitted document clean despite JSON property reordering",
   assert.equal(s.doc.value.name, "test");
   s.redo();
   assert.equal(s.doc.value.name, "new");
+});
+
+test('scheme browsing, search and pagination stay independent of the loaded workspace', async () => {
+  const s = main({});
+  const rows = Array.from({ length: 25 }, (_, i) => ({ id: `scheme-${i}`, name: `Layout ${i}`, description: 'Saved layout', ownerName: i === 24 ? 'Alice' : 'Bob' }));
+  s.accept({ id: rows[0].id, document: doc() });
+  s.schemes.value = rows;
+  await vue.nextTick();
+  assert.equal(s.selectedScheme.value.id, rows[0].id);
+  s.selectScheme(rows[12]);
+  s.pagination.pageNumber = 2;
+  assert.equal(s.pagedSchemes.value[0].id, 'scheme-10');
+  assert.equal(s.selectedScheme.value.id, 'scheme-12');
+  assert.equal(s.detail.value.id, 'scheme-0');
+  s.search.value = '  ALICE  ';
+  await vue.nextTick();
+  assert.equal(s.pagination.pageNumber, 1);
+  assert.deepEqual(plain(s.filtered.value.map(row => row.id)), ['scheme-24']);
+  s.search.value = 'scheme-23';
+  assert.equal(s.filtered.value[0].id, 'scheme-23');
+  s.search.value = 'Saved layout';
+  assert.equal(s.filtered.value.length, 25);
+  assert.equal(s.detail.value.id, 'scheme-0');
+});
+
+test('loading and unloading check unsaved edits before changing the workspace', async () => {
+  let discard = false, loads = 0;
+  const s = main({ get: async () => { loads++; return { data: { id: 'other', document: doc() } }; } }, {
+    'element-plus': { ElMessageBox: { confirm: async () => { if (!discard) throw new Error('cancel'); } } },
+  });
+  s.accept({ id: 'current', document: doc() });
+  s.manager.value = true;
+  s.tab.value = 'analysis';
+  s.doc.value.description = 'Unsaved';
+  await s.load('other');
+  assert.equal(loads, 0);
+  assert.equal(s.detail.value.id, 'current');
+  await s.unloadScheme();
+  assert.equal(s.dirty.value, true);
+  discard = true;
+  await s.load('other');
+  assert.equal(loads, 1);
+  assert.equal(s.detail.value.id, 'other');
+  assert.equal(s.manager.value, false);
+  assert.equal(s.tab.value, 'layout');
+  s.doc.value.description = 'Unsaved again';
+  s.record();
+  s.result.value = { relations: [] };
+  await s.unloadScheme();
+  assert.equal(s.detail.value, undefined);
+  assert.equal(s.doc.value, undefined);
+  assert.equal(s.result.value, undefined);
+  assert.equal(s.past.value.length, 0);
+  assert.equal(s.future.value.length, 0);
+  assert.equal(s.snapshot.value, '');
+  assert.equal(s.manager.value, true);
+});
+
+test('startup restores only the account-specific scheme and otherwise opens management without auto-loading', async () => {
+  const data = new Map([['capacity:current-project:test', 'capacity-id'], ['sketchlayout:current-scheme:other', 'other-id']]);
+  const storage = { getItem: key => data.get(key) || null, setItem: (key, value) => data.set(key, value), removeItem: key => data.delete(key) };
+  const calls = [];
+  const api = { get: async path => {
+    calls.push(path);
+    return { data: path.endsWith('/schemes') ? [{ id: 'saved', name: 'Saved' }] : { id: 'saved', document: doc() } };
+  } };
+  const empty = main(api, {}, storage);
+  await empty.initializeSchemes();
+  assert.equal(empty.manager.value, true);
+  assert.equal(empty.detail.value, undefined);
+  assert.deepEqual(calls, ['/SketchLayout/schemes']);
+  data.set('sketchlayout:current-scheme:test', 'saved');
+  const restored = main(api, {}, storage);
+  await restored.initializeSchemes();
+  assert.equal(restored.detail.value.id, 'saved');
+  assert.equal(restored.manager.value, false);
+  await restored.unloadScheme();
+  assert.equal(data.has('sketchlayout:current-scheme:test'), false);
+  assert.equal(data.get('capacity:current-project:test'), 'capacity-id');
+  assert.equal(data.get('sketchlayout:current-scheme:other'), 'other-id');
+  data.set('sketchlayout:current-scheme:test', 'deleted');
+  const missing = main(api, {}, storage);
+  await missing.initializeSchemes();
+  assert.equal(missing.detail.value, undefined);
+  assert.equal(missing.manager.value, true);
+  assert.equal(data.has('sketchlayout:current-scheme:test'), false);
+});
+
+test('copying uses the saved document with intact references and preserves the current drawing and history', async () => {
+  const stored = { ...doc(), facilities: [{ id: 'f' }], links: [{ id: 'l', fromId: 'f' }], plans: [{ id: 'p', chains: [{ steps: [{ facilityId: 'f', incomingLinkId: 'l' }] }] }], showCurveArc: false, analysisSettings: { horizonSeconds: 3600 } };
+  let submitted;
+  const s = main({
+    get: async path => { assert.equal(path, '/SketchLayout/schemes/source'); return { data: { id: 'source', document: stored } }; },
+    post: async (_path, body) => { submitted = plain(body); return { data: { id: 'copy', document: body, revision: 1 } }; },
+  });
+  s.accept({ id: 'current', document: doc() });
+  s.doc.value.description = 'Unsaved local work';
+  s.record();
+  const before = plain({ doc: s.doc.value, detail: s.detail.value, saved: s.saved.value, past: s.past.value });
+  s.openCopyScheme({ id: 'source', name: 'Saved' });
+  s.copyName.value = '  New copy  ';
+  assert.equal(await s.copyScheme(), true);
+  assert.deepEqual(submitted, { ...stored, name: 'New copy' });
+  assert.equal(s.selectedSchemeId.value, 'copy');
+  assert.equal(s.schemes.value[0].id, 'copy');
+  assert.equal(s.copySource.value, undefined);
+  assert.equal(stored.name, 'test');
+  assert.deepEqual(plain({ doc: s.doc.value, detail: s.detail.value, saved: s.saved.value, past: s.past.value }), before);
+});
+
+test('copy failures retain the form and duplicate submissions are blocked', async () => {
+  let fail = true, writes = 0, complete;
+  const s = main({
+    get: async () => ({ data: { document: doc() } }),
+    post: async (_path, body) => {
+      writes++;
+      if (fail) throw new Error('offline');
+      await new Promise(resolve => { complete = resolve; });
+      return { data: { id: 'copy', document: body } };
+    },
+  });
+  s.openCopyScheme({ id: 'source', name: 'Source' });
+  s.copyName.value = ' ';
+  assert.equal(await s.copyScheme(), false);
+  assert.equal(writes, 0);
+  s.copyName.value = 'Copy';
+  assert.equal(await s.copyScheme(), false);
+  assert.equal(s.copySource.value.id, 'source');
+  assert.equal(s.copyName.value, 'Copy');
+  fail = false;
+  const pending = s.copyScheme();
+  await Promise.resolve();
+  assert.equal(await s.copyScheme(), false);
+  s.cancelCopyScheme();
+  assert.equal(s.copySource.value.id, 'source');
+  complete();
+  assert.equal(await pending, true);
+  assert.equal(writes, 2);
+  assert.equal(s.detail.value, undefined);
+});
+
+test('refresh ignores obsolete responses and preserves an unavailable loaded draft', async () => {
+  const requests = [];
+  const s = main({ get: () => new Promise((resolve, reject) => requests.push({ resolve, reject })) });
+  s.accept({ id: 'current', document: doc() });
+  s.doc.value.description = 'Unsaved';
+  const first = s.list(), second = s.list();
+  requests[1].resolve({ data: [{ id: 'newer', name: 'Newer' }] });
+  await second;
+  requests[0].resolve({ data: [{ id: 'old', name: 'Old' }] });
+  await first;
+  assert.equal(s.schemes.value[0].id, 'newer');
+  assert.equal(s.unavailableScheme.value, true);
+  assert.equal(s.detail.value.id, 'current');
+  assert.equal(s.doc.value.description, 'Unsaved');
+  const failed = s.list();
+  requests[2].reject(new Error('offline'));
+  await assert.rejects(failed);
+  assert.equal(s.schemes.value[0].id, 'newer');
+  assert.equal(s.loadingSchemes.value, false);
+});
+
+test('deletion respects cancellation and revision conflicts, and unloads only a successfully deleted current scheme', async () => {
+  let confirm = false, conflict = true;
+  const deletes = [];
+  const row = { id: 'current', name: 'Saved', revision: 7 };
+  const s = main({
+    delete: async (path, options) => { deletes.push({ path, revision: options.params.revision }); if (conflict) throw new Error('conflict'); },
+    get: async () => ({ data: [{ id: 'other', name: 'Other' }] }),
+  }, { 'element-plus': { ElMessage: { success() {} }, ElMessageBox: { confirm: async () => { if (!confirm) throw new Error('cancel'); } } } });
+  s.accept({ id: row.id, revision: 7, document: doc() });
+  s.schemes.value = [row];
+  s.doc.value.description = 'Unsaved';
+  await s.removeScheme(row);
+  assert.equal(deletes.length, 0);
+  confirm = true;
+  await s.removeScheme(row);
+  assert.equal(s.detail.value.id, 'current');
+  assert.equal(s.dirty.value, true);
+  conflict = false;
+  await s.removeScheme(row);
+  assert.equal(deletes[1].revision, 7);
+  assert.equal(deletes[1].path, '/SketchLayout/schemes/current');
+  assert.equal(s.detail.value, undefined);
+  assert.equal(s.schemes.value[0].id, 'other');
+  assert.equal(s.busy.value, false);
 });
 test("in-flight edits remain dirty after saving an earlier snapshot", async () => {
   let resolve;
@@ -3182,7 +3467,7 @@ test("metadata cancel, validation and save conflicts keep local data and revisio
   assert.equal(s.dirty.value, false);
 });
 
-test("new scheme inserts a single cancellable row without saving or changing the drawing", async () => {
+test("new scheme opens a cancellable form without inserting a row or changing the drawing", async () => {
   const s = main({});
   s.accept({ id: "current", revision: 3, document: doc() });
   s.schemes.value = [{ id: "current", name: "test", description: "", ownerName: "test" }];
@@ -3192,19 +3477,17 @@ test("new scheme inserts a single cancellable row without saving or changing the
   s.search.value = "no match";
   s.create();
   assert.equal(s.manager.value, true);
-  assert.equal(s.search.value, "");
-  assert.equal(s.managerRows.value.length, 2);
-  const draft = s.managerRows.value[0];
-  assert.equal(s.isEditingRow(draft), true);
-  assert.equal(s.isEditingRow(s.schemes.value[0]), false);
+  assert.equal(s.search.value, "no match");
+  assert.equal(s.schemes.value.length, 1);
+  assert.equal(s.newScheme.value, true);
   s.metadataDraft.value.name = "in progress";
   s.create();
   await s.editScheme(s.schemes.value[0]);
-  assert.equal(s.managerRows.value[0].id, draft.id);
+  assert.equal(s.newScheme.value, true);
   assert.equal(s.metadataDraft.value.name, "in progress");
   assert.equal(s.editingScheme.value, undefined);
   s.cancelSchemeEdit();
-  assert.equal(s.managerRows.value.length, 1);
+  assert.equal(s.schemes.value.length, 1);
   assert.equal(s.editingMetadata.value, false);
   assert.equal(JSON.stringify(s.doc.value), before);
   assert.equal(s.dirty.value, true);
@@ -3212,7 +3495,7 @@ test("new scheme inserts a single cancellable row without saving or changing the
   assert.equal(s.dirty.value, false);
   await s.editScheme(s.schemes.value[0]);
   s.create();
-  assert.equal(s.newScheme.value, undefined);
+  assert.equal(s.newScheme.value, false);
   assert.equal(s.editingScheme.value.id, "current");
 });
 
@@ -3278,9 +3561,9 @@ test("first scheme creation validates fields, retains failed drafts and prevents
   }
   assert.equal(calls, 0);
   s.metadataDraft.value = { name: "first", description: "keep this draft" };
-  const draftId = s.newScheme.value.id;
+  assert.equal(s.newScheme.value, true);
   assert.equal(await s.saveSchemeMetadata(), false);
-  assert.equal(s.newScheme.value.id, draftId);
+  assert.equal(s.newScheme.value, true);
   assert.equal(s.metadataDraft.value.description, "keep this draft");
   assert.equal(s.doc.value, undefined);
   const saving = s.saveSchemeMetadata();
@@ -3288,15 +3571,16 @@ test("first scheme creation validates fields, retains failed drafts and prevents
   assert.equal(await s.saveSchemeMetadata(), false);
   s.cancelSchemeEdit();
   s.create();
-  assert.equal(s.newScheme.value.id, draftId);
+  assert.equal(s.newScheme.value, true);
   assert.equal(calls, 2);
   complete();
   assert.equal(await saving, true);
-  assert.equal(s.detail.value.id, "first");
-  assert.equal(s.doc.value.name, "first");
+  assert.equal(s.detail.value, undefined, "creation requires an explicit load");
+  assert.equal(s.doc.value, undefined);
+  assert.equal(s.selectedSchemeId.value, "first");
   assert.equal(s.dirty.value, false);
   assert.equal(s.schemes.value.length, 1);
-  assert.equal(s.newScheme.value, undefined);
+  assert.equal(s.newScheme.value, false);
   assert.equal(s.busy.value, false);
 });
 

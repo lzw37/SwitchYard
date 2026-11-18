@@ -1,13 +1,18 @@
 <script setup lang="ts">
 import { commitNumber } from '@/utils/numberInput'
-import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
-import { onBeforeRouteLeave, useRouter } from "vue-router";
+import { computed, onMounted, onBeforeUnmount, reactive, ref, watch } from "vue";
+import { onBeforeRouteLeave, RouterLink, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ElMessage, ElMessageBox } from "element-plus";
+import { ArrowDown, ArrowRight, FolderOpened, User } from "@element-plus/icons-vue";
 import axios from "@/utils/axios";
 import { useAuthStore } from "@/stores/auth";
 import ActionButton from "@/components/ui/ActionButton.vue";
 import PaneDivider from "@/components/ui/PaneDivider.vue";
+import { useViewportSize } from "@/components/ui/useViewportSize";
+import { DEFAULT_PAGE_SIZES } from "@/types/pagination";
+import WorkspaceBrand from "@/components/ui/WorkspaceBrand.vue";
+import UserManagement from "@/views/UserManagement.vue";
 import { actionIcons } from "@/components/ui/actionIcons";
 import SketchCanvas from "./SketchCanvas.vue";
 import SketchAnalysis from "./SketchAnalysis.vue";
@@ -21,11 +26,21 @@ import type {
   SchemeDocument,
   SchemeSummary,
 } from "./types";
-const { locale } = useI18n();
+const { t, locale } = useI18n();
 const tr = (zh: string, en: string) => (locale.value === "zh" ? zh : en);
 const router = useRouter(),
   auth = useAuthStore();
 auth.hydrateFromStorage();
+const showUserManagement = ref(false);
+const userDisplayName = computed(() => auth.username.trim() || t("common.userMenu.guest"));
+const userDisplayRole = computed(() => {
+  const role = auth.role.trim();
+  if (role.toLowerCase() === "admin") return t("createUser.roles.admin");
+  if (!role || role.toLowerCase() === "user") return t("createUser.roles.user");
+  return role;
+});
+let loggingOut = false;
+let confirmedLogout = false;
 const base = "/SketchLayout/schemes",
   schemes = ref<SchemeSummary[]>([]),
   detail = ref<SchemeDetail>(),
@@ -39,13 +54,25 @@ const saved = ref(""),
   chainId = ref(""),
   result = ref<AnalysisResult>();
 const editingScheme = ref<SchemeDetail>(),
-  newScheme = ref<SchemeSummary>(),
+  newScheme = ref(false),
   metadataDraft = ref({ name: "", description: "" });
+const loadingSchemes = ref(false);
+const selectedSchemeId = ref("");
+const schemeListWidth = ref(720);
+const { width: viewportWidth } = useViewportSize();
+const pagination = reactive({ pageNumber: 1, pageSize: 10 });
+const copySource = ref<SchemeSummary>();
+const copyName = ref("");
+const projectStorageKey = `sketchlayout:current-scheme:${auth.username.trim().toLowerCase()}`;
+watch(() => detail.value?.id, id => {
+  try {
+    if (id) localStorage.setItem(projectStorageKey, id);
+    else localStorage.removeItem(projectStorageKey);
+  } catch { /* Scheme selection works without browser storage. */ }
+}, { flush: "sync" });
 const quantitySettingsOpen = ref(false);
 const quantityDraft = ref<{ id: string; name: string; quantity: number | undefined }[]>([]);
 const editingMetadata = computed(() => !!editingScheme.value || !!newScheme.value);
-const isEditingRow = (row: SchemeSummary) =>
-  row.id === editingScheme.value?.id || row.id === newScheme.value?.id;
 const past = ref<string[]>([]),
   future = ref<string[]>([]),
   snapshot = ref("");
@@ -81,14 +108,37 @@ const plan = computed(() =>
   );
 const filtered = computed(() =>
   schemes.value.filter((s) =>
-    (s.name + " " + s.description + " " + s.ownerName)
+    [s.id, s.name, s.description, s.ownerName].join(" ")
       .toLowerCase()
-      .includes(search.value.toLowerCase()),
+      .includes(search.value.trim().toLowerCase()),
   ),
 );
-const managerRows = computed(() =>
-  newScheme.value ? [newScheme.value, ...filtered.value] : filtered.value,
+const selectedScheme = computed(() => schemes.value.find(s => s.id === selectedSchemeId.value));
+const pagedSchemes = computed(() => filtered.value.slice(
+  (pagination.pageNumber - 1) * pagination.pageSize, pagination.pageNumber * pagination.pageSize,
+));
+const unavailableScheme = computed(() =>
+  !!detail.value && !loadingSchemes.value && !schemes.value.some(s => s.id === detail.value?.id),
 );
+watch([search, () => pagination.pageSize], () => { pagination.pageNumber = 1; });
+watch(schemes, rows => {
+  if (!rows.some(s => s.id === selectedSchemeId.value)) {
+    selectedSchemeId.value = rows.find(s => s.id === detail.value?.id)?.id || rows[0]?.id || "";
+  }
+});
+watch(() => filtered.value.length, count => {
+  pagination.pageNumber = Math.min(pagination.pageNumber, Math.max(1, Math.ceil(count / pagination.pageSize)));
+});
+function selectScheme(row: SchemeSummary) { selectedSchemeId.value = row.id; }
+function revealScheme(id: string) {
+  search.value = "";
+  pagination.pageNumber = 1;
+  selectedSchemeId.value = id;
+}
+function formatSchemeDate(value: string) {
+  const date = new Date(value);
+  return value && !Number.isNaN(date.getTime()) ? date.toLocaleString() : value || "—";
+}
 const highlighted = computed(
     () => chain.value?.steps.map((s) => s.facilityId) || [],
   ),
@@ -227,35 +277,62 @@ function accept(data: SchemeDetail) {
   future.value = [];
   result.value = undefined;
 }
+let schemeListVersion = 0;
 async function list() {
-  const response = await axios.get<SchemeSummary[]>(base);
-  schemes.value = response.data;
+  const version = ++schemeListVersion;
+  loadingSchemes.value = true;
+  try {
+    const response = await axios.get<SchemeSummary[]>(base);
+    if (version === schemeListVersion) schemes.value = response.data;
+  } finally {
+    if (version === schemeListVersion) loadingSchemes.value = false;
+  }
+}
+async function refreshSchemes() {
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
+  try { await list(); } catch { /* The API client reports request errors. */ }
 }
 async function load(id: string) {
-  if (busy.value || !(await confirmDiscard())) return;
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
   busy.value = true;
   try {
+    if (!(await confirmDiscard())) return;
     accept((await axios.get<SchemeDetail>(`${base}/${id}`)).data);
+    tab.value = "layout";
     manager.value = false;
   } catch {
   } finally {
     busy.value = false;
   }
 }
+function clearWorkspace() {
+  cancelQuantitySettings();
+  detail.value = undefined;
+  doc.value = undefined;
+  saved.value = "";
+  snapshot.value = "";
+  past.value = [];
+  future.value = [];
+  result.value = undefined;
+  planId.value = "";
+  chainId.value = "";
+  tab.value = "layout";
+}
+async function unloadScheme() {
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
+  busy.value = true;
+  try {
+    if (!(await confirmDiscard())) return;
+    clearWorkspace();
+    manager.value = true;
+  } finally {
+    busy.value = false;
+  }
+}
 function create() {
-  if (busy.value || editingMetadata.value) return;
-  search.value = "";
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
   metadataDraft.value = { name: "", description: "" };
-  newScheme.value = {
-    id: `draft:${uid()}`,
-    ownerId: "",
-    ownerName: auth.username,
-    name: "",
-    description: "",
-    revision: 0,
-    createdAt: "",
-    updatedAt: "",
-  };
+  newScheme.value = true;
   manager.value = true;
 }
 async function save(): Promise<boolean> {
@@ -280,7 +357,7 @@ async function save(): Promise<boolean> {
   }
 }
 async function editScheme(s: SchemeSummary) {
-  if (busy.value || editingMetadata.value) return;
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
   busy.value = true;
   try {
     const current = detail.value?.id === s.id;
@@ -299,7 +376,7 @@ async function editScheme(s: SchemeSummary) {
 function cancelSchemeEdit() {
   if (busy.value) return;
   editingScheme.value = undefined;
-  newScheme.value = undefined;
+  newScheme.value = false;
   metadataDraft.value = { name: "", description: "" };
 }
 function replaceSnapshotMetadata(value: string, metadata: SchemeDocument) {
@@ -329,10 +406,9 @@ async function saveSchemeMetadata(): Promise<boolean> {
       });
       const { document, ...summary } = created;
       schemes.value = [{ ...summary, name: document.name, description: document.description }, ...schemes.value];
-      // Creating a scheme must not discard the open drawing or its history.
-      // The first scheme can be opened immediately; otherwise use Open.
-      if (!detail.value) accept(created);
-      newScheme.value = undefined;
+      // Select the new record for inspection; loading the workspace is explicit.
+      revealScheme(created.id);
+      newScheme.value = false;
       metadataDraft.value = { name: "", description: "" };
       ElMessage.success(tr("方案已创建", "Scheme created"));
       return true;
@@ -373,7 +449,44 @@ async function saveSchemeMetadata(): Promise<boolean> {
     busy.value = false;
   }
 }
+function openCopyScheme(scheme: SchemeSummary) {
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
+  copySource.value = scheme;
+  copyName.value = `${scheme.name.slice(0, 110)}${tr(' 副本', ' Copy')}`;
+}
+function cancelCopyScheme() {
+  if (busy.value) return;
+  copySource.value = undefined;
+  copyName.value = "";
+}
+async function copyScheme() {
+  if (busy.value || !copySource.value) return false;
+  const name = copyName.value.trim();
+  if (!name || name.length > 120) {
+    ElMessage.warning(tr("名称必填且最多 120 字符。", "A name of up to 120 characters is required."));
+    return false;
+  }
+  busy.value = true;
+  try {
+    // Copy the persisted document, keeping internal facility/route references intact.
+    const { data: source } = await axios.get<SchemeDetail>(`${base}/${copySource.value.id}`);
+    const { data: copied } = await axios.post<SchemeDetail>(base, { ...clone(source.document), name });
+    const { document, ...summary } = copied;
+    schemes.value = [{ ...summary, name: document.name, description: document.description }, ...schemes.value];
+    revealScheme(copied.id);
+    copySource.value = undefined;
+    copyName.value = "";
+    ElMessage.success(tr("方案已复制", "Scheme copied"));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    busy.value = false;
+  }
+}
 async function removeScheme(s: SchemeSummary) {
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
+  busy.value = true;
   try {
     await ElMessageBox.confirm(
       tr(
@@ -381,21 +494,17 @@ async function removeScheme(s: SchemeSummary) {
         `Delete “${s.name}” and all its process plans? This cannot be undone.`,
       ),
       tr("删除方案", "Delete scheme"),
-      { type: "warning" },
+      { type: "warning", confirmButtonText: tr("删除", "Delete"), cancelButtonText: tr("取消", "Cancel") },
     );
   } catch {
+    busy.value = false;
     return;
   }
-  busy.value = true;
   try {
     await axios.delete(`${base}/${s.id}`, { params: { revision: s.revision } });
-    if (detail.value?.id === s.id) {
-      detail.value = undefined;
-      doc.value = undefined;
-      saved.value = "";
-      past.value = [];
-      future.value = [];
-    }
+    if (detail.value?.id === s.id) clearWorkspace();
+    schemes.value = schemes.value.filter(item => item.id !== s.id);
+    ElMessage.success(tr("方案已删除", "Scheme deleted"));
     await list();
   } catch {
   } finally {
@@ -696,7 +805,7 @@ function beforeUnload(e: BeforeUnloadEvent) {
   }
 }
 function shortcuts(e: KeyboardEvent) {
-  if (manager.value || quantitySettingsOpen.value) return;
+  if (manager.value || quantitySettingsOpen.value || showUserManagement.value) return;
   if (
     (e.target as HTMLElement)?.closest(
       'input,textarea,[contenteditable="true"]',
@@ -708,23 +817,31 @@ function shortcuts(e: KeyboardEvent) {
     if (!busy.value) (e.shiftKey ? redo : undo)();
   }
 }
-onBeforeRouteLeave(() => (busy.value ? false : confirmDiscard()));
-onMounted(async () => {
-  window.addEventListener("beforeunload", beforeUnload);
-  window.addEventListener("keydown", shortcuts);
+onBeforeRouteLeave(() => confirmedLogout || (busy.value ? false : confirmDiscard()));
+async function initializeSchemes() {
   busy.value = true;
   try {
     await list();
-    if (schemes.value[0])
-      accept(
-        (await axios.get<SchemeDetail>(`${base}/${schemes.value[0].id}`)).data,
-      );
+    let storedId: string | null = null;
+    try { storedId = localStorage.getItem(projectStorageKey); } catch { /* Storage is optional. */ }
+    if (storedId && schemes.value.some(s => s.id === storedId)) {
+      accept((await axios.get<SchemeDetail>(`${base}/${storedId}`)).data);
+    } else {
+      try { localStorage.removeItem(projectStorageKey); } catch { /* Storage is optional. */ }
+    }
   } catch {
   } finally {
     busy.value = false;
+    if (!detail.value) manager.value = true;
   }
+}
+onMounted(() => {
+  window.addEventListener("beforeunload", beforeUnload);
+  window.addEventListener("keydown", shortcuts);
+  void initializeSchemes();
 });
 onBeforeUnmount(() => {
+  schemeListVersion++;
   window.removeEventListener("beforeunload", beforeUnload);
   window.removeEventListener("keydown", shortcuts);
 });
@@ -732,76 +849,101 @@ function toggleLocale() {
   locale.value = locale.value === "zh" ? "en" : "zh";
   localStorage.setItem("locale", locale.value);
 }
+function openSchemeManager() {
+  if (busy.value) return;
+  manager.value = true;
+  void refreshSchemes();
+}
+async function handleUserMenuCommand(command: string) {
+  if (busy.value || loggingOut) return;
+  if (command === "userinfo") {
+    await router.push("/userinfo");
+    return;
+  }
+  if (command === "usermanagement") {
+    if (auth.isAdmin) showUserManagement.value = true;
+    return;
+  }
+  if (command === "logout") {
+    loggingOut = true;
+    try {
+      if (!(await confirmDiscard())) return;
+      // The user has already confirmed leaving; do not prompt again in the route guard.
+      confirmedLogout = true;
+      clearWorkspace();
+      auth.clearAuth();
+      ElMessage.success(t("common.userMenu.loggedOut"));
+      await router.replace("/login");
+    } finally {
+      confirmedLogout = false;
+      loggingOut = false;
+    }
+  }
+}
 </script>
 <template>
   <section class="sketch-main" v-loading="busy">
     <header class="workspace-topbar">
-      <div class="left-controls">
-        <ActionButton
-          :label="tr('返回首页', 'Home')"
-          :icon="actionIcons.back"
-          @click="router.push('/')"
-        /><span class="module-title">{{
-          tr("布置图分析", "Sketch Layout Planning")
-        }}</span
-        ><ActionButton
-          :label="tr('方案管理', 'Manage schemes')"
-          :icon="actionIcons.folder"
-          :disabled="busy"
-          @click="manager = true"
-        /><el-select
-          :model-value="detail?.id"
-          :placeholder="tr('选择布置图方案', 'Select a scheme')"
-          :disabled="busy"
-          filterable
-          class="scheme-select"
-          @change="load"
-          ><el-option
-            v-for="s in schemes"
-            :key="s.id"
-            :value="s.id"
-            :label="s.name" /></el-select
-        ><ActionButton
-          :label="tr('新建方案', 'New scheme')"
-          :icon="actionIcons.add"
-          :disabled="busy"
-          @click="create"
-        />
-      </div>
+      <RouterLink to="/" class="workspace-brand" :aria-label="tr('Switchyard.SketchLayout · 返回首页', 'Switchyard.SketchLayout · Home')">
+        <WorkspaceBrand name="Switchyard.SketchLayout" />
+      </RouterLink>
       <div class="right-controls">
-        <span v-if="doc" class="save-status" :class="{ dirty }">{{
-          dirty ? tr("未保存", "Unsaved") : tr("已保存", "Saved")
-        }}</span
-        ><ActionButton
-          :label="tr('撤销', 'Undo')"
-          :icon="actionIcons.reset"
-          :disabled="
-            busy || (!past.length && (!doc || JSON.stringify(doc) === snapshot))
-          "
-          @click="undo"
-        /><ActionButton
-          :label="tr('重做', 'Redo')"
-          :icon="actionIcons.forward"
-          :disabled="busy || !future.length"
-          @click="redo"
-        /><ActionButton
-          :label="tr('保存方案', 'Save scheme')"
-          variant="icon-text"
-          type="primary"
-          :icon="actionIcons.save"
-          :disabled="!doc || busy || !dirty"
-          @click="save"
-        /><ActionButton :label="tr('English', '中文')" @click="toggleLocale"
-          ><span>{{ locale === "zh" ? "EN" : "中" }}</span></ActionButton
-        ><ActionButton
-          :label="auth.username"
-          :icon="actionIcons.user"
-          @click="router.push('/userinfo')"
-        />
+        <button class="project-switch" type="button" :disabled="busy"
+          :title="detail ? `${detail.document.name} · ${detail.id}` : tr('选择或新建布置图方案', 'Select or create a layout scheme')"
+          :aria-label="tr('布置图方案管理', 'Layout scheme manager')" @click="openSchemeManager">
+          <el-icon><FolderOpened /></el-icon>
+          <span class="project-copy"><span class="project-label">{{ tr('当前方案', 'Current scheme') }}</span><strong>{{ detail?.document.name || tr('选择方案', 'Select a scheme') }}</strong></span>
+          <el-icon><ArrowRight /></el-icon>
+        </button>
+        <button class="language-switch" type="button"
+          :aria-label="t(locale === 'zh' ? 'common.language.en' : 'common.language.zh')"
+          :title="t(locale === 'zh' ? 'common.language.en' : 'common.language.zh')" @click="toggleLocale">
+          <span class="language-code">{{ locale === 'zh' ? 'EN' : '中' }}</span>
+        </button>
+        <el-dropdown class="user-dropdown" @command="handleUserMenuCommand">
+          <button class="user-menu-trigger" type="button" :disabled="busy"
+            :aria-label="`${userDisplayName} · ${userDisplayRole}`" :title="`${userDisplayName} · ${userDisplayRole}`">
+            <span class="user-avatar" aria-hidden="true"><el-icon><User /></el-icon></span>
+            <span class="user-menu-copy"><span class="user-menu-name">{{ userDisplayName }}</span><span class="user-menu-role">{{ userDisplayRole }}</span></span>
+            <el-icon class="user-menu-arrow" aria-hidden="true"><ArrowDown /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="userinfo">{{ t('userInfo.title') }}</el-dropdown-item>
+              <el-dropdown-item v-if="auth.isAdmin" command="usermanagement">{{ t('common.userMenu.userManagement') }}</el-dropdown-item>
+              <el-dropdown-item divided command="logout">{{ t('common.userMenu.logout') }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
     </header>
     <main :inert="busy">
       <template v-if="doc">
+        <div class="workspace-actions" role="group" :aria-label="tr('方案编辑', 'Scheme editing')">
+          <span v-if="doc" class="save-status" :class="{ dirty }">{{
+            dirty ? tr("未保存", "Unsaved") : tr("已保存", "Saved")
+          }}</span
+          ><ActionButton
+            :label="tr('撤销', 'Undo')"
+            :icon="actionIcons.reset"
+            :disabled="
+              busy || (!past.length && (!doc || JSON.stringify(doc) === snapshot))
+            "
+            @click="undo"
+          /><ActionButton
+            :label="tr('重做', 'Redo')"
+            :icon="actionIcons.forward"
+            :disabled="busy || !future.length"
+            @click="redo"
+          /><ActionButton
+            :label="tr('保存方案', 'Save scheme')"
+            variant="icon-text"
+            type="primary"
+            :icon="actionIcons.save"
+            :disabled="!doc || busy || !dirty"
+            @click="save"
+          />
+        </div>
         <el-tabs v-model="tab" class="workspace-tabs">
           <el-tab-pane :label="tr('布置图设计', 'Layout design')" name="layout" class="design-pane"
             ><div v-if="!doc.facilities.length" class="pane-heading">
@@ -1232,17 +1374,22 @@ function toggleLocale() {
       </template>
       <el-empty
         v-else
+        class="empty-workspace"
         :description="
           tr(
-            '创建第一份布置图方案，开始规划设施与作业流程。',
-            'Create your first layout scheme to plan facilities and processes.',
+            '请选择并加载布置图方案。',
+            'Select and load a layout scheme.',
           )
         "
-        ><el-button type="primary" @click="create">{{
-          tr("新建布置图方案", "New layout scheme")
+        ><el-button type="primary" @click="openSchemeManager">{{
+          tr("方案管理", "Manage schemes")
         }}</el-button></el-empty
       >
     </main>
+    <el-dialog v-model="showUserManagement" :title="t('common.userMenu.userManagement')"
+      width="96%" :close-on-click-modal="false">
+      <UserManagement v-if="showUserManagement && auth.isAdmin" />
+    </el-dialog>
     <el-dialog
       v-model="quantitySettingsOpen"
       :title="tr('作业数量设置', 'Job quantity settings')"
@@ -1279,117 +1426,182 @@ function toggleLocale() {
     <el-dialog
       v-model="manager"
       :title="tr('布置图方案管理', 'Layout scheme manager')"
-      width="min(1000px,94vw)"
-      :close-on-press-escape="!busy" :close-on-click-modal="!busy" :show-close="!busy"
-      @closed="cancelSchemeEdit"
-      ><div class="manager-tools">
-        <el-input
-          v-model="search"
-          :disabled="busy || editingMetadata"
-          :placeholder="
-            tr('搜索名称、说明或创建者', 'Search name, description or owner')
-          "
-          clearable
-        /><ActionButton :label="tr('新建方案', 'New scheme')"
-          :icon="actionIcons.add" :disabled="busy || editingMetadata" @click="create" />
+      width="96%" top="4vh" append-to-body
+      :close-on-click-modal="false"
+      :close-on-press-escape="!busy && !editingMetadata && !copySource"
+      :show-close="!busy && !editingMetadata && !copySource"
+    >
+      <div class="scheme-manager">
+        <div v-if="detail" class="current-scheme-banner">
+          <div class="current-scheme-copy">
+            <span>{{ tr('当前方案', 'Current scheme') }}</span>
+            <strong>{{ detail.document.name }}</strong>
+            <span>{{ detail.id }}</span>
+            <el-tag v-if="dirty" type="warning" size="small">{{ tr('未保存', 'Unsaved') }}</el-tag>
+          </div>
+          <ActionButton variant="text" type="warning" :disabled="busy || loadingSchemes"
+            :label="tr('退出当前方案', 'Unload scheme')" @click="unloadScheme" />
+        </div>
+        <el-alert v-else :title="tr('尚未加载方案', 'No scheme loaded')"
+          :description="tr('在列表中查看方案，点击“加载”进入工作区。', 'Inspect a scheme in the list, then click Load to open the workspace.')"
+          type="warning" :closable="false" show-icon />
+        <el-alert v-if="unavailableScheme"
+          :title="tr('当前方案已不在可用列表中。工作区保留现有内容，请刷新列表后确认方案状态。', 'The current scheme is no longer in the available list. The workspace is retained; refresh to check its status.')"
+          type="warning" :closable="false" show-icon />
+        <div class="scheme-page" :style="{ '--scheme-list-width': `${schemeListWidth}px` }">
+          <section class="scheme-list">
+            <div class="panel-header">
+              <h3>{{ tr('方案列表', 'Schemes') }}</h3>
+              <div class="header-actions">
+                <ActionButton variant="icon-text" :icon="actionIcons.refresh" :loading="loadingSchemes"
+                  :disabled="busy || loadingSchemes" :label="tr('刷新', 'Refresh')" @click="refreshSchemes" />
+                <ActionButton variant="icon-text" type="primary" :icon="actionIcons.add"
+                  :disabled="busy || loadingSchemes" :label="tr('新建方案', 'New scheme')" @click="create" />
+              </div>
+            </div>
+            <el-input v-model="search" clearable
+              :placeholder="tr('搜索编号、名称、说明或创建者', 'Search ID, name, description or owner')"
+              :aria-label="tr('搜索方案', 'Search schemes')" />
+            <el-table :data="pagedSchemes" class="scheme-table" height="100%" v-loading="loadingSchemes"
+              highlight-current-row row-key="id" :current-row-key="selectedSchemeId" @row-click="selectScheme">
+              <el-table-column prop="id" label="ID" width="180" show-overflow-tooltip />
+              <el-table-column prop="name" :label="tr('名称', 'Name')" min-width="140" show-overflow-tooltip />
+              <el-table-column prop="ownerName" :label="tr('创建者', 'Owner')" min-width="110" show-overflow-tooltip />
+              <el-table-column :label="tr('更新时间', 'Updated')" width="170">
+                <template #default="{ row }">{{ formatSchemeDate(row.updatedAt) }}</template>
+              </el-table-column>
+              <el-table-column :label="tr('操作', 'Actions')" width="100" fixed="right">
+                <template #default="{ row }">
+                  <el-button type="primary" size="small" :disabled="busy || loadingSchemes"
+                    @click.stop="load(row.id)">{{ tr('加载', 'Load') }}</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="table-footer">
+              <el-pagination background v-model:current-page="pagination.pageNumber" v-model:page-size="pagination.pageSize"
+                :page-sizes="DEFAULT_PAGE_SIZES" :total="filtered.length" :pager-count="5"
+                layout="total, sizes, prev, pager, next" small />
+            </div>
+          </section>
+          <PaneDivider v-model="schemeListWidth" class="scheme-divider" :min="380"
+            :max="Math.max(380, viewportWidth - 420)" :reset-value="720"
+            :label="tr('调整方案列表宽度', 'Resize scheme list')" />
+          <section class="scheme-detail">
+            <div class="panel-header">
+              <h3>{{ tr('方案详情', 'Scheme details') }}</h3>
+              <div v-if="selectedScheme" class="header-actions">
+                <ActionButton variant="icon-text" type="success" :icon="actionIcons.copy"
+                  :disabled="busy || loadingSchemes" :label="tr('复制', 'Copy')" @click="openCopyScheme(selectedScheme)" />
+                <ActionButton variant="icon-text" :icon="actionIcons.edit"
+                  :disabled="busy || loadingSchemes" :label="tr('编辑', 'Edit')" @click="editScheme(selectedScheme)" />
+                <ActionButton variant="icon-text" type="danger" :icon="actionIcons.delete"
+                  :disabled="busy || loadingSchemes" :label="tr('删除', 'Delete')" @click="removeScheme(selectedScheme)" />
+              </div>
+            </div>
+            <el-descriptions v-if="selectedScheme" :column="1" border>
+              <el-descriptions-item label="ID">{{ selectedScheme.id }}</el-descriptions-item>
+              <el-descriptions-item :label="tr('名称', 'Name')">{{ selectedScheme.name }}</el-descriptions-item>
+              <el-descriptions-item :label="tr('说明', 'Description')"><span class="scheme-description">{{ selectedScheme.description || '—' }}</span></el-descriptions-item>
+              <el-descriptions-item :label="tr('创建者', 'Owner')">{{ selectedScheme.ownerName }}</el-descriptions-item>
+              <el-descriptions-item :label="tr('创建时间', 'Created')">{{ formatSchemeDate(selectedScheme.createdAt) }}</el-descriptions-item>
+              <el-descriptions-item :label="tr('更新时间', 'Updated')">{{ formatSchemeDate(selectedScheme.updatedAt) }}</el-descriptions-item>
+            </el-descriptions>
+            <el-empty v-else :description="tr('选择一项方案查看详情', 'Select a scheme to view its details')" />
+          </section>
+        </div>
       </div>
-      <el-table :data="managerRows" row-key="id" :empty-text="tr('暂无方案', 'No schemes')"
-        ><el-table-column
-          prop="name"
-          :label="tr('名称', 'Name')"
-          min-width="180">
-          <template #default="{ row }">
-            <el-input v-if="isEditingRow(row)" v-model="metadataDraft.name"
-              maxlength="120" :disabled="busy" :aria-label="tr('方案名称', 'Scheme name')"
-              :placeholder="tr('名称必填', 'Name is required')"
-              @keydown.enter.prevent="saveSchemeMetadata" @keydown.esc.stop.prevent="cancelSchemeEdit" />
-            <span v-else>{{ row.name }}</span>
-          </template>
-        </el-table-column><el-table-column
-          prop="description"
-          :label="tr('说明', 'Description')"
-          min-width="180"
-          :show-overflow-tooltip="!editingMetadata">
-          <template #default="{ row }">
-            <el-input v-if="isEditingRow(row)" v-model="metadataDraft.description" type="textarea"
-              :autosize="{ minRows: 2, maxRows: 5 }" maxlength="2000" :disabled="busy"
-              :aria-label="tr('方案说明', 'Scheme description')"
-              :placeholder="tr('说明（可选）', 'Description (optional)')"
-              @keydown.ctrl.enter.prevent="saveSchemeMetadata" @keydown.meta.enter.prevent="saveSchemeMetadata"
-              @keydown.esc.stop.prevent="cancelSchemeEdit" />
-            <span v-else>{{ row.description }}</span>
-          </template>
-        </el-table-column><el-table-column
-          prop="ownerName"
-          :label="tr('创建者', 'Owner')"
-          width="120" /><el-table-column
-          :label="tr('更新时间', 'Updated')"
-          width="170"
-          ><template #default="{ row }">{{
-            row.id === newScheme?.id ? tr('待保存', 'Not saved') : new Date(row.updatedAt).toLocaleString()
-          }}</template></el-table-column
-        ><el-table-column :label="tr('操作', 'Actions')" width="130"
-          ><template #default="{ row }"
-            ><div class="manager-actions">
-              <template v-if="isEditingRow(row)">
-                <ActionButton :label="tr('保存', 'Save')" :icon="actionIcons.save"
-                  :disabled="busy || !metadataDraft.name.trim()" @click="saveSchemeMetadata" />
-                <ActionButton :label="tr('取消', 'Cancel')" :icon="actionIcons.close"
-                  :disabled="busy" @click="cancelSchemeEdit" />
-              </template>
-              <template v-else><ActionButton
-              :label="tr('打开', 'Open')"
-              :icon="actionIcons.folder"
-              :disabled="busy || editingMetadata"
-              @click="load(row.id)" /><ActionButton
-              :label="tr('编辑', 'Edit')"
-              :icon="actionIcons.edit"
-              :disabled="busy || editingMetadata"
-              @click="editScheme(row)" /><ActionButton
-              :label="tr('删除', 'Delete')"
-              :icon="actionIcons.delete"
-              :disabled="busy || editingMetadata"
-              @click="
-                removeScheme(row)
-              " /></template></div></template></el-table-column></el-table
-    ></el-dialog>
+    </el-dialog>
+    <el-dialog :model-value="editingMetadata" @update:model-value="!$event && cancelSchemeEdit()"
+      :title="newScheme ? tr('新建布置图方案', 'New layout scheme') : tr('编辑方案信息', 'Edit scheme details')"
+      width="min(500px,94vw)" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" append-to-body>
+      <el-form :model="metadataDraft" label-width="90px" @submit.prevent="saveSchemeMetadata">
+        <el-form-item :label="tr('名称', 'Name')" required>
+          <el-input v-model="metadataDraft.name" maxlength="120" :disabled="busy"
+            :aria-label="tr('方案名称', 'Scheme name')" :placeholder="tr('名称必填，最多 120 字符', 'Required, up to 120 characters')" />
+        </el-form-item>
+        <el-form-item :label="tr('说明', 'Description')">
+          <el-input v-model="metadataDraft.description" type="textarea" :rows="4" maxlength="2000" show-word-limit :disabled="busy"
+            :aria-label="tr('方案说明', 'Scheme description')" :placeholder="tr('说明（可选）', 'Description (optional)')"
+            @keydown.ctrl.enter.prevent="saveSchemeMetadata" @keydown.meta.enter.prevent="saveSchemeMetadata" />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <ActionButton variant="text" :disabled="busy" :label="tr('取消', 'Cancel')" @click="cancelSchemeEdit" />
+        <ActionButton variant="text" type="primary" :loading="busy" :disabled="busy || !metadataDraft.name.trim()"
+          :label="tr('保存', 'Save')" @click="saveSchemeMetadata" />
+      </template>
+    </el-dialog>
+    <el-dialog :model-value="!!copySource" @update:model-value="!$event && cancelCopyScheme()"
+      :title="tr('复制布置图方案', 'Copy layout scheme')" width="min(500px,94vw)"
+      :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" append-to-body>
+      <el-form label-width="90px" @submit.prevent="copyScheme">
+        <el-form-item :label="tr('源方案', 'Source')">
+          <el-input :model-value="copySource ? `${copySource.name} (${copySource.id})` : ''" disabled />
+        </el-form-item>
+        <el-form-item :label="tr('新方案名称', 'New name')" required>
+          <el-input v-model="copyName" maxlength="120" :disabled="busy" :aria-label="tr('新方案名称', 'New scheme name')" />
+        </el-form-item>
+        <el-alert :title="tr('复制已保存的布置图、作业流程及分析参数，新方案使用独立编号。', 'Copy the saved layout, process plans and analysis settings into a scheme with a new ID.')"
+          type="info" :closable="false" show-icon />
+      </el-form>
+      <template #footer>
+        <ActionButton variant="text" :disabled="busy" :label="tr('取消', 'Cancel')" @click="cancelCopyScheme" />
+        <ActionButton variant="text" type="primary" :loading="busy" :disabled="busy || !copyName.trim()"
+          :label="tr('复制', 'Copy')" @click="copyScheme" />
+      </template>
+    </el-dialog>
   </section>
 </template>
 <style scoped>
 .sketch-main {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-rows: 40px auto minmax(0, 1fr);
+  gap: 10px 16px;
+  width: 100%;
   height: 100dvh;
   min-width: 0;
-  background: #f6f8fa;
+  padding: 12px 16px;
+  overflow: hidden;
+  background: var(--sy-surface, #fff);
   color: var(--sy-text, #334155);
   font-size: 13px;
 }
-.workspace-topbar {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 12px 20px;
-  background: #fff;
-  border-bottom: 1px solid var(--sy-border);
+.workspace-topbar, main, .workspace-tabs { display: contents; }
+.workspace-brand {
+  grid-column: 1;
+  grid-row: 1;
+  display: inline-flex;
+  align-self: center;
+  padding-inline: 18px;
+  text-decoration: none;
 }
-.left-controls,
-.right-controls {
+.right-controls, .workspace-actions {
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
 }
-.module-title {
-  font-weight: 500;
-  margin-right: 12px;
-  white-space: nowrap;
-}
-.scheme-select {
-  width: 230px;
-}
+.right-controls { grid-column: 3; grid-row: 1; align-self: center; }
+.workspace-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-end; }
+.project-switch { display:flex; align-items:center; gap:8px; width:clamp(112px,12vw,170px); min-width:0; height:40px; padding:4px 10px; border:1px solid var(--sy-border,#dfe4ea); border-radius:6px; background:var(--sy-surface-muted,#f6f8fa); color:var(--el-color-primary); font-family:inherit; cursor:pointer; text-align:left; }
+.project-switch > .el-icon { flex-shrink:0; }
+.project-copy { display:flex; flex:1; flex-direction:column; gap:2px; min-width:0; }
+.project-label { color:var(--el-text-color-secondary); font-size:10px; }
+.project-copy strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; }
+.language-switch { display:inline-flex; align-items:center; justify-content:center; flex:0 0 44px; width:44px; height:40px; padding:0; border:1px solid var(--sy-border,#dfe4ea); border-radius:6px; color:var(--el-color-primary); background:var(--sy-surface,#fff); font-family:inherit; cursor:pointer; }
+.language-code { font-size:12px; font-weight:600; }
+.user-dropdown { min-width:0; }
+.user-menu-trigger { display:inline-flex; align-items:center; gap:8px; min-width:110px; max-width:230px; height:40px; padding:4px 8px; border:1px solid var(--sy-border,#dfe4ea); border-radius:6px; color:var(--sy-text,#334155); background:var(--sy-surface,#fff); font-family:inherit; text-align:left; cursor:pointer; }
+.project-switch:hover, .language-switch:hover, .user-menu-trigger:hover { background:var(--el-color-primary-light-9); }
+.workspace-brand:focus-visible, .project-switch:focus-visible, .language-switch:focus-visible, .user-menu-trigger:focus-visible { outline:2px solid var(--el-color-primary); outline-offset:2px; }
+.project-switch:disabled, .user-menu-trigger:disabled { cursor:not-allowed; opacity:.6; }
+.user-avatar { display:inline-flex; align-items:center; justify-content:center; flex:0 0 28px; width:28px; height:28px; border-radius:50%; color:var(--el-color-primary); background:var(--el-color-primary-light-9); }
+.user-menu-copy { display:flex; flex:1; flex-direction:column; gap:2px; min-width:0; }
+.user-menu-name, .user-menu-role { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.user-menu-name { font-size:12px; font-weight:600; line-height:15px; }
+.user-menu-role { color:var(--el-text-color-secondary); font-size:10px; line-height:12px; }
+.user-menu-arrow { flex-shrink:0; color:var(--el-text-color-secondary); font-size:11px; }
 .save-status {
   font-size: 12px;
   color: #81908c;
@@ -1397,29 +1609,20 @@ function toggleLocale() {
 .save-status.dirty {
   color: #bb8841;
 }
-main {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
+.workspace-tabs :deep(> .el-tabs__header) {
+  grid-column: 2;
+  grid-row: 1;
   min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-  padding: 16px 20px 24px;
+  margin: 0;
 }
-.workspace-tabs {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-.workspace-tabs :deep(> .el-tabs__header) { flex-shrink: 0; }
 .workspace-tabs :deep(> .el-tabs__content) {
-  flex: 1;
+  grid-column: 1 / -1;
+  grid-row: 3;
   min-width: 0;
   min-height: 0;
   overflow: auto;
 }
+.empty-workspace { grid-column:1 / -1; grid-row:2 / -1; }
 .design-pane {
   display: flex;
   flex-direction: column;
@@ -1428,7 +1631,6 @@ main {
   overflow: auto;
 }
 .design-pane > :deep(.canvas-workspace) { min-height: 360px; }
-.manager-actions { display: flex; align-items: center; gap: 4px; }
 .pane-heading {
   flex-shrink: 0;
   display: flex;
@@ -1801,27 +2003,45 @@ main {
   font-weight: 500;
   color: #526477;
 }
-.manager-tools {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.manager-tools > .el-input {
-  max-width: 400px;
+.scheme-manager { display:flex; flex-direction:column; gap:14px; width:100%; height:min(76dvh,900px); min-height:0; overflow:hidden; }
+.current-scheme-banner { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:12px 16px; background:var(--el-color-primary-light-9); border:1px solid var(--el-color-primary-light-8); border-radius:8px; }
+.current-scheme-copy { display:flex; align-items:baseline; flex-wrap:wrap; gap:8px 12px; min-width:0; overflow-wrap:anywhere; }
+.current-scheme-copy > span { font-size:12px; color:var(--el-text-color-secondary); }
+.current-scheme-copy strong { color:var(--el-text-color-primary); }
+.scheme-page { display:flex; flex:1; min-width:0; min-height:0; overflow:hidden; }
+.scheme-list { display:flex; flex:0 0 min(var(--scheme-list-width), calc(100% - 320px)); flex-direction:column; gap:12px; min-width:380px; min-height:0; padding:4px 8px 4px 0; }
+.panel-header { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
+.panel-header h3 { margin:0; font-size:14px; }
+.header-actions { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.scheme-table { flex:1; min-height:180px; }
+.table-footer { overflow-x:auto; padding:2px 0; }
+.scheme-detail { flex:1; display:flex; flex-direction:column; gap:16px; min-width:300px; padding:4px 0 4px 12px; overflow:auto; }
+.scheme-detail :deep(.el-descriptions__content) { overflow-wrap:anywhere; }
+.scheme-description { white-space:pre-wrap; }
+@media (max-width:900px) {
+  .scheme-manager { overflow:auto; }
+  .scheme-page { flex:none; flex-direction:column; overflow:visible; gap:20px; }
+  .scheme-list { flex:none; width:100%; height:440px; min-width:0; padding:4px 0; }
+  .scheme-divider { display:none; }
+  .scheme-detail { flex:none; min-width:0; padding:4px 0; overflow:visible; }
 }
 @media (max-width: 1100px) {
-  .workspace-topbar {
-    align-items: flex-start;
-    flex-direction: column;
-  }
+  .sketch-main { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:40px 40px auto minmax(0,1fr); }
+  .right-controls { grid-column:2; }
+  .workspace-tabs :deep(> .el-tabs__header) { grid-column:1 / -1; grid-row:2; }
+  .workspace-actions { grid-row:3; }
+  .workspace-tabs :deep(> .el-tabs__content) { grid-row:4; }
+}
+@media (max-width: 768px) {
+  .sketch-main { padding:8px; column-gap:8px; }
 }
 @media (max-width: 600px) {
-  main {
-    padding: 12px;
-  }
-  .module-title {
-    width: 100%;
-  }
+  .sketch-main { grid-template-columns:minmax(0,1fr); grid-template-rows:36px 40px 40px auto minmax(0,1fr); }
+  .workspace-brand { padding-inline:0; }
+  .right-controls { grid-column:1; grid-row:2; justify-self:end; max-width:100%; }
+  .workspace-tabs :deep(> .el-tabs__header) { grid-row:3; }
+  .workspace-actions { grid-row:4; }
+  .workspace-tabs :deep(> .el-tabs__content) { grid-row:5; }
+  .empty-workspace { grid-row:3 / -1; }
 }
 </style>

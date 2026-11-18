@@ -5,10 +5,12 @@ import capacityPreviewZh from "./locales/capacity-preview.zh.json";
 import capacityPreviewEn from "./locales/capacity-preview.en.json";
 import resultAnalysisZh from "./locales/result-analysis.zh.json";
 import resultAnalysisEn from "./locales/result-analysis.en.json";
+import homepageZh from "./locales/homepage.zh.json";
+import homepageEn from "./locales/homepage.en.json";
 
 const messages = {
-    zh: { ...zh, capacityPreview: capacityPreviewZh, resultAnalysis: resultAnalysisZh },
-    en: { ...en, capacityPreview: capacityPreviewEn, resultAnalysis: resultAnalysisEn },
+    zh: { ...zh, capacityPreview: capacityPreviewZh, resultAnalysis: resultAnalysisZh, homepage: homepageZh },
+    en: { ...en, capacityPreview: capacityPreviewEn, resultAnalysis: resultAnalysisEn, homepage: homepageEn },
 };
 
 function getDefaultLocale(): "en" | "zh" {

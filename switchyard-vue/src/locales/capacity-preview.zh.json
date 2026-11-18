@@ -8,7 +8,7 @@
         "roadmap": "开发计划"
     },
     "hero": {
-        "eyebrow": "SWITCHYARD / CAPACITY",
+        "eyebrow": "SwitchYard / Capacity",
         "label": "铁路站场作业分析模块",
         "title": "车站通过能力",
         "accent": "建模与分析",
@@ -21,7 +21,7 @@
         "tag3": "2D / 3D 回放"
     },
     "features": {
-        "eyebrow": "CAPABILITIES",
+        "eyebrow": "Capabilities",
         "title": "功能组成与分析内容",
         "description": "围绕站场空间结构、作业时序及资源占用关系，组织建模、计划编制、模型求解与结果分析。",
         "layout": {
@@ -50,7 +50,7 @@
         }
     },
     "workflow": {
-        "eyebrow": "WORKFLOW",
+        "eyebrow": "Workflow",
         "title": "建模与分析流程",
         "description": "数据按计算实例、站场方案和作业计划分层组织。作业过程模板在方案内共享，求解、分析及回放以选定计划为对象。",
         "steps": [
@@ -61,7 +61,7 @@
         ]
     },
     "showcase": {
-        "eyebrow": "FUNCTIONAL DESCRIPTION",
+        "eyebrow": "Functional Description",
         "title": "主要功能与数据关系",
         "description": "各功能以站场方案和作业计划为关联，分别描述空间结构、作业约束、区段占用及运行过程。",
         "layout": {
@@ -126,7 +126,7 @@
         }
     },
     "roadmap": {
-        "eyebrow": "DEVELOPMENT PLAN",
+        "eyebrow": "Development Plan",
         "title": "开发计划与阶段目标",
         "description": "开发工作分三期实施，依次完成人机交互与可视化、求解算法接入及仿真引擎构建，并在远期推进统一接口与多制式适配。",
         "preview": "第一期 Preview 预计于 2026 年底左右上线。",
@@ -163,7 +163,7 @@
         "ratio": "16:9 展示区域"
     },
     "cta": {
-        "eyebrow": "DATA REQUIREMENTS",
+        "eyebrow": "Data Requirements",
         "title": "应用条件与数据要求",
         "description": "能力分析需要站场拓扑、进路信息、区段占用参数和列车作业计划。不同方案或计划的比较应采用一致的统计时段与空费系数。",
         "note": "模型求解通过 CapacityAgent 执行。饱和计划求解以已有列车及作业为对象，通过能力估算结果取决于计划数据、占用参数及统计设置。"

@@ -8,7 +8,7 @@
         "roadmap": "Development plan"
     },
     "hero": {
-        "eyebrow": "SWITCHYARD / CAPACITY",
+        "eyebrow": "SwitchYard / Capacity",
         "label": "Railway station operation analysis",
         "title": "Station capacity",
         "accent": "Modeling and analysis",
@@ -21,7 +21,7 @@
         "tag3": "2D / 3D playback"
     },
     "features": {
-        "eyebrow": "CAPABILITIES",
+        "eyebrow": "Capabilities",
         "title": "Module functions and scope of analysis",
         "description": "Modeling, planning, model solving and result analysis are organized around station geometry, operation timing and resource occupancy relationships.",
         "layout": {
@@ -50,7 +50,7 @@
         }
     },
     "workflow": {
-        "eyebrow": "WORKFLOW",
+        "eyebrow": "Workflow",
         "title": "Modeling and analysis workflow",
         "description": "Data are organized by calculation instance, station scheme and operation plan. Process templates are shared within a scheme; solving, analysis and playback apply to the selected plan.",
         "steps": [
@@ -61,11 +61,11 @@
         ]
     },
     "showcase": {
-        "eyebrow": "FUNCTIONAL DESCRIPTION",
+        "eyebrow": "Functional Description",
         "title": "Main functions and data relationships",
         "description": "Station schemes and operation plans link the representation of spatial structure, operation constraints, section occupancy and train movements.",
         "layout": {
-            "label": "01 / STATION & ROUTES",
+            "label": "01 / Station & Routes",
             "title": "Station topology and route modeling",
             "description": "Nodes and tracks describe station topology and are associated with equipment, track circuit sections and routes. These data support resource configuration and section occupancy analysis.",
             "points": ["DWG import and station geometry editing", "Route endpoint configuration and candidate path search", "Traversed and directly conflicting section definitions"],
@@ -77,7 +77,7 @@
             }
         },
         "planning": {
-            "label": "02 / OPERATION PLANNING",
+            "label": "02 / Operation Planning",
             "title": "Process modeling and plan generation",
             "description": "Activities and events represent operation processes, with duration ranges, precedence and alternative resources specified as constraints. Process templates are instantiated as train operation plans.",
             "points": ["Shared process templates within a station scheme", "Batch operation generation by train count and time range", "CellOccupancy CSV import and section matching preview"],
@@ -93,7 +93,7 @@
             }
         },
         "analysis": {
-            "label": "03 / CAPACITY ANALYSIS",
+            "label": "03 / Capacity Analysis",
             "title": "Section occupancy and capacity analysis",
             "description": "Operation times and section occupancy offsets determine occupancy intervals. Route operation counts and bottleneck utilization support capacity estimates for a specified observation period and allowance coefficient.",
             "points": ["Operation occupancy displayed by time and track circuit section", "Route operation counts, occupancy time and utilization statistics", "Capacity estimates and category summaries under consistent assumptions"],
@@ -109,7 +109,7 @@
             }
         },
         "playback": {
-            "label": "04 / SIMULATION PLAYBACK",
+            "label": "04 / Simulation Playback",
             "title": "2D and 3D operation plan playback",
             "description": "Existing operation plans and station paths determine the display of train movements, dwelling and route occupancy in 2D and 3D views, supporting review of operation timing and spatial relationships.",
             "points": ["Individual train and whole-station operation playback", "Playback, pause, speed adjustment and time selection", "Comparison of movement details and occupancy time charts"],
@@ -126,7 +126,7 @@
         }
     },
     "roadmap": {
-        "eyebrow": "DEVELOPMENT PLAN",
+        "eyebrow": "Development Plan",
         "title": "Development phases and objectives",
         "description": "Development is organized into three phases: user interaction and visualization, solver integration, and simulation engine development. The long-term plan covers unified interfaces and adaptation to different railway systems.",
         "preview": "The Phase 1 Preview is expected to be available around the end of 2026.",
@@ -151,7 +151,7 @@
             }
         ],
         "outlook": {
-            "label": "LONG-TERM PLAN",
+            "label": "Long-Term Plan",
             "title": "Unified interfaces and system compatibility",
             "description": "Unified interfaces are planned to accommodate different rolling stock types, train control methods and signaling systems."
         }
@@ -163,7 +163,7 @@
         "ratio": "16:9 display area"
     },
     "cta": {
-        "eyebrow": "DATA REQUIREMENTS",
+        "eyebrow": "Data Requirements",
         "title": "Application conditions and data requirements",
         "description": "Capacity analysis requires station topology, route definitions, section occupancy parameters and train operation plans. Comparisons between schemes or plans require a consistent observation period and allowance coefficient.",
         "note": "Model solving is performed through CapacityAgent. Saturated plan solving applies to existing trains and operations. Capacity estimates depend on plan data, occupancy parameters and statistical settings."

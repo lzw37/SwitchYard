@@ -13,8 +13,8 @@
             </header>
             <p class="station-route-preview-hint">{{ t(routeMode ? 'stationRoutePreview.routeSelectionHint' : 'stationRoutePreview.selectionHint') }} {{ t('stationRoutePreview.wheelZoomHint') }}</p>
             <div v-if="legend.length" class="station-route-preview-legend">
-                <span v-for="train in legend" :key="train.id" :title="train.routes.join(' / ')">
-                    <i :style="{ background: train.color }" />{{ train.label }}
+                <span v-for="entry in legend" :key="entry.id" :title="entry.title">
+                    <i :style="{ background: entry.color }" />{{ entry.label }}
                 </span>
                 <span v-if="preview.conflicts.length" class="station-route-preview-conflict-label"><i />{{ t('stationRoutePreview.conflictLegend') }}</span>
             </div>
@@ -62,6 +62,7 @@ import axios from '@/utils/axios'
 import ActionButton from '@/components/ui/ActionButton.vue'
 import StationLayoutEditor from './StationLayoutEditor.vue'
 import { buildSelectedRoutePreview, buildStationRoutePreview, previewTrainColor, type PreviewCell, type PreviewMovement, type PreviewRoute } from './stationRoutePreview'
+import { routeHighlightColors } from '../routeColors'
 import { stationPlanTimeLabel } from './stationPlanView'
 import { constrainPreviewWindow, transformPreviewWindow, previewWindowHandles, type PreviewWindowHandle, type PreviewWindowRect } from './stationRoutePreviewWindow'
 
@@ -178,11 +179,15 @@ const preview = computed(() => routeMode.value
     ? { ...buildSelectedRoutePreview(props.selectedRouteIds, props.routes), conflicts: [] }
     : buildStationRoutePreview(props.selectedTrainIds, props.movements, props.routes, cells.value))
 const trainLabels = computed(() => new Map(props.trains.map(train => [train.id, train.label])))
-const legend = computed(() => routeMode.value ? props.selectedRouteIds.map((id, index) => ({ id,
-    label: props.routes.find(route => route.id === id)?.name || id, color: previewTrainColor(index), routes: [id] }))
-    : props.selectedTrainIds.map((id, index) => ({ id, label: trainLabels.value.get(id) || id,
-    color: previewTrainColor(index), routes: [...new Set(props.movements.filter(m => m.trainID === id).map(m =>
-        props.routes.find(route => route.id === m.routeID)?.name || m.routeID))] })))
+const legend = computed(() => {
+    if (routeMode.value) return props.selectedRouteIds.map((id, index) => ({ id,
+        label: props.routes.find(route => route.id === id)?.name || id, color: previewTrainColor(index), title: id }))
+    const visibleColors = new Set(preview.value.highlights.filter(highlight => !highlight.occupancy).map(highlight => highlight.color))
+    return Object.entries(routeHighlightColors).filter(([, color]) => visibleColors.has(color)).map(([type, color]) => {
+        const label = t(`stationPlanView.colors.routeTypes.${type.charAt(0).toUpperCase()}${type.slice(1)}`)
+        return { id: type, label, color, title: label }
+    })
+})
 function conflictLabel(conflict: ReturnType<typeof buildStationRoutePreview>['conflicts'][number]) {
     const routeName = (trainID: string, movementID: string) => {
         const routeID = props.movements.find(m => m.trainID === trainID && m.movementID === movementID)?.routeID
