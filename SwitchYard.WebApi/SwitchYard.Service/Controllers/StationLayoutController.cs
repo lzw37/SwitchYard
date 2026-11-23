@@ -79,7 +79,6 @@ namespace SwitchYard.Service.Controllers
         }
 
         [HttpPost(Name ="SaveJson")]
-        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> SaveJson(
             [FromBody] StationLayoutSaveRequest? request,
             [FromServices] SwitchYard.StationLayout.IStationLayoutService service,
@@ -3721,7 +3720,6 @@ namespace SwitchYard.Service.Controllers
         // Keep the legacy routes on the same validation, authorization and revision
         // handling as the component-backed SaveJson/GetJson endpoints.
         [HttpPost(Name = "SaveToDatabase")]
-        [Authorize(Roles = "Admin")]
         public async Task<IActionResult> SaveToDatabase(
             [FromBody] StationLayoutSaveRequest? request,
             [FromServices] SwitchYard.StationLayout.IStationLayoutService service)

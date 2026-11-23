@@ -8,7 +8,7 @@ using SwitchYard.StationLayout;
 namespace SwitchYard.Service.StationLayout;
 
 /// <summary>
-/// Preserves the authorization behavior of the original StationLayoutController.
+/// Allows instance-scoped operations for administrators or the instance owner.
 /// Database access intentionally lives in the SwitchYard host, never in the shared module.
 /// </summary>
 public sealed class LegacyStationLayoutAuthorization : IStationLayoutAuthorization
@@ -27,14 +27,6 @@ public sealed class LegacyStationLayoutAuthorization : IStationLayoutAuthorizati
         }
 
         var isAdmin = IsAdmin(user);
-        if (permission == StationLayoutPermission.SaveLayout && !isAdmin)
-        {
-            // The original action used [Authorize(Roles = "Admin")], so this
-            // denial occurred before instance lookup.
-            return ValueTask.FromResult(
-                StationLayoutAccessDecision.Forbid("Administrator permission is required."));
-        }
-
         var database = DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName);
         var instance = (database.Query<CapacityInstance>(
                 "SELECT ID, Owner FROM capacityinstance WHERE ID = @scopeId LIMIT 1",
