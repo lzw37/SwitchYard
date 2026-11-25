@@ -266,6 +266,7 @@ K(Cell) = 非固定作业占用总秒数 / [(1 − α) × (T − 固定作业占
 
 ## 进一步阅读
 
+- [铁路车站通过能力的四种求解模型](../../doc/capacity-solver-models.zh-CN.md)以数学公式和双列车算例说明各求解器的目标、约束及能力折算方法。另附 [Word 版](../assets/capacity/capacity-solver-models.zh-CN.docx)。
 - [保留的通过能力指南](../archive/guides/Capacity.md)：保留历史操作说明；其中模型 2.0.0、部分旧中观图和过程只读描述已被本章更新。
 - [保留的作业过程说明](../archive/guides/operation-process.md)：详细图形操作、Cell 保存与接口规则。
 - [CapacityAgent 使用说明](../archive/development/capacity-agent.md)：安装、认证、资源配置和求解运行。

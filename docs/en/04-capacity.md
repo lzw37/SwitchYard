@@ -266,6 +266,7 @@ For arrival and through results, yellow rectangles in the track circuit occupanc
 
 ## Further reading
 
+- [Four models for railway station capacity (Chinese)](../../doc/capacity-solver-models.zh-CN.md) describes each solver’s objective and constraints and uses a two-train example to derive the capacity estimate. A [Word edition](../assets/capacity/capacity-solver-models.zh-CN.docx) is also available.
 - [Preserved capacity guide](../archive/guides/Capacity.md): historical instructions; this chapter updates its 2.0.0 model claim and some older chart/read-only descriptions.
 - [Preserved operation-process guide](../archive/guides/operation-process.md): detailed graphical operations, Cell persistence, and API behavior.
 - [CapacityAgent guide](../archive/development/capacity-agent.md): installation, authentication, resources, and execution.

@@ -1,0 +1,33 @@
+.crosspoint {
+    fill: #42ed95;
+    stroke: #172033;
+    stroke-width: 2px;
+}
+
+.crosspoint.rela1 {
+    fill: #f3ff3d;
+}
+
+.crosspoint.rela2 {
+    fill: #ff474f;
+}
+
+.crosspoint.rela3,
+.crosspoint.rela4,
+.crosspoint.rela5 {
+    stroke-width: 3px;
+}
+
+.crosspoint.rela3 {
+    fill: #f7fbff;
+}
+
+.crosspoint.rela3,
+.crosspoint.rela5 {
+    stroke: #ff474f;
+}
+
+.crosspoint.rela4 {
+    fill: #f7fbff;
+    stroke: #329dff;
+}

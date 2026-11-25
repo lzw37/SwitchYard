@@ -39,10 +39,10 @@
                 </el-dropdown>
             </div>
             </div>
-            <el-tabs v-model="activeTab" class="capacity-tabs">
+            <el-tabs v-model="activeTab" class="capacity-tabs" :before-leave="beforeTabLeave">
                 <el-tab-pane :label="t('capacityMain.tabs.stationLayout')" name="stationLayout" :disabled="!hasSelectedInstance">
                     <div v-if="hasSelectedInstance" class="station-layout-pane">
-                        <StationLayout :selected-instance-id="selectedInstance || ''" :active="activeTab === 'stationLayout'" />
+                        <StationLayout ref="stationLayout" :selected-instance-id="selectedInstance || ''" :active="activeTab === 'stationLayout'" />
                     </div>
                     <el-empty v-else :description="t('capacityMain.placeholders.selectInstance')" />
                 </el-tab-pane>
@@ -96,6 +96,7 @@
             :close-on-click-modal="false" append-to-body>
             <div class="project-manager-pane">
                 <CapacityInstanceManager :instances="instances" :current-instance="currentInstance" :loading="loadingInstances" :unavailable="!!unavailableInstance"
+                    :before-project-unavailable="beforeProjectUnavailable"
                     @refresh="loadInstances" @load="loadProject" @unload="unloadProject" @instances-changed="handleInstancesChanged" @deleted="handleProjectDeleted" />
             </div>
         </el-dialog>
@@ -112,7 +113,7 @@
 
 <script lang="ts" setup>
 import { ref, onBeforeUnmount, onMounted, computed, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { onBeforeRouteLeave, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
 import { ElMessage } from 'element-plus'
@@ -140,19 +141,41 @@ authStore.hydrateFromStorage()
 
 const activeTab = ref('stationLayout')
 const selectedInstance = ref<string | null>(null)
+const stationLayout = ref<InstanceType<typeof StationLayout> | null>(null)
+let pendingLeave: Promise<boolean> | null = null
+let lastLeaveRequest = 0
+function confirmLayoutLeave(): boolean | Promise<boolean> {
+    const instanceId = selectedInstance.value
+    if (!instanceId || !stationLayout.value) return true
+    // A second navigation (for example browser Back during a tab change)
+    // shares the prompt, but only the latest destination may be entered.
+    const request = ++lastLeaveRequest
+    pendingLeave ??= stationLayout.value.confirmLeave().finally(() => { pendingLeave = null })
+    return pendingLeave.then(allowed => allowed && request === lastLeaveRequest && selectedInstance.value === instanceId)
+}
+function beforeTabLeave(next: string | number, current: string | number) {
+    // Element Plus also calls this hook when it observes a programmatic change
+    // that has already been approved and committed to activeTab.
+    return current === 'stationLayout' && next !== activeTab.value ? confirmLayoutLeave() : true
+}
+onBeforeRouteLeave(() => confirmLayoutLeave())
 const newSolveTaskRequest = ref<PlanNavigationRequest | null>(null)
 const viewPlanRequest = ref<PlanNavigationRequest | null>(null)
 let planNavigationSequence = 0
-function openModelSolving(scope: PlanNavigationScope) {
+async function openModelSolving(scope: PlanNavigationScope) {
     const target = normalizePlanNavigation(scope, selectedInstance.value || '')
     if (!target || newSolveTaskRequest.value) return
+    if (activeTab.value === 'stationLayout' && !await confirmLayoutLeave()) return
+    if (target.instanceId !== selectedInstance.value || newSolveTaskRequest.value) return
     viewPlanRequest.value = null
     newSolveTaskRequest.value = { ...target, requestId: ++planNavigationSequence }
     activeTab.value = 'modelSolving'
 }
-function openResultPlan(scope: PlanNavigationScope) {
+async function openResultPlan(scope: PlanNavigationScope) {
     const target = normalizePlanNavigation(scope, selectedInstance.value || '')
     if (!target) return
+    if (activeTab.value === 'stationLayout' && !await confirmLayoutLeave()) return
+    if (target.instanceId !== selectedInstance.value) return
     newSolveTaskRequest.value = null
     viewPlanRequest.value = { ...target, requestId: ++planNavigationSequence }
     activeTab.value = 'operationPlan'
@@ -185,28 +208,39 @@ watch(selectedInstance, id => {
     } catch { /* Project selection also works when browser storage is unavailable. */ }
 }, { flush: 'sync' })
 
-function loadProject(instance: CapacityInstance) {
+async function loadProject(instance: CapacityInstance) {
     if (!activeInstances.value.some(item => item.id === instance.id)) return
+    if (stationLayout.value && selectedInstance.value !== instance.id) {
+        if (!await confirmLayoutLeave() || !activeInstances.value.some(item => item.id === instance.id)) return
+    }
     restoreStoredProject = false
     selectedInstance.value = instance.id
     activeTab.value = 'stationLayout'
     showInstanceManager.value = false
 }
-function unloadProject() {
+function clearLoadedProject() {
     restoreStoredProject = false
     selectedInstance.value = null
     activeTab.value = 'stationLayout'
     showInstanceManager.value = true
+}
+async function unloadProject() {
+    if (stationLayout.value && !await confirmLayoutLeave()) return false
+    clearLoadedProject()
+    return true
+}
+function beforeProjectUnavailable(id: string) {
+    return selectedInstance.value === id ? confirmLayoutLeave() : true
 }
 function openProjectManager() {
     showInstanceManager.value = true
     void loadInstances({ preserveSelection: true })
 }
 function handleProjectDeleted(id: string) {
-    if (selectedInstance.value === id) unloadProject()
+    if (selectedInstance.value === id) clearLoadedProject()
 }
-function handleInstancesChanged() {
-    void loadInstances({ preserveSelection: false })
+function handleInstancesChanged(confirmedProjectId?: string) {
+    void loadInstances({ preserveSelection: false, confirmedProjectId })
 }
 const userDisplayName = computed(() => authStore.username.trim() || t('common.userMenu.guest'))
 const userDisplayRole = computed(() => {
@@ -229,7 +263,7 @@ function switchLanguage(lang: string) {
     localStorage.setItem('locale', lang)
 }
 
-const handleUserMenuCommand = (command: string) => {
+const handleUserMenuCommand = async (command: string) => {
     if (command === 'userinfo') {
         router.push('/userinfo')
         return
@@ -241,7 +275,7 @@ const handleUserMenuCommand = (command: string) => {
     }
 
     if (command === 'logout') {
-        unloadProject()
+        if (!await unloadProject()) return
         authStore.clearAuth()
         ElMessage.success(t('common.userMenu.loggedOut'))
         router.replace('/login')
@@ -250,7 +284,7 @@ const handleUserMenuCommand = (command: string) => {
 
 // 加载实例列表
 let instanceLoadVersion = 0
-const loadInstances = async (options?: { preserveSelection?: boolean }) => {
+const loadInstances = async (options?: { preserveSelection?: boolean; confirmedProjectId?: string }) => {
     const version = ++instanceLoadVersion
     loadingInstances.value = true
     try {
@@ -274,9 +308,15 @@ const loadInstances = async (options?: { preserveSelection?: boolean }) => {
 
         if (!activeInstances.value.some((item) => item.id === selectedInstance.value)) {
             // A background refresh must not unmount pages containing unsaved drafts.
-            if (options?.preserveSelection !== false && selectedInstance.value) {
+            if (selectedInstance.value) {
+                const unavailableId = selectedInstance.value
                 unavailableInstance.value = previousSelection || { id: selectedInstance.value, name: selectedInstance.value, owner: '', createdDate: '', isActive: 0 }
-            } else if (selectedInstance.value) unloadProject()
+                if (options?.preserveSelection === false
+                    && (options.confirmedProjectId === unavailableId || await confirmLayoutLeave())
+                    && version === instanceLoadVersion && selectedInstance.value === unavailableId) {
+                    clearLoadedProject()
+                }
+            }
         } else unavailableInstance.value = null
     } catch (error: any) {
         if (version !== instanceLoadVersion) return
@@ -287,7 +327,7 @@ const loadInstances = async (options?: { preserveSelection?: boolean }) => {
     }
 }
 watch(activeTab, () => { void loadInstances({ preserveSelection: true }) })
-onBeforeUnmount(() => { instanceLoadVersion++ })
+onBeforeUnmount(() => { instanceLoadVersion++; lastLeaveRequest++ })
 
 async function initializeProjects() {
     await loadInstances()

@@ -2,7 +2,7 @@
 import { createStationLayoutTranslator } from "../messages";
 import { remapStationLayoutIds } from "../layoutJson";
 import { getCircularArcBounds } from "../arcBounds";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, useId, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useId, watch } from "vue";
 import {
     DEFAULT_BUFFER_STOP_DIRECTION,
     DEFAULT_BUFFER_STOP_TYPE,
@@ -111,6 +111,9 @@ const mouseGridSnapModeCode = ref(1);
 const mouseObjectSnapModeCode = ref(1);
 const snapDistance = computed(() => Math.max(0, toFiniteNumber(props.objectSnapDistance)));
 const autoSeparateLineTolerance = ref(10);
+// Drawing units, well below the 0.001-unit drag precision.
+const crossPointEpsilon = 1e-7;
+const layoutCoordinateScale = 1000;
 const defaultCurveRadius = 100;
 const curveCornerMinAngle = 90;
 const curveCornerMaxAngle = 175;
@@ -349,7 +352,7 @@ const nodeCoordinateRows = computed(() => {
 const displayNodes = computed(() => props.actualCoordinatePreview
     ? nodes.value.map(node => ({ ...node, x: actualNodeX(node) }))
     : nodes.value);
-const displayNodeById = computed(() => new Map(displayNodes.value.map(node => [String(node.id), node])));
+const displayNodeById = computed(() => new Map(displayNodes.value.map(node => [String(node.id ?? node.ID ?? ""), node])));
 const displayTracks = computed(() => {
     if (!props.actualCoordinatePreview) return tracks.value;
     const sourceNodes = new Map(nodes.value.map(node => [String(node.id), node]));
@@ -422,6 +425,7 @@ function updateNodeActualX(nodeId, value) {
 
 const selectedLineIds = ref(new Set());
 const selectedNodeIds = ref(new Set());
+const selectedCurveId = ref(null);
 const selectedSignalIds = ref(new Set());
 const selectedInsulationJointIds = ref(new Set());
 const selectedBufferStopIds = ref(new Set());
@@ -431,8 +435,20 @@ const selectedAnnotationIds = ref(new Set());
 const lastSelectedEquipmentRef = ref(null);
 const hoveredElement = ref(null);
 const selectableEquipmentKinds = ["link", "signal", "insulationJoint", "bufferStop", "switch", "platform"];
+const searchableObjects = {
+    link: displayTracks, node: displayNodes, curve: curves, signal: displaySignals, insulationJoint: displayInsulationJoints,
+    bufferStop: displayBufferStops, switch: displaySwitches, platform: platforms, annotation: annotations,
+    cell: computed(() => props.cells),
+};
 
-const crossPoints = ref([]);
+const crossPointsVisible = ref(false);
+const crossPoints = computed(() => crossPointsVisible.value ? collectCrossPoints() : []);
+const crossPointMarkers = computed(() => {
+    const points = crossPoints.value;
+    // Paint T-junctions above ordinary endpoints, and disconnected endpoints above both.
+    return points.filter(point => point.code !== 1 && point.code !== 5)
+        .concat(points.filter(point => point.code === 1), points.filter(point => point.code === 5));
+});
 const perpendicularPoint = ref(null);
 
 const tempLine = ref(null);
@@ -1685,7 +1701,7 @@ function annotationTransform(annotation) {
 }
 
 function roundLayoutNumber(value) {
-    return Math.round(toFiniteNumber(value) * 1000) / 1000;
+    return Math.round(toFiniteNumber(value) * layoutCoordinateScale) / layoutCoordinateScale;
 }
 
 function shouldShowAnnotationControls(annotation) {
@@ -2013,6 +2029,69 @@ function getCellLinkIdList(cell) {
     return parseCellLinkIdList(cell?.linkIDList ?? cell?.LinkIDList);
 }
 
+function findLayoutObject(kind, id) {
+    if (!id || !Object.hasOwn(searchableObjects, kind)) return null;
+    return searchableObjects[kind].value.find(item => (kind === "cell" ? getCellId(item) : String(item.id ?? "").trim()) === id);
+}
+
+function findObjectsById(input) {
+    const id = String(input ?? "").trim();
+    if (!id) return [];
+    return Object.keys(searchableObjects).filter(kind => findLayoutObject(kind, id)).map(kind => ({ kind, id }));
+}
+
+function scrollToFoundObject(kind, id) {
+    const item = findLayoutObject(kind, id);
+    if (!item) return;
+    let bounds;
+    let anchor;
+    if (kind === "link" || kind === "cell") {
+        const trackIds = new Set(kind === "cell" ? getCellLinkIdList(item) : [id]);
+        const visible = renderedTrackSegments.value.filter(segment => trackIds.has(String(segment.line.id).trim()));
+        const segments = visible.length ? visible : displayTracks.value.filter(line => trackIds.has(String(line.id).trim()));
+        bounds = createEmptyCanvasContentRect();
+        let longest = null;
+        for (const segment of segments) {
+            includeDataRectInCanvasContentRect(bounds, segment.x1, segment.y1, segment.x2, segment.y2);
+            if (!longest || segmentLength(segment) > segmentLength(longest)) longest = segment;
+        }
+        if (!longest) return;
+        anchor = getLinePointAtRate(longest, 0.5);
+    } else if (kind === "curve") {
+        const curve = displayCurves.value.find(curve => curve.id === item.id);
+        if (curve) {
+            bounds = getCircularArcBounds(curve, defaultCurveRadius);
+            anchor = curve.start;
+        } else {
+            // A corner can become straight when projected onto actual station coordinates.
+            anchor = displayNodeById.value.get(String(item.nodeID ?? item.vertexNodeID));
+        }
+    } else if (kind === "platform") {
+        bounds = normalizeElementRect(item.x, item.y, item.width, item.height);
+        anchor = item;
+    } else {
+        anchor = kind === "node" ? item : item.position;
+    }
+    // Center a real segment or edge when the entire object cannot fit in the viewport.
+    const frame = getCanvasScrollContainer();
+    if (anchor && (!bounds || (frame && (screenDeltaX(bounds.maxX - bounds.minX) > frame.clientWidth
+        || screenDeltaY(bounds.maxY - bounds.minY) > frame.clientHeight)))) {
+        bounds = normalizeElementRect(anchor.x, anchor.y, 0, 0);
+    }
+    if (bounds) scrollDataRectIntoView(bounds);
+}
+
+function selectFoundObject(kind, input) {
+    const id = String(input ?? "").trim();
+    const item = findLayoutObject(kind, id);
+    if (!item) return false;
+    if (kind === "cell") clearAllSelectedElements();
+    else selectElement(kind, item.id);
+    // The host may open a panel or enable a hidden layer as part of this selection.
+    nextTick(() => scrollToFoundObject(kind, id));
+    return true;
+}
+
 function segmentLength(segment) {
     return Math.hypot(
         toFiniteNumber(segment.x2) - toFiniteNumber(segment.x1),
@@ -2131,18 +2210,29 @@ function cancelInlineRename() {
     inlineRename.value = null;
 }
 
+function editedInlineText(editing) {
+    const text = inlineRenameInputRef.value?.value ?? editing.value;
+    if (editing.kind === "annotation") return text;
+    const name = text.trim();
+    return !name && ["signal", "switch", "platform"].includes(editing.kind) ? String(editing.id) : name;
+}
+
+function hasEditedInlineText() {
+    const editing = inlineRename.value;
+    return Boolean(editing && (inlineRenameInputRef.value?.value ?? editing.value) !== editing.originalValue
+        && editedInlineText(editing) !== editing.originalValue);
+}
+
 function commitInlineRename() {
     const editing = inlineRename.value;
     if (!editing) return;
     // Vue defers v-model updates during IME composition. An outside mousedown
     // can precede compositionend, so keep the text already visible in the input.
-    const inputValue = inlineRenameInputRef.value?.value ?? editing.value;
+    const value = editedInlineText(editing);
     cancelInlineRename();
     if (!canInlineRename()) return;
     const target = getInlineRenameTarget(editing.kind, editing.id);
     if (!target || inlineRenameValue(editing.kind, target) !== editing.originalValue) return;
-    let value = editing.kind === "annotation" ? inputValue : inputValue.trim();
-    if (["signal", "switch", "platform"].includes(editing.kind)) value ||= String(target.id);
     if (value === editing.originalValue) return;
     if (editing.kind === "cell") {
         // Cells belong to the host; it also owns the selected Cell form and saving.
@@ -2229,6 +2319,7 @@ function applyState(state) {
     annotations.value = state.annotations || [];
     selectedLineIds.value = new Set(state.selectedLineIds || []);
     selectedNodeIds.value = new Set(state.selectedNodeIds || []);
+    selectedCurveId.value = null;
     selectedSignalIds.value = new Set(state.selectedSignalIds || []);
     selectedInsulationJointIds.value = new Set(state.selectedInsulationJointIds || []);
     selectedBufferStopIds.value = new Set(state.selectedBufferStopIds || []);
@@ -2464,6 +2555,7 @@ function clearSelectedNodes() {
 
 function clearSelectedEquipment() {
     clearSelectedDeviceIds();
+    selectedCurveId.value = null;
     clearLastSelectedEquipment((selection) => selection.kind !== "link");
     selectedAnnotationIds.value = new Set();
     finishAnnotationInteraction();
@@ -2476,6 +2568,7 @@ function clearAllSelectedElements(options = {}) {
 
     selectedLineIds.value = new Set();
     selectedNodeIds.value = new Set();
+    selectedCurveId.value = null;
     clearSelectedDeviceIds();
     selectedAnnotationIds.value = new Set();
     lastSelectedEquipmentRef.value = null;
@@ -2497,6 +2590,16 @@ function clearTemporaryDrawingState() {
     tempNode.value = { ...tempNode.value, visible: false };
     tempPlatformPosition.value = null;
     perpendicularPoint.value = null;
+}
+
+function hasUnfinishedDrawing() {
+    return Boolean(tempLine.value || tempPlatformPosition.value);
+}
+
+function discardPendingEdits() {
+    cancelInlineRename();
+    clearTemporaryDrawingState();
+    clearAllSelectedElements();
 }
 
 function setEditMode(code) {
@@ -2938,6 +3041,8 @@ function selectElement(kind, id, event) {
 
     if (kind === "node") {
         selectedNodeIds.value = new Set([...selectedNodeIds.value, id]);
+    } else if (kind === "curve") {
+        selectedCurveId.value = id;
     } else if (kind === "annotation") {
         selectedAnnotationIds.value = new Set([...selectedAnnotationIds.value, id]);
     } else {
@@ -3303,14 +3408,52 @@ function calculatePointSegmentSnap(line, point) {
     return { x, y, dist: Math.hypot(x0 - x, y0 - y) };
 }
 
-function calculateCrossPoint(l1, l2) {
-    const denominatorX = (l2.x1 - l2.x2) * (l1.y1 - l1.y2) - (l1.x1 - l1.x2) * (l2.y1 - l2.y2);
-    const denominatorY = (l2.y1 - l2.y2) * (l1.x1 - l1.x2) - (l1.y1 - l1.y2) * (l2.x1 - l2.x2);
-    if (denominatorX === 0 || denominatorY === 0) return null;
+function trackIntersections(l1, l2, { includeOverlapEndpoints = false } = {}) {
+    const first = [{ x: Number(l1.x1), y: Number(l1.y1) }, { x: Number(l1.x2), y: Number(l1.y2) }];
+    const second = [{ x: Number(l2.x1), y: Number(l2.y1) }, { x: Number(l2.x2), y: Number(l2.y2) }];
+    const dx1 = first[1].x - first[0].x;
+    const dy1 = first[1].y - first[0].y;
+    const dx2 = second[1].x - second[0].x;
+    const dy2 = second[1].y - second[0].y;
+    if ((dx1 === 0 && dy1 === 0) || (dx2 === 0 && dy2 === 0)) return [];
+    const determinant = dx1 * dy2 - dy1 * dx2;
+    // Subtracting decimal endpoint coordinates also introduces roundoff, especially far from the origin.
+    const xScale = Math.max(Math.abs(first[0].x), Math.abs(first[1].x), Math.abs(second[0].x), Math.abs(second[1].x));
+    const yScale = Math.max(Math.abs(first[0].y), Math.abs(first[1].y), Math.abs(second[0].y), Math.abs(second[1].y));
+    const determinantTolerance = 8 * Number.EPSILON *
+        (xScale * (Math.abs(dy1) + Math.abs(dy2)) + yScale * (Math.abs(dx1) + Math.abs(dx2)));
+    const parallel = Math.abs(determinant) <= determinantTolerance;
 
-    const x = Math.round(((l2.x1 - l2.x2) * (l1.x2 * l1.y1 - l1.x1 * l1.y2) - (l1.x1 - l1.x2) * (l2.x2 * l2.y1 - l2.x1 * l2.y2)) / denominatorX);
-    const y = Math.round(((l2.y1 - l2.y2) * (l1.y2 * l1.x1 - l1.y1 * l1.x2) - (l1.y1 - l1.y2) * (l2.y2 * l2.x1 - l2.y1 * l2.x2)) / denominatorY);
-    return { x, y };
+    // Use the stored endpoint coordinates, even for a straight or nearly straight joint.
+    const overlapEndpoints = [];
+    for (const [rate1, a] of first.entries()) {
+        for (const [rate2, b] of second.entries()) {
+            if (a.x !== b.x || a.y !== b.y) continue;
+            const point = { x: a.x, y: a.y, rate1, rate2 };
+            if (parallel) {
+                const other1 = first[1 - rate1];
+                const other2 = second[1 - rate2];
+                // An overlap has no unique crossing for splitting, but its coincident ends can have separate nodes.
+                if ((other1.x - a.x) * (other2.x - a.x) + (other1.y - a.y) * (other2.y - a.y) > 0) {
+                    if (!includeOverlapEndpoints) return [];
+                    overlapEndpoints.push(point);
+                    continue;
+                }
+            }
+            return [point];
+        }
+    }
+    if (parallel) return overlapEndpoints;
+
+    const offsetX = second[0].x - first[0].x;
+    const offsetY = second[0].y - first[0].y;
+    const rate1 = (offsetX * dy2 - offsetY * dx2) / determinant;
+    const rate2 = (offsetX * dy1 - offsetY * dx1) / determinant;
+    return [{ x: first[0].x + rate1 * dx1, y: first[0].y + rate1 * dy1, rate1, rate2 }];
+}
+
+function calculateCrossPoint(l1, l2) {
+    return trackIntersections(l1, l2)[0] ?? null;
 }
 
 function isSamePoint(p1, p2) {
@@ -3352,126 +3495,173 @@ function getLinePointPositionRate(line, point) {
     return ((Number(point.x) - Number(line.x1)) * dx + (Number(point.y) - Number(line.y1)) * dy) / lengthSquared;
 }
 
-function getCrossPointRelation(l1, l2, crossPoint) {
-    let onl1 = false;
-    let onl2 = false;
-
-    const crossPointOnl1Start = calculatePointDist(crossPoint, { x: l1.x1, y: l1.y1 }) === 0;
-    const crossPointOnl1End = calculatePointDist(crossPoint, { x: l1.x2, y: l1.y2 }) === 0;
-    const crossPointOnl2Start = calculatePointDist(crossPoint, { x: l2.x1, y: l2.y1 }) === 0;
-    const crossPointOnl2End = calculatePointDist(crossPoint, { x: l2.x2, y: l2.y2 }) === 0;
-
-    const distl21 = calculatePointDist(crossPoint, { x: l2.x1, y: l2.y1 });
-    const distl22 = calculatePointDist(crossPoint, { x: l2.x2, y: l2.y2 });
-    const distl11 = calculatePointDist(crossPoint, { x: l1.x1, y: l1.y1 });
-    const distl12 = calculatePointDist(crossPoint, { x: l1.x2, y: l1.y2 });
-
-    const snapPointList = [];
-    if (distl11 < autoSeparateLineTolerance.value) snapPointList.push({ line: l1, point: 1 });
-    if (distl12 < autoSeparateLineTolerance.value) snapPointList.push({ line: l1, point: 2 });
-    if (distl21 < autoSeparateLineTolerance.value) snapPointList.push({ line: l2, point: 1 });
-    if (distl22 < autoSeparateLineTolerance.value) snapPointList.push({ line: l2, point: 2 });
-
-    if (Math.min(l1.x1, l1.x2) <= crossPoint.x && crossPoint.x <= Math.max(l1.x1, l1.x2) && Math.min(l1.y1, l1.y2) <= crossPoint.y && crossPoint.y <= Math.max(l1.y1, l1.y2)) {
-        onl1 = true;
-    }
-    if (Math.min(l2.x1, l2.x2) <= crossPoint.x && crossPoint.x <= Math.max(l2.x1, l2.x2) && Math.min(l2.y1, l2.y2) <= crossPoint.y && crossPoint.y <= Math.max(l2.y1, l2.y2)) {
-        onl2 = true;
-    }
-
-    if (onl1 && onl2) {
-        if ((crossPointOnl1Start || crossPointOnl1End) && (crossPointOnl2Start || crossPointOnl2End)) {
-            return { code: 0 };
-        }
-        if (crossPointOnl1Start || crossPointOnl1End || crossPointOnl2Start || crossPointOnl2End) {
-            const breakingLine = !crossPointOnl1Start && !crossPointOnl1End ? l1 : l2;
-            return { code: 1, breakingLineList: [breakingLine] };
-        }
-        if (!crossPointOnl1Start && !crossPointOnl1End && !crossPointOnl2Start && !crossPointOnl2End) {
-            if (Math.min(distl11, distl12, distl21, distl22) < autoSeparateLineTolerance.value) {
-                return { code: 3, snapPointList };
-            }
-            return { code: 2, breakingLineList: [l1, l2] };
-        }
-    }
-
-    if (!onl2 && !onl1 && Math.min(distl11, distl12) <= autoSeparateLineTolerance.value && Math.min(distl21, distl22) <= autoSeparateLineTolerance.value) {
-        return { code: 4, snapPointList };
-    }
-
-    return { code: 6 };
+function roundedEndpointOnInterior(source, target) {
+    const dx = target.x2 - target.x1;
+    const dy = target.y2 - target.y1;
+    const length = Math.hypot(dx, dy);
+    // Snapping rounds each coordinate independently to 0.001. Test whether the target line
+    // passes through that rounding box; distances along a shallow branch magnify the error.
+    const halfStep = 0.5 / layoutCoordinateScale;
+    const tolerance = halfStep * (Math.abs(dx) + Math.abs(dy)) + crossPointEpsilon * length;
+    const inBand = (x, y) => Math.abs((x - target.x1) * dy - (y - target.y1) * dx) <= tolerance;
+    const atStart = inBand(source.x1, source.y1);
+    const atEnd = inBand(source.x2, source.y2);
+    if (atStart === atEnd) return null;
+    const point = atStart ? { x: Number(source.x1), y: Number(source.y1) } : { x: Number(source.x2), y: Number(source.y2) };
+    const targetRate = getLinePointPositionRate(target, point);
+    if (Math.min(targetRate, 1 - targetRate) * length <= halfStep * Math.SQRT2) return null;
+    return point;
 }
 
-function markCrossPoint() {
+function roundedTJunctionMarker(l1, l2, crossPoint) {
+    if ([0, 1].includes(crossPoint.rate1) && [0, 1].includes(crossPoint.rate2)) return null;
+    const first = roundedEndpointOnInterior(l1, l2);
+    const second = roundedEndpointOnInterior(l2, l1);
+    if (Boolean(first) === Boolean(second)) return null;
+    const relation = { code: 1, breakingLineList: [first ? l2 : l1] };
+    return { ...(first ?? second), code: relation.code, relation };
+}
+
+function getCrossPointRelation(l1, l2, crossPoint, tolerance) {
+    function locate(line, rate) {
+        const startDistance = Math.hypot(crossPoint.x - line.x1, crossPoint.y - line.y1);
+        const endDistance = Math.hypot(crossPoint.x - line.x2, crossPoint.y - line.y2);
+        const nearest = Math.min(startDistance, endDistance);
+        const atEndpoint = nearest <= crossPointEpsilon;
+        const onSegment = atEndpoint || (rate >= 0 && rate <= 1);
+        return { line, startDistance, endDistance, nearest, atEndpoint, onSegment };
+    }
+    const first = locate(l1, crossPoint.rate1);
+    const second = locate(l2, crossPoint.rate2);
+    const segmentsIntersect = first.onSegment && second.onSegment;
+    if (segmentsIntersect) {
+        if (first.atEndpoint && second.atEndpoint) {
+            const endpointNodeId = ({ line, startDistance, endDistance }) => String((startDistance <= endDistance
+                ? line.fromNodeID ?? line.FromNodeID : line.toNodeID ?? line.ToNodeID) ?? "");
+            const id = endpointNodeId(first);
+            const shared = id.trim() !== "" && id === endpointNodeId(second) && displayNodeById.value.has(id);
+            return { code: shared ? 0 : 5 };
+        }
+        if (first.atEndpoint || second.atEndpoint) return { code: 1, breakingLineList: [first.atEndpoint ? l2 : l1] };
+    }
+
+    const bothExtended = !first.onSegment && !second.onSegment;
+    if (bothExtended && Math.max(first.nearest, second.nearest) > tolerance) return { code: 6 };
+    const snapPointList = [];
+    if (first.onSegment !== second.onSegment) {
+        // A red warning for a gap must land on one of the two tracks.
+        for (const [source, target] of [[l1, l2], [l2, l1]]) {
+            if (isNearTrackInterior({ x: source.x1, y: source.y1 }, target, tolerance)) {
+                snapPointList.push({ line: source, point: 1 });
+            }
+            if (isNearTrackInterior({ x: source.x2, y: source.y2 }, target, tolerance)) {
+                snapPointList.push({ line: source, point: 2 });
+            }
+        }
+        return snapPointList.length ? { code: 3, snapPointList } : { code: 6 };
+    }
+
+    for (const { line, startDistance, endDistance } of [first, second]) {
+        if (startDistance <= tolerance) snapPointList.push({ line, point: 1 });
+        if (endDistance <= tolerance) snapPointList.push({ line, point: 2 });
+    }
+    if (bothExtended) return { code: 4, snapPointList };
+    if (snapPointList.length) return { code: 3, snapPointList };
+    return { code: 2, breakingLineList: [l1, l2] };
+}
+
+function isNearTrackInterior(endpoint, target, tolerance) {
+    const foot = calculatePointSegmentSnap(target, endpoint);
+    if (foot.dist <= crossPointEpsilon || foot.dist > tolerance) return false;
+    // A clamped projection at either end is an endpoint-to-endpoint gap.
+    return Math.hypot(foot.x - target.x1, foot.y - target.y1) > crossPointEpsilon &&
+        Math.hypot(foot.x - target.x2, foot.y - target.y2) > crossPointEpsilon;
+}
+
+function collectCrossPoints() {
     const lineSet = getLineList();
+    const tolerance = Math.max(0, toFiniteNumber(props.nodeMergeTolerance));
+    const bounds = lineSet.map(({ x1, y1, x2, y2 }) => ({
+        minX: Math.min(x1, x2) - tolerance, maxX: Math.max(x1, x2) + tolerance,
+        minY: Math.min(y1, y2) - tolerance, maxY: Math.max(y1, y2) + tolerance,
+    }));
     const points = [];
     for (let i = 0; i < lineSet.length; i += 1) {
         for (let j = i + 1; j < lineSet.length; j += 1) {
+            if (!doRectsIntersect(bounds[i], bounds[j])) continue;
             const l1 = lineSet[i];
             const l2 = lineSet[j];
-            const crossPoint = calculateCrossPoint(l1, l2);
-            if (!crossPoint) continue;
-            const relation = getCrossPointRelation(l1, l2, crossPoint);
-            crossPoint.relation = relation;
-            if (relation.code <= 4) {
-                points.push({ ...crossPoint, code: relation.code, relation });
+            for (const crossPoint of trackIntersections(l1, l2, { includeOverlapEndpoints: true })) {
+                // Use the snapped endpoint for a yellow T and the geometric intersection for warnings.
+                const junction = roundedTJunctionMarker(l1, l2, crossPoint);
+                if (junction) {
+                    points.push(junction);
+                    continue;
+                }
+                const relation = getCrossPointRelation(l1, l2, crossPoint, tolerance);
+                if (relation.code <= 5) points.push({ x: crossPoint.x, y: crossPoint.y, code: relation.code, relation });
             }
         }
     }
-    crossPoints.value = points;
     return points;
 }
 
+function markCrossPoint() {
+    crossPointsVisible.value = true;
+    return crossPoints.value;
+}
+
 function removeCrossPoint() {
-    crossPoints.value = [];
+    crossPointsVisible.value = false;
 }
 
 function snapLine() {
     executeMutation(() => {
-        const lineSet = getLineList();
-        const snapOperations = [];
+        // Read current geometry so reciprocal snaps meet instead of exchanging old endpoint positions.
+        const candidates = tracks.value.map(toRaw);
+        const nodeById = new Map(nodes.value.map(node => [String(node.id), node]));
+        const snappedNodes = new Set();
+        const movedNodeIds = new Set();
+        const changedLineIds = new Set();
+        const ends = [["fromNodeID", "x1", "y1"], ["toNodeID", "x2", "y2"]];
 
-        for (const sourceLine of lineSet) {
-            const endpoints = [
-                { pointid: 1, x: Number(sourceLine.x1), y: Number(sourceLine.y1) },
-                { pointid: 2, x: Number(sourceLine.x2), y: Number(sourceLine.y2) },
-            ];
-
-            for (const endpoint of endpoints) {
+        for (const sourceLine of tracks.value) {
+            for (const [binding, xKey, yKey] of ends) {
+                const nodeId = String(sourceLine[binding] ?? "");
+                const node = nodeById.get(nodeId);
+                if (node && snappedNodes.has(nodeId)) continue;
+                const endpoint = { x: Number(sourceLine[xKey]), y: Number(sourceLine[yKey]) };
                 let closestSnap = null;
-
-                for (const targetLine of lineSet) {
+                for (const targetLine of candidates) {
                     if (targetLine.id === sourceLine.id) continue;
-
+                    // Tracks meeting at this node move together and cannot serve as its snap target.
+                    if (node && (String(targetLine.fromNodeID ?? "") === nodeId ||
+                        String(targetLine.toNodeID ?? "") === nodeId)) continue;
                     const snapPoint = calculatePointSegmentSnap(targetLine, endpoint);
                     if (snapPoint.dist > autoSeparateLineTolerance.value) continue;
                     if (!closestSnap || snapPoint.dist < closestSnap.dist) {
                         closestSnap = snapPoint;
                     }
                 }
-
-                if (closestSnap) {
-                    snapOperations.push({
-                        lineId: sourceLine.id,
-                        pointid: endpoint.pointid,
-                        x: Math.round(closestSnap.x),
-                        y: Math.round(closestSnap.y),
-                    });
+                if (!closestSnap) continue;
+                if (node) {
+                    snappedNodes.add(nodeId);
+                    if (node.x !== closestSnap.x || node.y !== closestSnap.y) {
+                        node.x = closestSnap.x;
+                        node.y = closestSnap.y;
+                        movedNodeIds.add(nodeId);
+                    }
+                    updateLinesForNode(node, changedLineIds);
+                } else if (endpoint.x !== closestSnap.x || endpoint.y !== closestSnap.y) {
+                    sourceLine[xKey] = closestSnap.x;
+                    sourceLine[yKey] = closestSnap.y;
+                    changedLineIds.add(sourceLine.id);
                 }
             }
         }
 
-        for (const op of snapOperations) {
-            const target = tracks.value.find((item) => item.id === op.lineId);
-            if (!target) continue;
-            target[`x${op.pointid}`] = op.x;
-            target[`y${op.pointid}`] = op.y;
-        }
-
-        refreshCurvesForChangedGeometry({
-            lineIds: new Set(snapOperations.map((op) => op.lineId)),
-        });
-        markCrossPoint();
+        for (const nodeId of movedNodeIds) syncBoundEquipmentForNode(nodeById.get(nodeId));
+        refreshCurvesForChangedGeometry({ lineIds: changedLineIds, nodeIds: movedNodeIds });
     });
 }
 
@@ -3618,7 +3808,6 @@ function autoMergeNode() {
             lineIds: new Set(tracks.value.map((line) => line.id)),
             nodeIds: new Set(nodes.value.map((node) => node.id)),
         });
-        markCrossPoint();
     });
     const topologyImpact = isRootMutation ? buildTopologyImpact(topologyBefore) : null;
     emitTopologyImpact(topologyImpact);
@@ -3705,7 +3894,6 @@ function autoSeparateLine() {
             }
         }
         replaceTrackReferences(replacements);
-        markCrossPoint();
     });
     const topologyImpact = isRootMutation ? buildTopologyImpact(topologyBefore) : null;
     emitTopologyImpact(topologyImpact);
@@ -4470,7 +4658,8 @@ function prepareLayoutDocument(jsonObj, options) {
 }
 
 function loadDataFromJson(jsonObj, options = {}) {
-    const prepared = prepareLayoutDocument(jsonObj, options);
+    // A saved editor snapshot already contains the normalized geometry, including manual topology.
+    const prepared = prepareLayoutDocument(jsonObj, options.restoreSnapshot ? { ...options, preserveDocument: true } : options);
     executeMutation(() => {
         clearElements();
         layoutMetadata.value = prepared.metadata;
@@ -4496,7 +4685,7 @@ function loadDataFromJson(jsonObj, options = {}) {
                 showGrid: props.showGrid, spacing: props.gridSpacing,
                 originX: grid.originX, originY: grid.originY,
             };
-        } else {
+        } else if (!options.restoreSnapshot) {
             // Existing backend layouts retain topology repair and position sync.
             rebuildNodeAdjacentLineIds();
             syncBoundEquipmentToBindingNodes();
@@ -4647,31 +4836,32 @@ function getAnnotationById(id) {
 }
 
 function updateSelectedEquipment(kind, id, patch) {
-    if (canvasReadonly.value) return;
+    if (canvasReadonly.value) return false;
 
     const collection = getEquipmentCollection(kind);
     const target = collection.find((item) => item.id === id);
-    if (!target) return;
+    if (!target) return false;
 
     executeMutation(() => {
         applyEquipmentPatch(kind, target, patch);
     });
 
     emitSelectedEquipmentChange();
+    return true;
 }
 
 function updateSelectedEquipmentBatch(kind, ids, patch) {
-    if (canvasReadonly.value) return;
+    if (canvasReadonly.value) return false;
 
     const selectedIds = new Set((Array.isArray(ids) ? ids : []).map((id) => String(id ?? "")));
-    if (selectedIds.size === 0) return;
+    if (selectedIds.size === 0) return false;
 
     const normalizedPatch = { ...patch };
     delete normalizedPatch.id;
 
     const collection = getEquipmentCollection(kind);
     const targets = collection.filter((item) => selectedIds.has(String(item.id)));
-    if (targets.length === 0) return;
+    if (targets.length === 0) return false;
 
     executeMutation(() => {
         for (const target of targets) {
@@ -4680,6 +4870,7 @@ function updateSelectedEquipmentBatch(kind, ids, patch) {
     });
 
     emitSelectedEquipmentChange();
+    return true;
 }
 
 function applyEquipmentPatch(kind, target, patch, options = {}) {
@@ -4768,15 +4959,18 @@ function hasCoordinateChanged(values, key, previousValue) {
     return Math.abs(toFiniteNumber(values[key]) - toFiniteNumber(previousValue)) > 0.000001;
 }
 
-function updateLinesForNode(node) {
+function updateLinesForNode(node, changedLineIds) {
+    const nodeId = String(node.id);
     for (const line of tracks.value) {
-        if (line.fromNodeID === node.id) {
+        if (String(line.fromNodeID ?? "") === nodeId && (line.x1 !== node.x || line.y1 !== node.y)) {
             line.x1 = node.x;
             line.y1 = node.y;
+            changedLineIds?.add(line.id);
         }
-        if (line.toNodeID === node.id) {
+        if (String(line.toNodeID ?? "") === nodeId && (line.x2 !== node.x || line.y2 !== node.y)) {
             line.x2 = node.x;
             line.y2 = node.y;
+            changedLineIds?.add(line.id);
         }
     }
 }
@@ -4986,18 +5180,19 @@ function refreshCurvesForChangedGeometry({ lineIds = new Set(), nodeIds = new Se
     if (curves.value.length === 0) return;
     if (lineIds.size === 0 && nodeIds.size === 0) return;
 
-    const nodeByID = new Map(nodes.value.map((item) => [item.id, item]));
-    const lineByID = new Map(tracks.value.map((line) => [line.id, line]));
+    const changedNodes = new Set([...nodeIds].map(String));
+    const changedLines = new Set([...lineIds].map(String));
+    const nodeByID = new Map(nodes.value.map((item) => [String(item.id), item]));
+    const lineByID = new Map(tracks.value.map((line) => [String(line.id), line]));
     curves.value = curves.value.map((curve) => {
-        const shouldUpdate =
-            nodeIds.has(curve.nodeID) ||
-            lineIds.has(curve.tangentLinkID1) ||
-            lineIds.has(curve.tangentLinkID2);
-        if (!shouldUpdate) return curve;
+        const nodeId = String(curve.nodeID ?? "");
+        const tangent1 = String(curve.tangentLinkID1 ?? "");
+        const tangent2 = String(curve.tangentLinkID2 ?? "");
+        if (!changedNodes.has(nodeId) && !changedLines.has(tangent1) && !changedLines.has(tangent2)) return curve;
 
-        const curveNode = nodeByID.get(curve.nodeID);
-        const line1 = lineByID.get(curve.tangentLinkID1);
-        const line2 = lineByID.get(curve.tangentLinkID2);
+        const curveNode = nodeByID.get(nodeId);
+        const line1 = lineByID.get(tangent1);
+        const line2 = lineByID.get(tangent2);
         if (!curveNode || !line1 || !line2) return curve;
 
         const rebuilt = buildCurveForCorner(
@@ -5018,9 +5213,11 @@ function mergeCurveGeometry(curve, rebuilt) {
 }
 
 function updateCurvesForNodeMove(node) {
+    if (!curves.value.length) return;
+    const nodeId = String(node.id);
     const changedLineIds = new Set();
     for (const line of tracks.value) {
-        if (line.fromNodeID === node.id || line.toNodeID === node.id) {
+        if (String(line.fromNodeID ?? "") === nodeId || String(line.toNodeID ?? "") === nodeId) {
             changedLineIds.add(line.id);
         }
     }
@@ -5156,22 +5353,22 @@ function onNodeInteractionWindowMouseUp(event) {
 }
 
 function rebuildNodeAdjacentLineIds() {
-    const adjacentLineIDSetByNodeID = new Map(nodes.value.map((node) => [node.id, new Set()]));
+    const adjacentLineIDSetByNodeID = new Map(nodes.value.map((node) => [String(node.id), new Set()]));
     for (const line of tracks.value) {
-        const fromLineIDSet = adjacentLineIDSetByNodeID.get(line.fromNodeID);
-        const toLineIDSet = adjacentLineIDSetByNodeID.get(line.toNodeID);
+        const fromLineIDSet = adjacentLineIDSetByNodeID.get(String(line.fromNodeID ?? ""));
+        const toLineIDSet = adjacentLineIDSetByNodeID.get(String(line.toNodeID ?? ""));
         if (fromLineIDSet) fromLineIDSet.add(line.id);
         if (toLineIDSet) toLineIDSet.add(line.id);
     }
 
     for (const node of nodes.value) {
-        node.adjacentLineIDList = [...(adjacentLineIDSetByNodeID.get(node.id) || [])];
+        node.adjacentLineIDList = [...(adjacentLineIDSetByNodeID.get(String(node.id)) || [])];
     }
 }
 
 function syncLinkEndpointNode(line, previousState, endpointConfig) {
     const { nodeIDKey, xKey, yKey } = endpointConfig;
-    const node = nodes.value.find((item) => item.id === line[nodeIDKey]);
+    const node = getNodeById(line[nodeIDKey]);
     if (!node) return;
 
     const nodeChanged = line[nodeIDKey] !== previousState[nodeIDKey];
@@ -5929,8 +6126,9 @@ function trackDisplayStyle(line) {
     };
 }
 
-function curveDisplayStyle() {
+function curveDisplayStyle(id) {
     const style = editorDisplayStyles.value.curve;
+    if (id != null && selectedCurveId.value === id) return { stroke: selectedHighlightColor, strokeWidth: style.strokeWidth + 2 };
     return {
         stroke: style.color,
         strokeWidth: style.strokeWidth,
@@ -6359,7 +6557,14 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+    findObjectsById,
+    selectFoundObject,
     hasPendingEdits: () => Boolean(inlineRename.value || tempLine.value || tempPlatformPosition.value),
+    hasUnfinishedDrawing,
+    hasEditedInlineText,
+    commitInlineRename,
+    discardPendingEdits,
+    preservesLayoutDocument: () => preserveDocument.value,
     nodeCoordinateRows,
     updateNodeActualX,
     applySavedLayout,
@@ -6387,6 +6592,7 @@ defineExpose({
     buildJsonData,
     loadDataFromJson,
     autoSeparateLine,
+    crossPointsVisible,
     markCrossPoint,
     removeCrossPoint,
     snapLine,
@@ -6419,6 +6625,7 @@ defineExpose({
 
 <template>
     <svg id="layout-editor-svg" ref="svgRef" tabindex="0" :width="svgScreenWidth" :height="svgScreenHeight"
+        :class="{ 'showing-cross-points': crossPointsVisible && !props.actualCoordinatePreview }"
         @mousedown.capture="handleInlineRenameOutside($event); focusCanvasForPointer($event)"
         :style="svgStyle" @mousemove="onMouseMove" @mousedown="onMouseDown" @mouseup="onMouseUp"
         @mouseleave="clearHoveredElement()" @keydown="onKeydown" @selectstart.prevent @dragstart.prevent>
@@ -6453,7 +6660,7 @@ defineExpose({
             </text>
 
             <path v-for="curve in displayedCurves" :id="String(curve.id)" :key="`curve-${curve.id}`" class="curve"
-                :d="curvePath(curve)" :style="curveDisplayStyle()" />
+                :class="{ 'curve-selected': selectedCurveId === curve.id }" :d="curvePath(curve)" :style="curveDisplayStyle(curve.id)" />
 
             <g v-for="arrow in linkArrowViews" :key="arrow.id" class="link-arrow"
                 :class="{ 'link-arrow-selected': isLineHighlighted(arrow.lineId) }"
@@ -6474,9 +6681,6 @@ defineExpose({
             <rect v-for="anchor in anchorRects" :id="anchor.id" :key="anchor.id" class="anchor snapobj"
                 :x="anchorScreenX(anchor)" :y="anchorScreenY(anchor)" :width="anchorParam.size" :height="anchorParam.size"
                 @mousedown="handleAnchorDown($event, anchor)" />
-
-            <circle v-for="(cp, idx) in (props.actualCoordinatePreview ? [] : crossPoints)" :key="`cp-${idx}`" class="crosspoint" :class="`rela${cp.code}`"
-                :cx="screenX(cp.x)" :cy="screenY(cp.y)" r="4" />
 
             <circle v-if="isDrawingMode && perpendicularPoint" class="perpendicular" :cx="screenX(perpendicularPoint.x)"
                 :cy="screenY(perpendicularPoint.y)" r="4" />
@@ -6695,6 +6899,11 @@ defineExpose({
             </text>
         </g>
 
+        <g v-if="!props.actualCoordinatePreview" class="crosspoint-layer" pointer-events="none" aria-hidden="true">
+            <circle v-for="(cp, idx) in crossPointMarkers" :key="`cp-${idx}`" class="crosspoint" :class="`rela${cp.code}`"
+                :cx="screenX(cp.x)" :cy="screenY(cp.y)" r="8" />
+        </g>
+
         <g id="cursor">
             <rect v-if="selectionBoxView.visible" class="selection-box" :x="selectionBoxView.x"
                 :y="selectionBoxView.y" :width="selectionBoxView.width" :height="selectionBoxView.height" />
@@ -6740,4 +6949,5 @@ defineExpose({
 
 <style scoped>
 @import "./StationLayoutEditor.css";
+@import "./crossPointMarkers.css";
 </style>

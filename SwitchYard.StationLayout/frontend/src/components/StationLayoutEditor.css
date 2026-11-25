@@ -15,6 +15,11 @@
     -ms-user-select: none;
 }
 
+/* Dim drawing layers while keeping the intersection markers and editing cursor legible. */
+.showing-cross-points > g:not(.crosspoint-layer, #cursor) {
+    opacity: 0.4;
+}
+
 .name-selected {
     stroke: #31363f;
     stroke-width: 3px;
@@ -240,30 +245,6 @@
 .anchor {
     fill: #97e7e1;
     cursor: move;
-}
-
-.crosspoint {
-    fill: greenyellow;
-}
-
-.crosspoint.rela1 {
-    fill: red;
-}
-
-.crosspoint.rela2 {
-    fill: green;
-}
-
-.crosspoint.rela3 {
-    fill: azure;
-    stroke: red;
-    stroke-width: 2px;
-}
-
-.crosspoint.rela4 {
-    stroke: blue;
-    stroke-width: 2px;
-    fill: azure;
 }
 
 .signal {

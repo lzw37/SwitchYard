@@ -149,9 +149,10 @@ const props = defineProps<{
     currentInstance: CapacityInstance | null
     loading: boolean
     unavailable: boolean
+    beforeProjectUnavailable?: (id: string) => boolean | Promise<boolean>
 }>()
 const emit = defineEmits<{
-    instancesChanged: []
+    instancesChanged: [confirmedProjectId?: string]
     refresh: []
     load: [instance: CapacityInstance]
     unload: []
@@ -342,6 +343,10 @@ const createInstance = async () => {
 
 const editInstance = async () => {
     try {
+        const ownerChanges = !authStore.isAdmin && formData.owner?.trim().toLowerCase() !== authStore.username.trim().toLowerCase()
+        const projectToRelease = props.currentInstance?.id === formData.id && (formData.isActive === 0 || ownerChanges)
+            ? formData.id : undefined
+        if (projectToRelease && props.beforeProjectUnavailable && !await props.beforeProjectUnavailable(projectToRelease)) return
         await axios.put('/Capacity/EditInstance', {
             id: formData.id,
             name: formData.name.trim(),
@@ -350,7 +355,7 @@ const editInstance = async () => {
         })
         ElMessage.success(t('capacityInstance.messages.editSuccess'))
         dialogVisible.value = false
-        emit('instancesChanged')
+        emit('instancesChanged', projectToRelease)
     } catch (error: any) {
         console.error('Failed to edit capacity instance:', error)
         const reason = error.response?.data
@@ -384,6 +389,7 @@ const deleteInstance = async (id: string) => {
     if (busy.value) return
     deleting.value = true
     try {
+        if (props.beforeProjectUnavailable && !await props.beforeProjectUnavailable(id)) return
         await axios.delete('/Capacity/DeleteInstance', { params: { id }, timeout: 0 })
         ElMessage.success(t('capacityInstance.messages.deleteSuccess'))
         emit('deleted', id)

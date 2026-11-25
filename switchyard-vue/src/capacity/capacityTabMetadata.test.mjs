@@ -13,14 +13,15 @@ function fixture(t, file, props, api, extras = {}) {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
     }).outputText
     const exports = {}, unmount = [], events = []
+    let leaveRoute
     const storage = extras.storage || new Map()
     runInNewContext(source, { exports, console: { error() {} }, AbortController, localStorage: {
         getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
     }, require(name) {
         if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { unmount.push(fn) } }
         if (name === 'vue-i18n') return { useI18n: () => ({ t: key => key, locale: vue.ref('zh') }) }
-        if (name === 'vue-router') return { useRouter: () => ({}) }
-        if (name === '@/stores/auth') return { useAuthStore: () => ({ hydrateFromStorage() {}, username: 'test', role: '' }) }
+        if (name === 'vue-router') return { useRouter: () => extras.router || {}, onBeforeRouteLeave(fn) { leaveRoute = fn } }
+        if (name === '@/stores/auth') return { useAuthStore: () => ({ hydrateFromStorage() {}, username: 'test', role: '', ...extras.auth }) }
         if (name === '@/utils/axios') return { default: api }
         if (name === 'element-plus') return { ElMessage: { error() {}, success() {} }, ElMessageBox: { confirm: async () => {} } }
         if (name === '@element-plus/icons-vue') return {}
@@ -32,7 +33,7 @@ function fixture(t, file, props, api, extras = {}) {
     const reactiveProps = vue.reactive(props)
     const state = scope.run(() => exports.default.setup(reactiveProps, { expose() {}, emit: (...args) => events.push(args) }))
     t.after(() => { unmount.forEach(fn => fn()); scope.stop() })
-    return { state, props: reactiveProps, events, storage }
+    return { state, props: reactiveProps, events, storage, leaveRoute: () => leaveRoute() }
 }
 
 test('switching tabs refreshes instance names without discarding a draft when its instance disappears', async t => {
@@ -158,6 +159,53 @@ test('management opens on demand without changing the workspace tab and loading 
     assert.equal(f.state.activeTab.value, 'stationLayout')
 })
 
+test('canceling layout navigation preserves the tab, project, authentication and pending plan requests', async t => {
+    const rows = [{ id: 'A', isActive: 1 }, { id: 'B', isActive: 1 }]
+    let loggedOut = false, redirected = false
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) }, {
+        auth: { clearAuth() { loggedOut = true } }, router: { replace() { redirected = true } },
+        './planNavigation': { normalizePlanNavigation: scope => scope },
+    })
+    await f.state.loadInstances()
+    await f.state.loadProject(rows[0])
+    f.state.stationLayout.value = { confirmLeave: async () => false }
+    const plan = { instanceId: 'A', stationSchemeId: 'S', operationPlanId: 'P' }
+    assert.equal(await f.state.beforeTabLeave('routeDesign', 'stationLayout'), false)
+    assert.equal(await f.leaveRoute(), false)
+    await f.state.openModelSolving(plan)
+    await f.state.openResultPlan(plan)
+    await f.state.loadProject(rows[1])
+    assert.equal(await f.state.unloadProject(), false)
+    await f.state.handleUserMenuCommand('logout')
+    assert.equal(loggedOut, false)
+    assert.equal(redirected, false)
+    assert.equal(f.state.selectedInstance.value, 'A')
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+    assert.equal(f.state.newSolveTaskRequest.value, null)
+    assert.equal(f.state.viewPlanRequest.value, null)
+})
+
+test('overlapping layout navigation prompts once and only proceeds to the latest destination', async t => {
+    const rows = [{ id: 'A', isActive: 1 }]
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) }, {
+        './planNavigation': { normalizePlanNavigation: scope => scope },
+    })
+    await f.state.loadInstances()
+    await f.state.loadProject(rows[0])
+    let prompts = 0, resolve
+    f.state.stationLayout.value = { confirmLeave() { prompts++; return new Promise(done => { resolve = done }) } }
+    const route = f.leaveRoute()
+    const openPlan = f.state.openResultPlan({ instanceId: 'A', stationSchemeId: 'S', operationPlanId: 'P' })
+    assert.equal(f.state.activeTab.value, 'stationLayout')
+    resolve(true)
+    assert.equal(await route, false)
+    await openPlan
+    assert.equal(f.state.activeTab.value, 'operationPlan')
+    assert.equal(f.state.viewPlanRequest.value.operationPlanId, 'P')
+    assert.equal(f.state.beforeTabLeave('operationPlan', 'stationLayout'), true, 'Element Plus observes the already approved programmatic change')
+    assert.equal(prompts, 1)
+})
+
 test('startup lookup failure still opens project management for retry', async t => {
     let fail = true
     const rows = [{ id: 'A', name: 'Alpha', isActive: 1 }]
@@ -184,6 +232,26 @@ function projectManagerFixture(t, rows, api = {}) {
         '@/types/pagination': { DEFAULT_PAGE_SIZES: [10, 20, 50, 100] },
     })
 }
+
+test('canceling the layout prompt blocks project deletion, deactivation or transfer before the server request', async t => {
+    const rows = [{ id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }]
+    const writes = []
+    const f = projectManagerFixture(t, rows, {
+        put: async (...args) => writes.push(args), delete: async (...args) => writes.push(args),
+    })
+    const checked = []
+    f.props.beforeProjectUnavailable = async id => { checked.push(id); return false }
+    f.state.openEdit(rows[0])
+    f.state.formData.isActive = 0
+    await f.state.editInstance()
+    f.state.formData.isActive = 1
+    f.state.formData.owner = 'another-user'
+    await f.state.editInstance()
+    await f.state.deleteInstance('A')
+    assert.deepEqual(checked, ['A', 'A', 'A'])
+    assert.deepEqual(writes, [])
+    assert.deepEqual(f.events, [])
+})
 
 test('project details and cross-page search do not change the loaded project', async t => {
     const rows = Array.from({ length: 25 }, (_, i) => ({ id: `id-${i}`, name: `Name ${i}`, owner: i === 24 ? 'Alice' : 'Bob', isActive: 1 }))

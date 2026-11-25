@@ -2216,6 +2216,7 @@
             "gridSnap": "Grid Snap",
             "objectSnap": "Obj Snap",
             "snapDistance": "Snap Dist",
+            "nodeMergeToleranceHint": "Distance in drawing units (default 10). Manual node merging and automatic topology use this value. It also determines when an intersection is near an endpoint or an endpoint is near another track. At 0, only coincident nodes merge.",
             "showGrid": "Show Grid",
             "gridSpacing": "Grid Spacing",
             "undo": "Undo",
@@ -2297,8 +2298,36 @@
             "platform": "Platform",
             "annotation": "Annotation"
         },
+        "objectSearch": {
+            "title": "Find by ID",
+            "id": "Object ID",
+            "placeholder": "Enter the full object ID",
+            "find": "Find",
+            "required": "Enter an object ID.",
+            "notFound": "No object with ID “{id}” in this layout.",
+            "multiple": "Several objects use this ID. Choose one to locate it.",
+            "curve": "Curve"
+        },
+        "leave": {
+            "title": "Unsaved station layout",
+            "message": "Save your changes to the current station layout before leaving?",
+            "stay": "Keep editing",
+            "discard": "Discard and leave",
+            "save": "Save and leave",
+            "newChanges": "The layout changed again while saving. Review the latest changes before leaving.",
+            "finishDrawing": "Finish drawing the current item or press Esc to cancel it before saving the layout."
+        },
+        "crossPointLegend": {
+            "title": "Intersection legend",
+            "sharedEndpoint": "Green dot · Coincident endpoints share the same node",
+            "unsharedEndpoint": "Green center, red outline · Coincident endpoints do not share a node",
+            "endpointOnTrack": "Yellow dot · One track ends on the other",
+            "interiorCrossing": "Red dot · Interior crossing away from all endpoints",
+            "nearEndpoint": "White center, red outline · An interior crossing near an endpoint, or where one track extends to meet the other when its endpoint is near that track’s interior.",
+            "nearMiss": "Blue ring, white center · Tracks would meet just beyond their ends"
+        },
         "tools": {
-            "showCrossPoint": "Show Cross",
+            "showCrossPoint": "Show intersections",
             "hideCrossPoint": "Hide Cross",
             "snapLine": "Snap Line",
             "separateLine": "Separate",

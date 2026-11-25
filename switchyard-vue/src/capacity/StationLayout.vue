@@ -4,6 +4,7 @@ import {
     createStationLayoutTranslator,
     type StationLayoutTranslate,
 } from "@switchyard/station-layout";
+import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useCapacityStore } from "@/stores/capacity";
 import { useStationSchemeSelection } from "./useStationSchemeSelection";
@@ -21,6 +22,11 @@ const props = defineProps({
 });
 
 const capacityStore = useCapacityStore();
+const sharedLayout = ref<InstanceType<typeof SharedStationLayout> | null>(null);
+async function confirmLeave(): Promise<boolean> {
+    return sharedLayout.value ? sharedLayout.value.confirmLeave() : true;
+}
+defineExpose({ confirmLeave });
 const currentStationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId);
 function updateStationScheme(stationSchemeId: string) {
     if (stationSchemeId) {
@@ -49,6 +55,7 @@ const translate: StationLayoutTranslate = (key, parameters) => (
 
 <template>
     <SharedStationLayout
+        ref="sharedLayout"
         :active="props.active"
         :selected-instance-id="props.selectedInstanceId"
         :station-scheme-id="currentStationSchemeId"

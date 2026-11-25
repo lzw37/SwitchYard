@@ -50,7 +50,11 @@ async function importJson(json: string): Promise<void> {
   if (!layoutRef.value) throw new Error("Station layout is not mounted.");
   await layoutRef.value.importJson(json);
 }
-defineExpose({ exportJson, importJson });
+/** Resolve whether the host may leave the current editable layout. */
+async function confirmLeave(): Promise<boolean> {
+  return layoutRef.value ? layoutRef.value.confirmLeave() : true;
+}
+defineExpose({ exportJson, importJson, confirmLeave });
 </script>
 
 <template>
