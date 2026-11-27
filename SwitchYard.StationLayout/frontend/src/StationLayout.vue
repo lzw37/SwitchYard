@@ -2137,6 +2137,31 @@ async function refreshOnActivation() {
     } else await getData({ stationSchemeId: chosen, preserveDraft: true, activationVersion: version });
 }
 
+function buildLayoutSaveJson(editor) {
+    try {
+        return buildLayoutJsonWithDisplayStyles(editor.buildJsonData(), { forSave: true });
+    } catch (err) {
+        console.error("Failed to validate station layout before saving:", err);
+        ElMessage.error(`${t('stationLayout.editor.styles.invalidLayout')} ${getHttpErrorMessage(err, '')}`);
+        return null;
+    }
+}
+
+function confirmZeroLengthTrackCleanup(count) {
+    return ElMessageBox.confirm(
+        t('stationLayout.editor.zeroLengthTracks.confirm', { count }),
+        t('stationLayout.editor.zeroLengthTracks.title'),
+        {
+            confirmButtonText: t('stationLayout.editor.zeroLengthTracks.deleteAndSave'),
+            cancelButtonText: t('stationLayout.editor.zeroLengthTracks.keepAndSave'),
+            distinguishCancelAndClose: true,
+            closeOnClickModal: false,
+            autofocus: false,
+            type: "warning",
+        }
+    ).then(() => true, action => action === "cancel" ? false : null);
+}
+
 function saveData(options = {}) {
     const silent = options?.silent === true;
     if (loadingData.value || savingData.value || importingData.value) return Promise.resolve(false);
@@ -2159,15 +2184,11 @@ function saveData(options = {}) {
     const ready = silent ? applyCellFormToSelected({ showWarning: true }) : prepareLayoutForSave();
     if (!ready) return Promise.resolve(false);
 
-    let dataStr;
-    try {
-        dataStr = buildLayoutJsonWithDisplayStyles(editor.buildJsonData(), { forSave: true });
-    } catch (err) {
-        console.error("Failed to validate station layout before saving:", err);
-        ElMessage.error(`${t('stationLayout.editor.styles.invalidLayout')} ${getHttpErrorMessage(err, '')}`);
-        return Promise.resolve(false);
-    }
+    const dataStr = buildLayoutSaveJson(editor);
+    if (!dataStr) return Promise.resolve(false);
 
+    const zeroLengthTrackCount = editor.getZeroLengthTrackCount?.() ?? 0;
+    const draftBeforeConfirmation = zeroLengthTrackCount > 0 ? layoutDraftFingerprint() : null;
     const silentSuccessMessage = options?.successMessage || t('stationLayout.editor.equipment.saved');
     const silentFailurePrefix = options?.failurePrefix || t('stationLayout.editor.equipment.saveFailed');
     const shouldReloadGeneratedCellIds = cells.value.some(isCellPendingBackendId);
@@ -2183,17 +2204,34 @@ function saveData(options = {}) {
         saveRequest.expectedRevision = expectedRevision;
     }
 
-    pendingLayoutSave = Promise.resolve().then(() => props.gateway.saveJson(saveRequest))
-        .then((result) => {
-            const sameScope = props.selectedInstanceId === saveRequest.instanceId
-                && currentStationSchemeId.value === saveRequest.stationSchemeId && layoutLoadVersion === saveLoadVersion;
+    const sameScope = () => props.selectedInstanceId === saveRequest.instanceId
+        && currentStationSchemeId.value === saveRequest.stationSchemeId && layoutLoadVersion === saveLoadVersion
+        && stationLayoutEditorRef.value === editor;
+    pendingLayoutSave = Promise.resolve()
+        .then(async () => {
+            if (!sameScope() || props.readonly) return false;
+            if (zeroLengthTrackCount > 0) {
+                const removeTracks = await confirmZeroLengthTrackCleanup(zeroLengthTrackCount);
+                if (removeTracks === null || !sameScope() || props.readonly) return false;
+                if (layoutDraftFingerprint() !== draftBeforeConfirmation) {
+                    ElMessage.warning(t('stationLayout.editor.zeroLengthTracks.draftChanged'));
+                    return false;
+                }
+                if (removeTracks) {
+                    editor.deleteZeroLengthTracks();
+                    saveRequest.json = buildLayoutSaveJson(editor);
+                    if (!saveRequest.json) return false;
+                }
+            }
+
+            const result = await props.gateway.saveJson(saveRequest);
             const repairCount = result?.repairCount || 0;
-            if (!sameScope) return true;
+            if (!sameScope()) return true;
             let unchanged = false;
             try {
                 unchanged = (!selectedCellId.value || applyCellFormToSelected())
                     && !hasPendingLayoutChanges()
-                    && buildLayoutJsonWithDisplayStyles(stationLayoutEditorRef.value.buildJsonData(), { forSave: true }) === dataStr;
+                    && buildLayoutJsonWithDisplayStyles(editor.buildJsonData(), { forSave: true }) === saveRequest.json;
             } catch { /* Preserve any new, incomplete edits. */ }
             const mappings = result?.idMappings || {};
             const mapped = (kind, value) => Object.hasOwn(mappings[kind] || {}, String(value)) ? mappings[kind][String(value)] : value;
@@ -2204,15 +2242,15 @@ function saveData(options = {}) {
             selectedCellLinkId.value = mapped("tracks", selectedCellLinkId.value);
             routeSearchForm.value.startNodeId = mapped("nodes", routeSearchForm.value.startNodeId);
             routeSearchForm.value.endNodeId = mapped("nodes", routeSearchForm.value.endNodeId);
-            stationLayoutEditorRef.value.applyPersistedIds?.(mappings);
+            editor.applyPersistedIds?.(mappings);
             const savedJson = result?.savedJson || result?.repairedJson;
             let appliedSaved = false;
             if (savedJson && unchanged) {
                 const saved = parseStationLayoutJson(savedJson);
-                if (repairCount > 0 || !stationLayoutEditorRef.value.applySavedLayout) {
-                    stationLayoutEditorRef.value.loadDataFromJson(saved, { preserveDocument: isStationLayoutArchive(saved), resetHistory: true });
+                if (repairCount > 0 || !editor.applySavedLayout) {
+                    editor.loadDataFromJson(saved, { preserveDocument: isStationLayoutArchive(saved), resetHistory: true });
                 } else {
-                    stationLayoutEditorRef.value.applySavedLayout(saved);
+                    editor.applySavedLayout(saved);
                 }
                 setLayoutSnapshotFromJson(saved);
                 setCellsFromLayout(saved);
@@ -2226,7 +2264,7 @@ function saveData(options = {}) {
             currentStationSchemeId.value = savedStationSchemeId;
             ensureCurrentStationSchemeOption(undefined, result?.revision ?? result?.Revision);
             updateStationSchemeRevision(savedStationSchemeId, result?.revision ?? result?.Revision);
-            const acknowledgedJson = unchanged ? null : savedJson || JSON.stringify(remapStationLayoutIds(JSON.parse(dataStr), mappings));
+            const acknowledgedJson = unchanged ? null : savedJson || JSON.stringify(remapStationLayoutIds(JSON.parse(saveRequest.json), mappings));
             rememberPersistedLayout(result?.revision ?? result?.Revision, unchanged, acknowledgedJson);
             void loadStationSchemes();
             if (repairCount > 0) {

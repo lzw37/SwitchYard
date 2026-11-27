@@ -135,7 +135,10 @@ export const stationLayoutMessages = {
           "batchChangeRequired": "请先修改需要批处理的字段",
           "branchJsonInvalid": "道岔分支向量 JSON 格式不正确",
           "noLayout": "当前没有可保存的车站布置图数据",
-          "directionHint": "方向：按 w / e / s / d 设置"
+          "directionHint": "方向：按 w / e / s / d 设置",
+          "bindingNodeRequired": "未对准节点，请点击节点",
+          "switchNeedsConnectedTracks": "道岔节点须连接 3 或 4 条线路",
+          "switchAlreadyBound": "该节点已绑定相同的道岔"
         },
         "json": {
           "noLayout": "当前没有可导出的车站布置图数据",
@@ -187,6 +190,13 @@ export const stationLayoutMessages = {
           "more": " 等 {count} 个",
           "details": "\n\n绑定设备：{details}{more}",
           "confirm": "所选 {count} 个节点上绑定了 {equipment}。确认删除节点，并一并删除这些绑定设备吗？{details}"
+        },
+        "zeroLengthTracks": {
+          "title": "发现零长度线段",
+          "confirm": "当前站场图有 {count} 条长度为 0 的线段，是否删除这些线段后再保存？",
+          "deleteAndSave": "删除并保存",
+          "keepAndSave": "保留并保存",
+          "draftChanged": "确认期间站场图已发生变化，请重新保存。"
         },
         "dwg": {
           "title": "从DWG文件提取",
@@ -561,7 +571,10 @@ export const stationLayoutMessages = {
           "batchChangeRequired": "Change the fields to apply in the batch first",
           "branchJsonInvalid": "Invalid switch branch vector JSON",
           "noLayout": "No layout data to save",
-          "directionHint": "Direction: press w / e / s / d"
+          "directionHint": "Direction: press w / e / s / d",
+          "bindingNodeRequired": "Click a node to bind the equipment.",
+          "switchNeedsConnectedTracks": "A switch needs 3 or 4 connected tracks.",
+          "switchAlreadyBound": "This node already has the same switch."
         },
         "json": {
           "noLayout": "No layout data to export",
@@ -613,6 +626,13 @@ export const stationLayoutMessages = {
           "more": " ({count} total)",
           "details": "\n\nBound equipment: {details}{more}",
           "confirm": "The {count} selected nodes have bound equipment: {equipment}. Delete the nodes and their bound equipment?{details}"
+        },
+        "zeroLengthTracks": {
+          "title": "Zero-length track segments found",
+          "confirm": "The layout contains {count} track segment(s) of length zero. Delete them before saving?",
+          "deleteAndSave": "Delete and save",
+          "keepAndSave": "Keep and save",
+          "draftChanged": "The layout changed while you were confirming. Save again to check the current layout."
         },
         "dwg": {
           "title": "Extract from DWG",

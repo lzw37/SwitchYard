@@ -107,6 +107,36 @@ const defaultEditorDisplayStyles = {
 const editModeCode = ref(0);
 const drawingObject = ref("l");
 const isDrawingMode = computed(() => editModeCode.value === 1 && !canvasReadonly.value && !freeZoomActive.value);
+const boundEquipmentPlacers = new Map([
+    ["s", placeSignal],
+    ["i", placeInsulationJoint],
+    ["e", placeBufferStop],
+    ["w", generateSwitchAtNode],
+]);
+const isPlacingBoundEquipment = computed(() => isDrawingMode.value && !props.routePickTarget &&
+    boundEquipmentPlacers.has(drawingObject.value));
+const bindingFailure = ref(null);
+let bindingFailureId = 0;
+const bindingFailureView = computed(() => {
+    const failure = bindingFailure.value;
+    if (!failure) return null;
+
+    const text = t(`stationLayout.editor.equipment.${failure.reason}`);
+    const context = getTextMeasureContext();
+    if (context) context.font = '13px Arial, "Microsoft YaHei", sans-serif';
+    const width = Math.ceil(context?.measureText(text).width ?? approximateTextWidth(text, 13)) + 16;
+    const height = 24;
+    const gap = 12;
+    const { left, top, right, bottom } = getVisibleCanvasBounds();
+    const x = screenX(failure.x);
+    const y = screenY(failure.y);
+    const above = y - gap - height;
+    return {
+        key: failure.key, text, width, height,
+        x: Math.max(left + 4, Math.min(x + gap, right - width - 4)),
+        y: Math.max(top + 4, above >= top + 4 ? above : Math.min(y + gap, bottom - height - 4)),
+    };
+});
 const mouseGridSnapModeCode = ref(1);
 const mouseObjectSnapModeCode = ref(1);
 const snapDistance = computed(() => Math.max(0, toFiniteNumber(props.objectSnapDistance)));
@@ -2170,6 +2200,20 @@ function canInlineRename() {
     return !canvasReadonly.value && editModeCode.value === 0 && !props.routePickTarget;
 }
 
+function getVisibleCanvasBounds() {
+    const rect = svgRef.value?.getBoundingClientRect?.();
+    const frame = svgRef.value?.parentElement?.getBoundingClientRect();
+    const svgLeft = rect?.left ?? 0;
+    const svgTop = rect?.top ?? 0;
+    return {
+        svgLeft, svgTop,
+        left: Math.max(0, (frame?.left ?? svgLeft) - svgLeft),
+        top: Math.max(0, (frame?.top ?? svgTop) - svgTop),
+        right: Math.min(svgScreenWidth.value, (frame?.right ?? rect?.right ?? svgScreenWidth.value) - svgLeft),
+        bottom: Math.min(svgScreenHeight.value, (frame?.bottom ?? rect?.bottom ?? svgScreenHeight.value) - svgTop),
+    };
+}
+
 function beginInlineRename(event, kind, id) {
     if (!canInlineRename() || (event.button != null && event.button !== 0)) return;
     const target = getInlineRenameTarget(kind, id);
@@ -2185,18 +2229,13 @@ function beginInlineRename(event, kind, id) {
 
     // The input uses SVG screen coordinates, so zooming and scrolling do not
     // change its text size. Keep it within the currently visible canvas area.
-    const rect = svgRef.value?.getBoundingClientRect();
-    const frame = svgRef.value?.parentElement?.getBoundingClientRect();
-    const left = Math.max(0, (frame?.left ?? rect?.left ?? 0) - (rect?.left ?? 0));
-    const top = Math.max(0, (frame?.top ?? rect?.top ?? 0) - (rect?.top ?? 0));
-    const right = Math.min(svgScreenWidth.value, (frame?.right ?? rect?.right ?? svgScreenWidth.value) - (rect?.left ?? 0));
-    const bottom = Math.min(svgScreenHeight.value, (frame?.bottom ?? rect?.bottom ?? svgScreenHeight.value) - (rect?.top ?? 0));
+    const { svgLeft, svgTop, left, top, right, bottom } = getVisibleCanvasBounds();
     const width = Math.min(240, Math.max(80, right - left - 12));
     const originalValue = inlineRenameValue(kind, target);
     inlineRename.value = {
         kind, id, originalValue, value: originalValue, width,
-        x: Math.max(left + 6, Math.min(event.clientX - (rect?.left ?? 0), right - width - 6)),
-        y: Math.max(top + 6, Math.min(event.clientY - (rect?.top ?? 0) - 16, bottom - 58)),
+        x: Math.max(left + 6, Math.min(event.clientX - svgLeft, right - width - 6)),
+        y: Math.max(top + 6, Math.min(event.clientY - svgTop - 16, bottom - 58)),
     };
     const session = inlineRename.value;
     nextTick(() => {
@@ -2583,6 +2622,7 @@ function clearAllSelectedElements(options = {}) {
 }
 
 function clearTemporaryDrawingState() {
+    bindingFailure.value = null;
     tempLine.value = null;
     tempSignal.value = { ...tempSignal.value, visible: false };
     tempInsulationJoint.value = { ...tempInsulationJoint.value, visible: false };
@@ -2807,6 +2847,7 @@ function updateCursorPosition(clientX, clientY) {
     } else {
         perpendicularPoint.value = null;
     }
+    return dataPoint;
 }
 
 function isPointInRect(point, rect) {
@@ -3057,19 +3098,33 @@ function selectElement(kind, id, event) {
 }
 
 function deleteLine() {
-    if (canvasReadonly.value) return;
+    if (canvasReadonly.value || selectedLineIds.value.size === 0) return;
+    deleteTracks(tracks.value.filter((line) => selectedLineIds.value.has(line.id)));
+}
 
-    if (selectedLineIds.value.size === 0) return;
+function isZeroLengthTrack(line) {
+    return Number.isFinite(line.x1) && Number.isFinite(line.y1) && line.x1 === line.x2 && line.y1 === line.y2;
+}
+
+function getZeroLengthTrackCount() {
+    return tracks.value.filter(isZeroLengthTrack).length;
+}
+
+function deleteZeroLengthTracks() {
+    if (props.readonly) return;
+    deleteTracks(tracks.value.filter(isZeroLengthTrack), { allowPreview: true });
+}
+
+function deleteTracks(lines, options) {
+    if (lines.length === 0) return;
+    const removed = new Set(lines);
     const topologyBefore = captureTopologyState();
     executeMutation(() => {
-        const replacements = new Map(tracks.value.filter((line) => selectedLineIds.value.has(line.id))
-            .map((line) => [String(line.id), []]));
-        tracks.value = tracks.value.filter((line) => !selectedLineIds.value.has(line.id));
+        const replacements = new Map(lines.map((line) => [String(line.id), []]));
+        tracks.value = tracks.value.filter((line) => !removed.has(line));
         replaceTrackReferences(replacements);
-        selectedLineIds.value = new Set();
-        clearLastSelectedEquipment((selection) => selection.kind === "link");
         finishAnchorInteraction();
-    });
+    }, options);
     emitTopologyImpact(buildTopologyImpact(topologyBefore));
     emitSelectedEquipmentChange();
 }
@@ -3910,9 +3965,7 @@ function drawingSignalMouseMove(x, y) {
     tempSignal.value.y = y;
 }
 
-function drawingSignalMouseDown(x, y) {
-    const bindingNode = findNodeAtPosition(x, y);
-    if (!bindingNode) return;
+function placeSignal(bindingNode) {
     executeMutation(() => {
         const id = nextId();
         signals.value.push({
@@ -3936,9 +3989,7 @@ function drawingInsulationJointMouseMove(x, y) {
     tempInsulationJoint.value.y = y;
 }
 
-function drawingInsulationJointMouseDown(x, y) {
-    const bindingNode = findNodeAtPosition(x, y);
-    if (!bindingNode) return;
+function placeInsulationJoint(bindingNode, x, y) {
     executeMutation(() => {
         insulationJoints.value.push({
             id: nextId(),
@@ -3959,9 +4010,7 @@ function drawingBufferStopMouseMove(x, y) {
     tempBufferStop.value.y = y;
 }
 
-function drawingBufferStopMouseDown(x, y) {
-    const bindingNode = findNodeAtPosition(x, y);
-    if (!bindingNode) return;
+function placeBufferStop(bindingNode, x, y) {
     executeMutation(() => {
         bufferStops.value.push({
             id: nextId(),
@@ -3971,12 +4020,6 @@ function drawingBufferStopMouseDown(x, y) {
             bindingNodeID: bindingNode.id,
         });
     });
-}
-
-function drawingSwitchMouseDown(x, y) {
-    const bindingNode = findNodeAtPosition(x, y);
-    if (!bindingNode) return;
-    generateSwitchAtNode(bindingNode);
 }
 
 function startDrawingNode() {
@@ -4318,13 +4361,13 @@ function applyAutoGenerateSwitchPlan(plan) {
 
 function generateSwitchAtNode(node) {
     const candidate = buildSwitchCandidate(node);
-    if (!candidate) return;
+    if (!candidate) return "switchNeedsConnectedTracks";
 
     const matchedSwitch = findMatchedSwitchForNode(node, candidate);
     const existingSwitchesAtNode = switches.value.filter((sw) => isSwitchBoundToNode(sw, node));
     const preservedSwitch = existingSwitchesAtNode[0] || null;
 
-    if (matchedSwitch && existingSwitchesAtNode.length === 1) return;
+    if (matchedSwitch && existingSwitchesAtNode.length === 1) return "switchAlreadyBound";
 
     executeMutation(() => {
         switches.value = switches.value.filter((sw) => !isSwitchBoundToNode(sw, node));
@@ -4594,6 +4637,7 @@ function buildJsonData() {
 
 function clearElements() {
     cancelInlineRename();
+    bindingFailure.value = null;
     latestElementID.value = 0;
     layoutMetadata.value = {};
     layoutRootExtras.value = {};
@@ -4708,6 +4752,10 @@ function handleLineClick(event, lineId) {
     selectElement("link", lineId, event);
 }
 
+function stopMouseDownUnlessPlacingEquipment(event) {
+    if (!isPlacingBoundEquipment.value) event.stopPropagation();
+}
+
 function shouldHandleElementMouseDown(event) {
     if (editModeCode.value !== 0) return false;
     event?.stopPropagation();
@@ -4751,11 +4799,10 @@ function handleNodeClick(event, nodeId) {
         return;
     }
 
-    if (editModeCode.value === 1 && drawingObject.value === "w") {
+    if (isDrawingMode.value && drawingObject.value === "w") {
         event.preventDefault();
         event.stopPropagation();
-        const node = getNodeById(nodeId);
-        if (node) generateSwitchAtNode(node);
+        onMouseDown(event, getNodeById(nodeId));
         return;
     }
 
@@ -5690,8 +5737,8 @@ function onMouseMove(event) {
     }
 }
 
-function onMouseDown(event) {
-    updateCursorPosition(event.clientX, event.clientY);
+function onMouseDown(event, targetNode) {
+    const point = updateCursorPosition(event.clientX, event.clientY);
     const x = cursorParam.value.x;
     const y = cursorParam.value.y;
 
@@ -5703,18 +5750,17 @@ function onMouseDown(event) {
         }
         return;
     }
+    if (!isDrawingMode.value) return;
 
-    if (drawingObject.value === "l") {
+    const placeEquipment = boundEquipmentPlacers.get(drawingObject.value);
+    if (placeEquipment) {
+        if (event.button !== 0 || !isPlacingBoundEquipment.value || !point) return;
+        const node = targetNode ?? findNodeAtPosition(x, y);
+        const reason = node ? placeEquipment(node, x, y) : "bindingNodeRequired";
+        bindingFailure.value = reason ? { ...point, reason, key: ++bindingFailureId } : null;
+    } else if (drawingObject.value === "l") {
         if (!tempLine.value) beginDrawLine(x, y);
         else endDrawLine();
-    } else if (drawingObject.value === "s") {
-        drawingSignalMouseDown(x, y);
-    } else if (drawingObject.value === "i") {
-        drawingInsulationJointMouseDown(x, y);
-    } else if (drawingObject.value === "e") {
-        drawingBufferStopMouseDown(x, y);
-    } else if (drawingObject.value === "w") {
-        drawingSwitchMouseDown(x, y);
     } else if (drawingObject.value === "n") {
         drawingNodeMouseDown(x, y);
     } else if (drawingObject.value === "p") {
@@ -6584,6 +6630,8 @@ defineExpose({
     clearSelectedNodes,
     clearSelectedEquipment,
     deleteLine,
+    getZeroLengthTrackCount,
+    deleteZeroLengthTracks,
     getSelectedNodeDeletePlan,
     deleteNode,
     deleteEquipment,
@@ -6646,7 +6694,7 @@ defineExpose({
                 :style="trackDisplayStyle(segment.line)"
                 @mouseenter="setHoveredElement('link', segment.line.id)"
                 @mouseleave="clearHoveredElement('link', segment.line.id)"
-                @mousedown.stop @click.stop="handleLineClick($event, segment.line.id)"
+                @mousedown="stopMouseDownUnlessPlacingEquipment" @click.stop="handleLineClick($event, segment.line.id)"
                 @dblclick.stop.prevent="beginInlineRename($event, 'link', segment.line.id)" />
             <text v-for="lineName in lineNameViews" v-show="getLineName(lineName.line)" :key="`line-name-${lineName.id}`"
                 :data-fit-x="lineName.x" :data-fit-y="lineName.y"
@@ -6654,7 +6702,7 @@ defineExpose({
                 :style="textDisplayStyle('lineName', isLineHighlighted(lineName.line.id), elementHighlightColor('link', lineName.line.id))" :x="screenX(lineName.x)"
                 :y="screenY(lineName.y)" @mouseenter="setHoveredElement('link', lineName.line.id)"
                 @mouseleave="clearHoveredElement('link', lineName.line.id)"
-                @mousedown.stop @click.stop="handleLineClick($event, lineName.line.id)"
+                @mousedown="stopMouseDownUnlessPlacingEquipment" @click.stop="handleLineClick($event, lineName.line.id)"
                 @dblclick.stop.prevent="beginInlineRename($event, 'link', lineName.line.id)">
                 {{ getLineName(lineName.line) }}
             </text>
@@ -6727,7 +6775,8 @@ defineExpose({
                 :x="screenX(cellName.x)" :y="screenY(cellName.y)"
                 @mouseenter="setHoveredElement('cellName', cellName.key)"
                 @mouseleave="clearHoveredElement('cellName', cellName.key)"
-                @mousedown.stop.prevent @click.stop.prevent="emitCellNameClick(cellName)"
+                @mousedown.prevent="stopMouseDownUnlessPlacingEquipment"
+                @click.stop.prevent="!isPlacingBoundEquipment && emitCellNameClick(cellName)"
                 @dblclick.stop.prevent="beginInlineRename($event, 'cell', cellName.id)">
                 {{ cellName.name }}
             </text>
@@ -6929,6 +6978,13 @@ defineExpose({
                     </text>
                 </g>
             </template>
+            <g v-if="bindingFailureView && isPlacingBoundEquipment" :key="bindingFailureView.key"
+                class="drawing-hint binding-failure" role="status"
+                :transform="`translate(${bindingFailureView.x},${bindingFailureView.y})`"
+                @animationend.self="bindingFailure = null">
+                <rect :width="bindingFailureView.width" :height="bindingFailureView.height" rx="4" />
+                <text x="8" :y="bindingFailureView.height / 2">{{ bindingFailureView.text }}</text>
+            </g>
         </g>
         <foreignObject v-if="inlineRename" ref="inlineRenameContainerRef" class="inline-rename"
             :x="inlineRename.x" :y="inlineRename.y" :width="inlineRename.width" height="54"
