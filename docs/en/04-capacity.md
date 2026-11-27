@@ -28,6 +28,16 @@ Select an enabled instance that you can access, then select the station scheme o
 
 Hover over or keyboard-focus circular buttons to read their labels. Shared splitters support dragging, arrow keys, larger steps with Shift, Home/End, and Enter/double-click to reset. EN/中 changes interface language; business names are not translated.
 
+## Export and import an entire project
+
+In Capacity's Project management, select a project and click Export project to download a ZIP package with the `.capacity` extension. It contains all saved project data: station schemes and drawings, routes and calculation parameters, process templates, operation plans and snapshots, chart settings, analysis results, traction parameters and results, and solve jobs with inputs, results, and logs. Save edits on each page before exporting.
+
+On the destination SwitchYard installation, click Import project in Project management and select the file. Optionally enter a new name; leave it blank to retain the original name. Import creates a new project owned by the signed-in user, assigns new object IDs, and updates references. The source and existing destination projects are preserved. Select and load the imported project from the list when ready.
+
+Packages can be up to 100 MiB, with at most 512 MiB of uncompressed JSON. Import validates the format, version, and destination schema, and rejects data it cannot preserve completely. All project data is written in one transaction and rolled back on failure. Active solve jobs become drafts without starting automatically; select an Agent on the destination system before running them. Accounts, Agent registrations, and account-level solver presets are outside the project archive; saved job settings are retained.
+
+Inside the package, `project.json` holds project metadata, each table has a separate JSON file under `tables/`, `jobs.json` holds solve jobs with inputs and results, and `job-logs.json` holds job logs. `manifest.json` records the format version, file list, sizes, and SHA-256 checksums to detect missing or damaged files.
+
 ## Prepare the station and routes
 
 1. Create or select an instance in Instance management.

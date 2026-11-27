@@ -64,7 +64,7 @@ public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGener
         catch { db.Rollback(); throw; }
     }
 
-    private List<StoredCapacitySolveJob> ReadJobs(string sourceID, HashSet<string> tables, string suffix)
+    internal List<StoredCapacitySolveJob> ReadJobs(string sourceID, HashSet<string> tables, string suffix)
     {
         if (!tables.Contains("capacitysolvejob")) return [];
         // Old job rows have no relational InstanceID: determine ownership from the saved envelope.
@@ -81,15 +81,15 @@ public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGener
         return result;
     }
 
-    private HashSet<string> ReadTables() => (db.Query<string>(DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
+    internal HashSet<string> ReadTables() => (db.Query<string>(DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
         ? "SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA=DATABASE() AND TABLE_TYPE='BASE TABLE'"
         : "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'") ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
 
-    private string[] Columns(string table) => DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
+    internal string[] Columns(string table) => DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
         ? (db.Query<string>("SELECT COLUMN_NAME FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@table ORDER BY ORDINAL_POSITION", new { table }) ?? []).ToArray()
         : (db.Query<Column>($"PRAGMA table_info({Q(table)})") ?? []).Select(c => c.Name).ToArray();
 
-    private List<TableSnapshot> DependencyOrder(List<TableSnapshot> snapshots)
+    internal List<TableSnapshot> DependencyOrder(List<TableSnapshot> snapshots)
     {
         var pending = snapshots.ToDictionary(s => s.Name, StringComparer.OrdinalIgnoreCase);
         var dependencies = snapshots.ToDictionary(s => s.Name, s => (DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName)
@@ -105,10 +105,10 @@ public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGener
         return result;
     }
 
-    private List<Dictionary<string, object?>> ReadRows(string sql, object? parameters) =>
+    internal List<Dictionary<string, object?>> ReadRows(string sql, object? parameters) =>
         (db.Query<dynamic>(sql, parameters) ?? []).Select(row => new Dictionary<string, object?>((IDictionary<string, object?>)row, StringComparer.OrdinalIgnoreCase)).ToList();
 
-    private void InsertRows(string table, string[] columns, List<Dictionary<string, object?>> rows)
+    internal void InsertRows(string table, string[] columns, List<Dictionary<string, object?>> rows)
     {
         // Stay below SQLite's conservative parameter limit; large speed curves are copied in bounded batches.
         var batchSize = Math.Max(1, Math.Min(100, 900 / columns.Length));
@@ -131,8 +131,8 @@ public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGener
     }
 
     private static void Require(int actual, int expected) { if (actual != expected) throw new InvalidOperationException("Project copy inserted an unexpected row count."); }
-    private static string Q(string value) => DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? $"`{value.Replace("`", "``")}`" : $"\"{value.Replace("\"", "\"\"")}\"";
-    private sealed record TableSnapshot(string Name, string[] Columns, List<Dictionary<string, object?>> Rows);
+    internal static string Q(string value) => DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? $"`{value.Replace("`", "``")}`" : $"\"{value.Replace("\"", "\"\"")}\"";
+    internal sealed record TableSnapshot(string Name, string[] Columns, List<Dictionary<string, object?>> Rows);
     private sealed class Column { public string Name { get; set; } = ""; }
     private sealed class ForeignKey { public string Table { get; set; } = ""; }
 }

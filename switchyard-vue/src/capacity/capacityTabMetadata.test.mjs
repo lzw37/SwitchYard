@@ -15,7 +15,7 @@ function fixture(t, file, props, api, extras = {}) {
     const exports = {}, unmount = [], events = []
     let leaveRoute
     const storage = extras.storage || new Map()
-    runInNewContext(source, { exports, console: { error() {} }, AbortController, localStorage: {
+    runInNewContext(source, { exports, console: { error() {} }, AbortController, Blob, FormData, ...extras.globals, localStorage: {
         getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
     }, require(name) {
         if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { unmount.push(fn) } }
@@ -226,12 +226,114 @@ test('startup lookup failure still opens project management for retry', async t 
     assert.equal(f.state.activeTab.value, 'stationLayout')
 })
 
-function projectManagerFixture(t, rows, api = {}) {
+function projectManagerFixture(t, rows, api = {}, extras = {}) {
     return fixture(t, './CapacityInstanceManager.vue', { instances: rows, currentInstance: rows[0] || null, loading: false, unavailable: false }, api, {
         '@/components/ui/useViewportSize': { useViewportSize: () => ({ width: vue.ref(1280) }) },
         '@/types/pagination': { DEFAULT_PAGE_SIZES: [10, 20, 50, 100] },
+        ...extras,
     })
 }
+
+test('archive import uploads multipart data, reports progress, and selects the new project without loading it', async t => {
+    const current = { id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }
+    let request, finish
+    const f = projectManagerFixture(t, [current], {
+        post: (url, data, config) => {
+            request = { url, data, config }
+            return new Promise(resolve => { finish = resolve })
+        },
+    })
+    f.state.openImport()
+    f.state.importFormRef.value = { validate: async () => true }
+    f.state.importForm.name = '  Migrated project  '
+    const input = { files: [new File(['{}'], 'project.capacity')], value: 'selected-file' }
+    f.state.selectArchiveFile({ target: input })
+    assert.equal(input.value, '', 'the same file can be selected again')
+    const pending = f.state.importProject()
+    const duplicate = f.state.importProject()
+    await flush()
+    assert.equal(request.url, '/Capacity/ImportProject')
+    assert.ok(request.data instanceof FormData)
+    assert.equal(request.data.get('file').name, 'project.capacity')
+    assert.equal(request.data.get('name'), 'Migrated project')
+    assert.equal(request.config.headers['Content-Type'], 'multipart/form-data')
+    assert.equal(request.config.timeout, 0)
+    assert.equal(f.state.busy.value, true)
+    await duplicate
+    request.config.onUploadProgress({ loaded: 4, total: 4 })
+    assert.equal(f.state.importProgress.value, 100)
+    f.state.loadProject(current)
+    assert.equal(f.events.length, 0, 'loading is blocked until the import finishes')
+    finish({ data: { id: 'B', name: 'Migrated project', owner: 'test', isActive: 1 } })
+    await pending
+    assert.equal(f.state.busy.value, false)
+    assert.equal(f.state.selectedId.value, 'B')
+    assert.equal(f.props.currentInstance.id, 'A')
+    assert.deepEqual(f.events, [['instancesChanged']])
+    assert.equal(f.state.importDialogVisible.value, false)
+    assert.equal(f.state.archiveFile.value, null)
+})
+
+test('invalid archive files cannot be submitted and failed imports retain the file for retry', async t => {
+    let writes = 0
+    const f = projectManagerFixture(t, [], { post: async (_url, data) => {
+        writes++
+        assert.equal(data.has('name'), false, 'empty name preserves the archived name')
+        throw { response: { status: 400, data: 'Unsupported archive version.' } }
+    } })
+    f.state.openImport()
+    f.state.importFormRef.value = { validate: async () => true }
+    for (const file of [{ name: 'wrong.txt', size: 4 }, { name: 'empty.capacity', size: 0 }, { name: 'large.capacity', size: 100 * 1024 * 1024 + 1 }]) {
+        f.state.selectArchiveFile({ target: { files: [file], value: '' } })
+        assert.equal(f.state.archiveFile.value, null)
+        assert.ok(f.state.importError.value)
+        await f.state.importProject()
+    }
+    assert.equal(writes, 0)
+    const file = new File(['{}'], 'project.capacity')
+    f.state.selectArchiveFile({ target: { files: [file], value: '' } })
+    await f.state.importProject()
+    assert.equal(writes, 1)
+    assert.match(f.state.importError.value, /Unsupported archive version/)
+    assert.equal(f.state.importDialogVisible.value, true)
+    assert.equal(f.state.archiveFile.value, file)
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [])
+})
+
+test('project export downloads one archive, sanitizes its filename, and releases the URL', async t => {
+    const project = { id: 'A', name: 'Invalid/name:?', owner: 'test', isActive: 1 }
+    const blob = new Blob(['{}'], { type: 'application/zip' })
+    let request, clicked = false, removed = false, revoked, cleanup
+    const link = { click() { clicked = true }, remove() { removed = true } }
+    const f = projectManagerFixture(t, [project], { get: async (...args) => { request = args; return { data: blob } } }, {
+        globals: {
+            URL: { createObjectURL: value => { assert.equal(value, blob); return 'blob:archive' }, revokeObjectURL: url => { revoked = url } },
+            document: { createElement: name => { assert.equal(name, 'a'); return link }, body: { append: value => { assert.equal(value, link) } } },
+            window: { setTimeout: fn => { cleanup = fn } },
+        },
+    })
+    await f.state.exportProject(project)
+    assert.equal(request[0], '/Capacity/ExportProject')
+    assert.equal(request[1].params.instanceID, 'A')
+    assert.equal(request[1].responseType, 'blob')
+    assert.equal(request[1].timeout, 0)
+    assert.equal(link.download, 'Invalid_name___A.capacity')
+    assert.equal(clicked && removed, true)
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [])
+    cleanup()
+    assert.equal(revoked, 'blob:archive')
+})
+
+test('export errors decode the blob response and release the busy state', async t => {
+    const project = { id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }
+    const f = projectManagerFixture(t, [project], { get: async () => { throw { response: { status: 400, data: new Blob(['Snapshot changed.']) } } } })
+    assert.equal(await f.state.archiveErrorMessage({ response: { status: 400, data: new Blob(['Snapshot changed.']) } }, 'failed'), 'failed: Snapshot changed.')
+    await f.state.exportProject(project)
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [])
+})
 
 test('canceling the layout prompt blocks project deletion, deactivation or transfer before the server request', async t => {
     const rows = [{ id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }]

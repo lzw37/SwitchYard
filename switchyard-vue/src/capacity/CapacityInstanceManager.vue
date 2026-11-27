@@ -13,6 +13,7 @@
                     <h3>{{ t('capacityProjects.list') }}</h3>
                     <div class="header-actions">
                         <ActionButton variant="icon-text" :loading="loading" :disabled="busy" @click="emit('refresh')" :icon="Refresh" :label="t('capacityInstance.buttons.refresh')" />
+                        <ActionButton variant="icon-text" :disabled="busy || loading" @click="openImport" :icon="Upload" :label="t('capacityProjects.archive.import')" />
                         <ActionButton variant="icon-text" type="primary" :disabled="busy" @click="openCreate" :icon="Plus" :label="t('capacityInstance.buttons.create')" />
                     </div>
                 </div>
@@ -42,6 +43,7 @@
                 <div class="panel-header">
                     <h3>{{ t('capacityProjects.details') }}</h3>
                     <div v-if="selectedProject" class="header-actions">
+                        <ActionButton variant="icon-text" :loading="exporting" :disabled="busy || loading" @click="exportProject(selectedProject)" :icon="Download" :label="t('capacityProjects.archive.export')" />
                         <ActionButton variant="icon-text" :disabled="busy || loading" type="success" @click="openCopy(selectedProject)" :icon="CopyDocument" :label="t('capacityInstance.buttons.copy')" />
                         <ActionButton variant="icon-text" :disabled="busy || loading" @click="openEdit(selectedProject)" :icon="Edit" :label="t('capacityInstance.buttons.edit')" />
                         <ActionButton variant="icon-text" :disabled="busy || loading" type="danger" @click="confirmDelete(selectedProject)" :icon="Delete" :label="t('capacityInstance.buttons.delete')" />
@@ -55,6 +57,7 @@
                     <el-descriptions-item :label="t('capacityInstance.columns.isActive')"><el-tag :type="selectedProject.isActive === 1 ? 'success' : 'info'">{{ t(selectedProject.isActive === 1 ? 'capacityInstance.status.active' : 'capacityInstance.status.inactive') }}</el-tag></el-descriptions-item>
                 </el-descriptions>
                 <el-empty v-else :description="t('capacityProjects.selectDetails')" />
+                <p v-if="selectedProject" class="archive-hint">{{ t('capacityProjects.archive.exportHint') }}</p>
             </section>
         </div>
 
@@ -127,12 +130,45 @@
                 <ActionButton variant="text" type="primary" :loading="copying" @click="handleCopy" :icon="CopyDocument" :label="t('capacityInstance.buttons.copy')" />
             </template>
         </el-dialog>
+
+        <el-dialog
+            v-model="importDialogVisible"
+            :title="t('capacityProjects.archive.importTitle')"
+            width="560px"
+            :close-on-click-modal="false"
+            :close-on-press-escape="!importing"
+            :show-close="!importing"
+            append-to-body
+        >
+            <el-form ref="importFormRef" :model="importForm" :rules="importRules" label-width="120px">
+                <el-form-item :label="t('capacityProjects.archive.file')">
+                    <div class="archive-file-picker">
+                        <input ref="archiveFileInput" type="file" accept=".capacity" hidden :disabled="importing" @change="selectArchiveFile" />
+                        <ActionButton variant="icon-text" :disabled="importing" :icon="Upload" :label="t('capacityProjects.archive.chooseFile')" @click="archiveFileInput?.click()" />
+                        <span class="archive-file-name">{{ archiveFile?.name || t('capacityProjects.archive.noFile') }}</span>
+                    </div>
+                </el-form-item>
+                <el-form-item :label="t('capacityProjects.archive.name')" prop="name">
+                    <el-input v-model="importForm.name" :disabled="importing" maxlength="100" :placeholder="t('capacityProjects.archive.namePlaceholder')" />
+                </el-form-item>
+                <el-alert :title="t('capacityProjects.archive.importHint')" type="info" :closable="false" show-icon />
+                <div v-if="importing" class="archive-progress" role="status" aria-live="polite">
+                    <el-progress :percentage="importProgress" :indeterminate="importProgress === 100" />
+                    <span>{{ t(importProgress === 100 ? 'capacityProjects.archive.restoring' : 'capacityProjects.archive.uploading') }}</span>
+                </div>
+                <el-alert v-if="importError" class="archive-error" :title="importError" type="error" :closable="false" show-icon />
+            </el-form>
+            <template #footer>
+                <ActionButton variant="text" :disabled="importing" @click="importDialogVisible = false" :icon="Close" :label="t('capacityInstance.buttons.cancel')" />
+                <ActionButton variant="text" type="primary" :disabled="!archiveFile" :loading="importing" @click="importProject" :icon="Upload" :label="t('capacityProjects.archive.import')" />
+            </template>
+        </el-dialog>
     </div>
 </template>
 
 <script setup lang="ts">
 import ActionButton from '@/components/ui/ActionButton.vue'
-import { Check, Close, CopyDocument, Delete, Edit, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Check, Close, CopyDocument, Delete, Download, Edit, Plus, Refresh, Search, Upload } from '@element-plus/icons-vue'
 import { computed, reactive, ref, watch } from 'vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
 import { useViewportSize } from '@/components/ui/useViewportSize'
@@ -166,7 +202,9 @@ authStore.hydrateFromStorage()
 const saving = ref(false)
 const copying = ref(false)
 const deleting = ref(false)
-const busy = computed(() => saving.value || copying.value || deleting.value)
+const exporting = ref(false)
+const importing = ref(false)
+const busy = computed(() => saving.value || copying.value || deleting.value || exporting.value || importing.value)
 const filter = ref('')
 const selectedId = ref('')
 const listWidth = ref(720)
@@ -178,6 +216,13 @@ const filteredInstances = computed(() => {
 })
 const dialogVisible = ref(false)
 const copyDialogVisible = ref(false)
+const importDialogVisible = ref(false)
+const archiveFileInput = ref<HTMLInputElement>()
+const archiveFile = ref<File | null>(null)
+const importFormRef = ref<FormInstance>()
+const importForm = reactive({ name: '' })
+const importProgress = ref(0)
+const importError = ref('')
 const dialogMode = ref<'create' | 'edit'>('create')
 const formRef = ref<FormInstance>()
 const copyFormRef = ref<FormInstance>()
@@ -216,6 +261,13 @@ const copyRules = reactive<FormRules>({
         { min: 2, max: 100, message: t('capacityInstance.validation.nameLength'), trigger: 'blur' },
     ],
 })
+
+const importRules: FormRules = {
+    name: [{ validator: (_rule, value: string, callback) => {
+        const length = value.trim().length
+        callback(length > 0 && (length < 2 || length > 100) ? new Error(t('capacityInstance.validation.nameLength')) : undefined)
+    }, trigger: 'blur' }],
+}
 
 const pagedInstances = computed(() => filteredInstances.value.slice((pagination.pageNumber - 1) * pagination.pageSize, pagination.pageNumber * pagination.pageSize))
 watch([filter, () => pagination.pageSize], () => { pagination.pageNumber = 1 })
@@ -319,6 +371,100 @@ const handleCopy = async () => {
         ElMessage.error(t('capacityInstanceManagement.messages.copyError'))
     } finally {
         copying.value = false
+    }
+}
+
+const openImport = () => {
+    if (busy.value || props.loading) return
+    archiveFile.value = null
+    if (archiveFileInput.value) archiveFileInput.value.value = ''
+    importForm.name = ''
+    importProgress.value = 0
+    importError.value = ''
+    importFormRef.value?.clearValidate()
+    importDialogVisible.value = true
+}
+
+const selectArchiveFile = (event: Event) => {
+    const input = event.target as HTMLInputElement
+    const file = input.files?.[0] || null
+    archiveFile.value = file
+    importError.value = ''
+    if (file && (file.size === 0 || !file.name.toLowerCase().endsWith('.capacity'))) {
+        archiveFile.value = null
+        importError.value = t('capacityProjects.archive.invalidFile')
+    } else if (file && file.size > 100 * 1024 * 1024) {
+        archiveFile.value = null
+        importError.value = t('capacityProjects.archive.fileTooLarge')
+    }
+    // Permit selecting the same file again after correcting or replacing it on disk.
+    input.value = ''
+}
+
+const archiveErrorMessage = async (error: any, fallback: string) => {
+    if (error.response?.status === 413) return t('capacityProjects.archive.fileTooLarge')
+    let detail = error.response?.data
+    if (detail instanceof Blob) detail = await detail.text()
+    if (typeof detail === 'string') {
+        try { detail = JSON.parse(detail) } catch { /* The API also returns plain-text validation errors. */ }
+    }
+    const reason = typeof detail === 'string' ? detail : detail?.message || detail?.detail
+    return typeof reason === 'string' && reason.trim() ? `${t(fallback)}: ${reason}` : t(fallback)
+}
+
+const exportProject = async (project: CapacityInstance) => {
+    if (busy.value || props.loading) return
+    exporting.value = true
+    try {
+        const response = await axios.get<Blob>('/Capacity/ExportProject', {
+            params: { instanceID: project.id }, responseType: 'blob', timeout: 0,
+        })
+        const url = URL.createObjectURL(response.data)
+        const link = document.createElement('a')
+        link.href = url
+        const filename = project.name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/g, '').slice(0, 80) || 'Capacity'
+        link.download = `${filename}_${project.id}.capacity`
+        document.body.append(link)
+        try { link.click() } finally {
+            link.remove()
+            window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+        }
+        ElMessage.success(t('capacityProjects.archive.exportSuccess'))
+    } catch (error: any) {
+        ElMessage.error(await archiveErrorMessage(error, 'capacityProjects.archive.exportError'))
+    } finally {
+        exporting.value = false
+    }
+}
+
+const importProject = async () => {
+    if (busy.value || !archiveFile.value || !importFormRef.value) return
+    try { await importFormRef.value.validate() } catch { return }
+    if (busy.value || !archiveFile.value) return
+    importing.value = true
+    importProgress.value = 0
+    importError.value = ''
+    try {
+        const data = new FormData()
+        data.append('file', archiveFile.value)
+        if (importForm.name.trim()) data.append('name', importForm.name.trim())
+        const response = await axios.post<CapacityInstance>('/Capacity/ImportProject', data, {
+            headers: { 'Content-Type': 'multipart/form-data' }, timeout: 0,
+            onUploadProgress: event => {
+                if (event.total) importProgress.value = Math.min(100, Math.round(event.loaded / event.total * 100))
+            },
+        })
+        filter.value = ''
+        pagination.pageNumber = 1
+        selectedId.value = response.data.id
+        importDialogVisible.value = false
+        archiveFile.value = null
+        ElMessage.success(t('capacityProjects.archive.importSuccess', { id: response.data.id }))
+        emit('instancesChanged')
+    } catch (error: any) {
+        importError.value = await archiveErrorMessage(error, 'capacityProjects.archive.importError')
+    } finally {
+        importing.value = false
     }
 }
 
@@ -426,6 +572,11 @@ const formatDate = (dateString?: string) => {
 .project-detail { flex:1; display:flex; flex-direction:column; gap:16px; min-width:300px; padding:4px 0 4px 12px; overflow:auto; }
 .project-detail :deep(.el-descriptions__content) { overflow-wrap:anywhere; }
 .copy-hint { margin-top:8px; }
+.archive-hint { margin:0; color:var(--el-text-color-secondary); font-size:12px; line-height:1.6; }
+.archive-file-picker { display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0; }
+.archive-file-name { overflow-wrap:anywhere; line-height:1.5; }
+.archive-progress, .archive-error { margin-top:16px; }
+.archive-progress > span { color:var(--el-text-color-secondary); font-size:12px; }
 .owner-hint { color:var(--el-text-color-secondary); font-size:12px; line-height:1.5; margin-top:4px; }
 @media (max-width:900px) {
     .capacity-instance-manager { overflow:auto; }

@@ -236,6 +236,97 @@ namespace SwitchYard.Service.Controllers
             }
         }
 
+        [HttpGet]
+        public IActionResult ExportProject([FromQuery] string instanceID)
+        {
+            try
+            {
+                instanceID = instanceID?.Trim() ?? string.Empty;
+                var authResult = ValidateCapacityInstanceOwnershipOrFail(instanceID);
+                if (authResult != null) return authResult;
+
+                var db = GetCapacityDbConnector();
+                var source = GetCapacityInstanceById(db, instanceID);
+                if (source is null) return NotFound("Project not found.");
+                // Recheck ownership after the initial authorization read, then again in the snapshot transaction.
+                if (!IsCurrentUserAdmin() && source.Owner != User.Identity?.Name)
+                    return Unauthorized("Instance not owned by user.");
+
+                var archive = new CapacityProjectArchiveService(db, _snowflakeIdGenerator).Export(instanceID, source.Owner);
+                var bytes = CapacityProjectArchiveService.Serialize(archive);
+                var safeName = System.Text.RegularExpressions.Regex.Replace(source.Name ?? "project", @"[\p{C}<>:""/\\|?*]", "_").Trim().TrimEnd('.');
+                if (safeName.Length == 0) safeName = "project";
+                if (safeName.Length > 80) safeName = safeName[..80];
+                Response.Headers.CacheControl = "no-store";
+                return File(bytes, "application/zip", $"{safeName}-{source.ID}.capacity");
+            }
+            catch (InvalidDataException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error exporting Capacity project {InstanceID}.", instanceID);
+                return StatusCode(500, "Unable to export the project. Reload and try again.");
+            }
+        }
+
+        [HttpPost]
+        [Consumes("multipart/form-data")]
+        [RequestSizeLimit(CapacityProjectArchiveService.MaxFileSizeBytes + 1024 * 1024)]
+        [RequestFormLimits(MultipartBodyLengthLimit = CapacityProjectArchiveService.MaxFileSizeBytes)]
+        public async Task<IActionResult> ImportProject(IFormFile? file, [FromForm] string? name = null)
+        {
+            var username = User.Identity?.Name;
+            if (string.IsNullOrWhiteSpace(username)) return Unauthorized("Invalid user context.");
+            if (file is null || file.Length == 0) return BadRequest("Select a Capacity project archive.");
+            if (file.Length > CapacityProjectArchiveService.MaxFileSizeBytes)
+                return BadRequest("Project archives cannot exceed 100 MiB.");
+            if (!Path.GetExtension(file.FileName).Equals(".capacity", StringComparison.OrdinalIgnoreCase))
+                return BadRequest("Select a .capacity project archive.");
+
+            try
+            {
+                using var stream = new MemoryStream((int)file.Length);
+                await file.CopyToAsync(stream, HttpContext.RequestAborted);
+                var archive = CapacityProjectArchiveService.Deserialize(stream.ToArray());
+                var projectName = string.IsNullOrWhiteSpace(name) ? archive.Project.Name?.Trim() : name.Trim();
+                if (string.IsNullOrWhiteSpace(projectName) || projectName.Length > 100)
+                    return BadRequest("Project name must contain between 1 and 100 characters.");
+
+                var db = GetCapacityDbConnector();
+                var project = new CapacityInstance
+                {
+                    ID = GenerateUniqueInstanceId(db),
+                    Name = projectName,
+                    Owner = username,
+                    CreatedDate = DateTime.Now,
+                    IsActive = NormalizeIsActive(archive.Project.IsActive)
+                };
+                var jobs = new CapacityProjectArchiveService(db, _snowflakeIdGenerator).Import(archive, project);
+                _solveJobs?.RegisterCopiedJobs(jobs);
+                _logger.LogInformation("Imported Capacity project {InstanceID} for {Username}.", project.ID, username);
+                return Ok(project);
+            }
+            catch (InvalidDataException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return BadRequest("Invalid JSON in the Capacity project archive.");
+            }
+            catch (OperationCanceledException) when (HttpContext.RequestAborted.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error importing a Capacity project.");
+                return StatusCode(500, "Unable to import the project. No project data was imported.");
+            }
+        }
+
         [HttpPut]
         public IActionResult EditInstance([FromBody] CapacityInstance instance)
         {

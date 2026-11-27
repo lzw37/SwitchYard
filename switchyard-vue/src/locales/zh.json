@@ -1450,6 +1450,26 @@
         }
     },
     "capacityProjects": {
+        "archive": {
+            "export": "导出项目",
+            "import": "导入项目",
+            "importTitle": "导入完整项目",
+            "file": "项目文件",
+            "chooseFile": "选择文件",
+            "noFile": "请选择 .capacity 文件（最大 100 MiB）",
+            "name": "新项目名称",
+            "namePlaceholder": "留空则使用文件中的项目名称",
+            "exportHint": "导出为单个 .capacity 压缩包，内部按数据类型分别保存 JSON 文件，包含已保存的全部项目数据、求解任务、结果和日志。请先保存各页面的修改。",
+            "importHint": "将全部数据导入为当前账号的新项目，自动生成新编号并保留数据关联。已有项目不会被覆盖，运行中的求解任务将转为草稿。导入后可在列表中加载项目。",
+            "uploading": "正在上传项目文件…",
+            "restoring": "正在校验并导入项目，请稍候…",
+            "invalidFile": "请选择有效且非空的 .capacity 文件",
+            "fileTooLarge": "项目文件超过大小限制（最大 100 MiB）",
+            "exportSuccess": "项目文件已导出",
+            "exportError": "导出项目失败",
+            "importSuccess": "项目导入成功，新项目编号：{id}",
+            "importError": "导入项目失败"
+        },
         "title": "项目管理",
         "current": "当前项目",
         "select": "选择项目",
