@@ -39,6 +39,8 @@ COPY SwitchYard.StationLayout/backend/ SwitchYard.StationLayout/backend/
 COPY SwitchYard.StationLayout/README.md SwitchYard.StationLayout/README.md
 COPY LICENSE ./LICENSE
 COPY scripts/deploy/ scripts/deploy/
+COPY docs/assets/process-agent-memory/v1/procedural/*.md docs/assets/process-agent-memory/v1/procedural/
+COPY docs/assets/process-agent-memory/v1/semantic/*.md docs/assets/process-agent-memory/v1/semantic/
 RUN test ! -e SwitchYard.WebApi/SwitchYard.Service/appsettings.json \
     && dotnet publish SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj \
     -c Release -f net8.0 --no-restore -p:UseAppHost=false -o /out

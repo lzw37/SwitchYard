@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [中文](../zh-CN/appendix-api-routes.md) · [API and data reference](10-api-data-reference.md)
 
-This reference lists 164 HTTP operations from the main service controllers, updated on 30 October 2026 to remove retired operations. Routes are expanded from their attributes; `{...}` denotes a path parameter. Follow the action links for query/body bindings and DTOs. One path may support different methods. SignalR negotiation, Swagger, and static-file endpoints are excluded.
+This reference lists main service controller operations, including the operation process agent endpoints added on 25 November 2026. Routes are expanded from their attributes; `{...}` denotes a path parameter. Follow the action links for query/body bindings and DTOs. One path may support different methods. SignalR negotiation, Swagger, and static-file endpoints are excluded.
 
 These are not all anonymous endpoints or a list to execute automatically as tests. See the API and data reference for authentication, scope, revisions, errors, and examples.
 
@@ -150,6 +150,11 @@ These are not all anonymous endpoints or a list to execute automatically as test
 | GET | `/OperationProcess/GetTemplates` | [GetTemplates](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L24) |
 | GET | `/OperationProcess/GetTemplate` | [GetTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L34) |
 | GET | `/OperationProcess/GetCatalog` | [GetCatalog](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L38) |
+| GET | `/OperationProcess/AgentContext` | [AgentContext](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/PreviewAgentDraft` | [PreviewAgentDraft](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/CompileAgentDraft` | [CompileAgentDraft](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/SaveGeneratedDrafts` | [SaveGeneratedDrafts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/GenerateDraft` | [GenerateDraft](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
 | POST | `/OperationProcess/CreateTemplate` | [CreateTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L41) |
 | PUT | `/OperationProcess/UpdateTemplate` | [UpdateTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L70) |
 | DELETE | `/OperationProcess/DeleteTemplate` | [DeleteTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L82) |

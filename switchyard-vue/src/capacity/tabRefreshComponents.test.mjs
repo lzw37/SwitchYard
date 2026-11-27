@@ -16,8 +16,8 @@ const settle = async () => { for (let i = 0; i < 25; i++) { await Promise.resolv
 const defer = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
 
 // Execute real SFC setup/watchers and loaders, while leaving presentation components unmounted.
-function componentFixture(filename, overrides = {}) {
-    const requests = [], errors = [], cleanup = [], confirmations = []
+function componentFixture(filename, overrides = {}, componentProps = {}, { username = 'test' } = {}) {
+    const requests = [], errors = [], cleanup = [], confirmations = [], emitted = []
     const backend = {
         schemes: [{ id: 's', name: 'Station' }],
         plans: [{ instanceID: 'i', stationSchemeID: 's', operationPlanID: 'p', name: 'Plan' }],
@@ -35,9 +35,9 @@ function componentFixture(filename, overrides = {}) {
         ...overrides,
     }
     let intercept, confirm = async () => {}
-    const response = (method, url, config) => {
+    const response = (method, url, config, options) => {
         requests.push({ method, url, config })
-        const special = intercept?.(method, url, config)
+        const special = intercept?.(method, url, config, options)
         if (special) return special
         let data
         if (url === '/api/capacity-agents') data = backend.agents || []
@@ -56,7 +56,7 @@ function componentFixture(filename, overrides = {}) {
         else data = []
         return Promise.resolve({ data: structuredClone(data) })
     }
-    const axios = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [method, (url, config) => response(method, url, config)]))
+    const axios = Object.fromEntries(['get', 'post', 'put', 'delete'].map(method => [method, (url, config, options) => response(method, url, config, options)]))
     const capacity = vue.reactive({
         stationSchemeIdsByInstance: { i: 's' }, operationPlanUpdate: null,
         stationSchemeId(id) { return this.stationSchemeIdsByInstance[id] || '' },
@@ -72,7 +72,7 @@ function componentFixture(filename, overrides = {}) {
         'vue-i18n': { useI18n: () => ({ t: key => key, locale: vue.ref('en') }) },
         'element-plus': { ElMessage: messages, ElMessageBox: { confirm: async (...args) => { confirmations.push(args); return confirm(...args) } } },
         '@/stores/capacity': { useCapacityStore: () => capacity },
-        '@/stores/auth': { useAuthStore: () => ({ isAdmin: false, username: 'test' }) },
+        '@/stores/auth': { useAuthStore: () => ({ isAdmin: false, username }) },
     }
     function load(file) {
         if (modules.has(file)) return modules.get(file).exports
@@ -95,10 +95,10 @@ function componentFixture(filename, overrides = {}) {
     }
     globalThis.window ??= { setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} }
     const scope = vue.effectScope()
-    const props = vue.reactive({ selectedInstanceId: 'i', instanceID: 'i', stationSchemeID: 's', active: true, preview: false })
+    const props = vue.reactive({ selectedInstanceId: 'i', instanceID: 'i', stationSchemeID: 's', active: true, preview: false, ...componentProps })
     const component = load(fileURLToPath(new URL(filename, import.meta.url))).default
-    const state = scope.run(() => component.setup(props, { expose() {}, emit() {} }))
-    return { state, props, backend, requests, errors, capacity, confirmations, confirm: handler => { confirm = handler }, intercept: handler => { intercept = handler },
+    const state = scope.run(() => component.setup(props, { expose() {}, emit(...event) { emitted.push(event) } }))
+    return { state, props, backend, requests, errors, capacity, confirmations, emitted, confirm: handler => { confirm = handler }, intercept: handler => { intercept = handler },
         stop() { cleanup.forEach(fn => fn()); scope.stop() } }
 }
 
@@ -636,13 +636,19 @@ test('feasibility button checks the unsaved draft on the backend and locates rep
     assert.equal(request.config.calculationParameterSetID, 'default')
     assert.equal(JSON.stringify(f.state.current.value), before)
     assert.equal(f.requests.some(request => /CreateTemplate|UpdateTemplate/.test(request.url)), false)
-    const alert = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'el-alert' && node.loc.source.includes(':title="feasibilityResult.summary"'))
+    const report = renderControl('./components/OperationProcessEditor.vue', f, node => node.tag === 'ProcessFeasibilityReport')
+    assert.deepEqual(report().props.result, f.state.feasibilityResult.value)
+    const reportFilename = './components/ProcessFeasibilityReport.vue'
+    const reportFixture = componentFixture(reportFilename, {}, report().props)
+    t.after(reportFixture.stop)
+    const alert = renderControl(reportFilename, reportFixture, node => node.tag === 'el-alert')
     assert.equal(alert().props.type, 'error')
+    assert.equal(alert().props.title, 'Conflicting resource clearance')
     f.state.feasibilityResult.value.status = 'unknown'
     assert.equal(alert().props.type, 'warning')
     f.state.feasibilityResult.value.status = 'feasible'
     assert.equal(alert().props.type, 'success')
-    f.state.locateFeasibilityIssue(issue)
+    report().props['on-locate'](issue)
     assert.equal(f.state.feasibilityVisible.value, false)
     assert.equal(f.state.selectedActivity.value.id, 'other')
 })
@@ -928,4 +934,892 @@ test('process duration dialog falls back to the first parameter set when none is
     assert.equal(f.state.selectedActivity.value.minDuration, 100 / 60)
     assert.ok(f.requests.filter(request => request.url.endsWith('/GetStationRouteTimes'))
         .every(request => request.config.params.calculationParameterSetID === 'first'))
+})
+
+test('a legacy response with unresolved questions can be saved without supplying a reply or recompiling', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const f = componentFixture('./components/ProcessAgentDialog.vue', {}, { scope })
+    t.after(f.stop)
+    const context = { ...scope, schemaVersion: '1', contextVersion: 'snapshot', stationSchemeName: 'Station',
+        agents: ['alternate', 'deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day',
+        parameterSets: [{ id: 'day', name: 'Day', isDefault: true }], catalog: f.backend.catalog, layout: { nodes: [], links: [] } }
+    const complete = { schemaVersion: '1', diagnostics: [], questions: [], template: { ...f.backend.templates[0], id: 'preview', revision: 0 },
+        intent: { name: 'Through', activities: [], precedences: [], questions: [] },
+        feasibility: { status: 'feasible', calculationParameterSetID: 'day', schedule: [], issues: [] } }
+    const save = defer()
+    let preview = { ...complete, questions: ['请确认列车在本站的停留时长（分钟），例如固定时长或最少/最多时长。'] }
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: context })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ data: preview })
+        if (url.endsWith('/SaveGeneratedDrafts')) return save.promise
+    })
+    await f.state.loadContext()
+    assert.equal(f.state.agentID.value, 'deepseek')
+    f.state.description.value = 'Through train'
+    await f.state.generate()
+    assert.equal(f.state.canGenerate.value, true)
+    assert.equal(f.state.canAdopt.value, true)
+    const incomplete = renderControl('./components/ProcessAgentDialog.vue', f, node => node.tag === 'el-alert' &&
+        node.props.some(prop => prop.name === 'if' && prop.exp?.content === 'incompleteResponse'))
+    assert.match(incomplete().props.title, /incomplete process/)
+    assert.doesNotMatch(incomplete().props.title, /停留时长/)
+    preview = complete
+    await f.state.generate()
+    const generation = f.requests.filter(req => req.url.endsWith('/GenerateDraft')).at(-1).config
+    assert.equal(Object.hasOwn(generation, 'answers'), false)
+    assert.equal(generation.contextVersion, 'snapshot')
+    assert.equal(f.state.canAdopt.value, true)
+    const pending = f.state.adopt()
+    await f.state.adopt()
+    assert.equal(f.requests.filter(req => req.url.endsWith('/SaveGeneratedDrafts')).length, 1)
+    assert.deepEqual(f.requests.at(-1).config.drafts[0].intent, complete.intent)
+    save.reject({ response: { status: 503, data: { message: 'Temporarily unavailable' } } })
+    await pending
+    assert.equal(f.state.error.value, 'Temporarily unavailable')
+    assert.equal(f.state.canAdopt.value, true)
+    assert.deepEqual(f.emitted, [])
+    assert.equal(f.requests.some(req => req.url.endsWith('/CompileAgentDraft')), false)
+    f.state.close()
+    assert.deepEqual(f.emitted, [['close']])
+})
+
+test('saving generated drafts protects station scope and preserves unrelated unsaved edits', async t => {
+    const f = await processDurationFixture(t)
+    const original = f.state.current.value
+    original.name = 'Local changes'
+    const template = { ...f.backend.templates[0], id: 'saved1', revision: 1, name: 'Generated' }
+    const context = { instanceID: 'i', stationSchemeID: 's', catalog: f.backend.catalog }
+    f.state.agentVisible.value = true
+    f.state.openSavedAgentDrafts([{ ...template, stationSchemeID: 'other' }], 0, context)
+    assert.equal(f.state.current.value.id, original.id)
+    f.state.openSavedAgentDrafts([template], 0, context)
+    assert.equal(f.state.current.value.id, 'saved1')
+    assert.equal(f.state.dirty.value, false)
+    assert.equal(f.state.templates.value.find(item => item.id === original.id).name, 'Local changes')
+})
+
+test('the station type selection is restored for the same user and scheme, and Automatic clears it', t => {
+    const filename = './components/ProcessAgentDialog.vue'
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+    const items = new Map()
+    Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+        getItem: key => items.get(key) ?? null,
+        setItem: (key, value) => items.set(key, value),
+        removeItem: key => items.delete(key),
+    } })
+    t.after(() => {
+        if (original) Object.defineProperty(globalThis, 'localStorage', original)
+        else delete globalThis.localStorage
+    })
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    function open(username = 'alice', activeScope = scope, proposal) {
+        const f = componentFixture(filename, {}, { scope: activeScope, proposal }, { username })
+        t.after(f.stop)
+        return f.state.stationType
+    }
+    const first = open()
+    assert.equal(first.value, 'auto')
+    first.value = 'high-speed'
+    assert.equal(open().value, 'high-speed')
+    assert.equal(open('bob').value, 'auto')
+    assert.equal(open('alice', { ...scope, instanceID: 'other' }).value, 'auto')
+    const otherScheme = open('alice', { ...scope, stationSchemeID: 'other' })
+    assert.equal(otherScheme.value, 'auto')
+    otherScheme.value = 'other'
+    const preview = open('alice', scope, { intent: { name: 'External draft' } })
+    assert.equal(preview.value, 'auto')
+    preview.value = 'other'
+    assert.equal(open().value, 'high-speed')
+    open().value = 'auto'
+    assert.equal(open().value, 'auto')
+    assert.deepEqual([...items.values()], ['other'])
+    assert.equal(open('alice', { ...scope, stationSchemeID: 'other' }).value, 'other')
+})
+
+test('station type scopes generation and saving keeps the previewed defaults and memory revisions', async t => {
+    const filename = './components/ProcessAgentDialog.vue'
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const f = componentFixture(filename, {}, { scope })
+    t.after(f.stop)
+    const memoryUses = [{ id: 'sem.high-speed-station-conventions', revision: 2, kind: 'semantic' }]
+    const scopedUses = [{ id: 'proc.arrival-dwell-departure', revision: 4, kind: 'procedural' }]
+    const defaults = ['Dwell: 2–30 minutes']
+    const complete = { schemaVersion: '1', diagnostics: [], questions: [],
+        intent: { name: 'Process', activities: [], precedences: [], questions: [] },
+        template: { ...f.backend.templates[0], id: 'preview', revision: 0 },
+        feasibility: { status: 'feasible', calculationParameterSetID: 'day', schedule: [], issues: [] } }
+    f.intercept((_method, url, input) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'v',
+            agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day', catalog: f.backend.catalog } })
+        if (url.endsWith('/GenerateDraft')) {
+            if (input.stationType === 'high-speed') return Promise.resolve({ data: { ...complete, memoryUses } })
+            if (input.stationType === 'other') return Promise.resolve({ data: { ...complete, assumptions: defaults, memoryUses: scopedUses } })
+            return Promise.resolve({ data: { schemaVersion: '1', diagnostics: [], questions: ['Which direction?'] } })
+        }
+        if (url.endsWith('/SaveGeneratedDrafts')) return Promise.resolve({ data: { templates: [complete.template] } })
+    })
+    await f.state.loadContext()
+    f.state.description.value = 'A stopping train'
+    await f.state.generate()
+    assert.equal(Object.hasOwn(f.requests.at(-1).config, 'stationType'), false)
+    const select = renderControl(filename, f, node => node.tag === 'el-select' &&
+        node.props.some(prop => prop.name === 'model' && prop.exp?.content === 'stationType'))
+    select().props['onUpdate:modelValue']('high-speed')
+    assert.equal(f.state.result.value, null)
+    await f.state.generate()
+    assert.equal(f.requests.at(-1).config.stationType, 'high-speed')
+    assert.equal(Object.hasOwn(f.requests.at(-1).config, 'answers'), false)
+    const memoryDetail = renderControl(filename, f, node => node.tag === 'details' &&
+        node.props.some(prop => prop.value?.content?.includes('agent-memory')))
+    function renderedText(node) {
+        if (Array.isArray(node)) return node.map(renderedText).join('')
+        return typeof node === 'string' ? node : node?.children ? renderedText(node.children) : ''
+    }
+    assert.match(renderedText(memoryDetail()), /Semantic · sem.high-speed-station-conventions@2/)
+    select().props['onUpdate:modelValue']('other')
+    assert.equal(f.state.result.value, null)
+    assert.equal(f.state.canAdopt.value, false)
+    await f.state.generate()
+    assert.equal(f.requests.at(-1).config.stationType, 'other')
+    assert.equal(Object.hasOwn(f.requests.at(-1).config, 'answers'), false)
+    assert.match(renderedText(memoryDetail()), /Procedural · proc.arrival-dwell-departure@4/)
+    assert.doesNotMatch(renderedText(memoryDetail()), /high-speed/)
+    const displayedDefaults = renderControl(filename, f, node => node.tag === 'section' &&
+        node.props.some(prop => prop.value?.content === 'agent-defaults'))
+    assert.match(renderedText(displayedDefaults()), /Defaults used.*Dwell: 2–30 minutes/)
+    await f.state.adopt()
+    assert.deepEqual(f.state.result.value.memoryUses, scopedUses)
+    assert.deepEqual(f.state.result.value.assumptions, defaults)
+    assert.equal(f.emitted[0][0], 'saved')
+    assert.equal(f.requests.filter(req => req.url.endsWith('/CompileAgentDraft')).length, 0)
+})
+
+test('external intents are previewed and saved without any validation request', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const editor = componentFixture('./components/OperationProcessEditor.vue')
+    t.after(editor.stop)
+    await settle()
+    const intent = { name: 'Through', description: 'Through in three minutes', activities: [], precedences: [], questions: [] }
+    const context = { ...scope, contextVersion: 'snapshot', schemaVersion: '1', calculationParameterSetID: 'day',
+        defaultAgentID: 'deepseek', agents: ['deepseek'], catalog: editor.backend.catalog, layout: { nodes: [], links: [] } }
+    assert.equal(editor.state.previewAgentIntent(intent, { ...context, stationSchemeID: 'elsewhere' }), false)
+    assert.equal(editor.state.previewAgentIntent(intent, context), true)
+    const proposal = editor.state.agentProposal.value
+    intent.name = 'Mutated afterwards'
+    assert.equal(proposal.intent.name, 'Through')
+    assert.equal(editor.state.previewAgentIntent(intent, context), false)
+    assert.equal(editor.state.current.value.id, 'template')
+    const f = componentFixture('./components/ProcessAgentDialog.vue', {}, { scope, proposal })
+    t.after(f.stop)
+    const complete = { schemaVersion: '1', processingMode: 'asGenerated', template: { ...editor.backend.templates[0], id: 'local', revision: 0 },
+        intent: proposal.intent, questions: [], diagnostics: [], feasibility: null }
+    let previewCount = 0
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: context })
+        if (url.endsWith('/SaveGeneratedDrafts')) return Promise.resolve({ data: { templates: [{ ...complete.template, id: 'saved', revision: 1 }] } })
+        if (url.endsWith('/PreviewAgentDraft')) {
+            previewCount++
+            return Promise.resolve({ data: { ...complete, template: { ...complete.template, id: 'preview' + previewCount } } })
+        }
+    })
+    await f.state.loadContext()
+    assert.equal(f.state.result.value.template.id, 'preview1')
+    assert.deepEqual(f.emitted, [])
+    await f.state.adopt()
+    assert.equal(f.emitted[0][0], 'saved')
+    assert.equal(f.emitted[0][1][0].id, 'saved')
+    assert.deepEqual(f.requests.map(item => item.url.split('/').at(-1)), ['AgentContext', 'PreviewAgentDraft', 'SaveGeneratedDrafts'])
+})
+
+test('as-generated tabs keep the original output and save the entire batch in one idempotent request', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const filename = './components/ProcessAgentDialog.vue'
+    const editor = await processDurationFixture(t)
+    const original = editor.state.current.value
+    original.name = 'Local unsaved edit'
+    editor.state.agentVisible.value = true
+    const station = { ...scope, schemaVersion: '1', contextVersion: 'v1', calculationParameterSetID: 'day',
+        agents: ['deepseek'], defaultAgentID: 'deepseek', catalog: editor.backend.catalog, layout: { nodes: [], links: [] } }
+    const template = { ...editor.backend.templates[0], id: 'p1', revision: 0, name: 'Stop' }
+    const first = { schemaVersion: '1', processingMode: 'asGenerated', sourceTexts: ['保定至邯郸停站通过'], processName: 'Stop',
+        template, intent: { name: 'Stop', activities: [], precedences: [], questions: [] }, diagnostics: [], questions: [] }
+    const second = { schemaVersion: '1', processingMode: 'asGenerated', processName: 'Missing duration', diagnostics: [], questions: [],
+        intent: { name: 'Missing duration', activities: [{ key: 'a', minDuration: null, routeIDs: ['unmatched'] }], precedences: [], questions: [] } }
+    const rawOutput = 'Remaining output: {"name":'
+    const f = componentFixture(filename, {}, { scope })
+    t.after(f.stop)
+    let stream
+    const save = defer()
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: station })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ headers: { 'content-type': 'application/x-ndjson' },
+            data: new ReadableStream({ start(controller) { stream = controller } }) })
+        if (url === '/OperationProcess/CheckFeasibility') return Promise.resolve({ data: {
+            status: 'unknown', summary: 'Missing parameters', issues: [], schedule: [],
+        } })
+        if (url.endsWith('/SaveGeneratedDrafts')) return save.promise
+        assert.fail('Unexpected request ' + url)
+    })
+    await f.state.loadContext()
+    f.state.description.value = 'Generate these processes'
+    const running = f.state.generate()
+    async function send(frame) {
+        stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n'))
+        await settle()
+    }
+    for (const [index, draft] of [first, second].entries()) {
+        await send({ type: 'progress', progress: { stage: 'preview', itemIndex: index + 1, draft } })
+        assert.equal(f.state.draftTabs.value.length, index + 1)
+        assert.equal(f.state.asGenerated.value, true)
+        assert.equal(f.state.canAdopt.value, false)
+    }
+    assert.equal(f.requests.some(req => req.url.endsWith('/CheckFeasibility')), false)
+    await send({ type: 'result', result: { schemaVersion: '1', processingMode: 'asGenerated', drafts: [first, second],
+        diagnostics: [], generationAttempts: 1, agentID: 'deepseek', rawOutput } })
+    await running
+    await settle()
+    assert.deepEqual(f.requests.filter(req => req.url.endsWith('/CheckFeasibility')).map(req => req.config), [
+        { template, calculationParameterSetID: 'day' },
+    ])
+    f.state.switchReviewTab('proposal-3')
+    assert.equal(f.state.originalOutput.value, rawOutput)
+    assert.equal(f.state.canAdopt.value, true)
+    const pending = f.state.adopt()
+    await f.state.adopt()
+    const attempts = f.requests.filter(req => req.url.endsWith('/SaveGeneratedDrafts'))
+    assert.equal(attempts.length, 1)
+    const payload = attempts[0].config
+    assert.deepEqual(payload.drafts.map(x => x.processName), ['Stop', 'Missing duration', 'Model output'])
+    assert.equal(payload.drafts[1].intent.activities[0].minDuration, null)
+    assert.deepEqual(payload.drafts[0].sourceTexts, first.sourceTexts)
+    assert.ok(payload.drafts.every(draft => !Object.hasOwn(draft, 'batchCheck')))
+    assert.equal(payload.drafts[2].rawOutput, rawOutput)
+    assert.match(payload.requestId, /^[a-f0-9-]{36}$/i)
+    save.reject(new Error('Connection lost'))
+    await pending
+    assert.equal(f.state.batch.value.drafts.length, 3)
+    assert.equal(f.state.canAdopt.value, true)
+    const retained = f.state.batch.value
+    const reopened = componentFixture(filename, {}, { scope, pendingBatch: retained })
+    t.after(reopened.stop)
+    const items = payload.drafts.map((draft, i) => ({ ...template, id: 'saved-' + i, revision: 1,
+        name: draft.processName, generatedDraft: { intent: draft.intent, rawOutput: draft.rawOutput } }))
+    reopened.intercept((_method, url, input) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...station, contextVersion: 'new' } })
+        if (url.endsWith('/SaveGeneratedDrafts')) {
+            assert.deepEqual(input, payload)
+            return Promise.resolve({ data: { templates: items } })
+        }
+        assert.fail('Unexpected request ' + url)
+    })
+    await reopened.state.loadContext(undefined, retained)
+    assert.deepEqual(reopened.state.batch.value.drafts[0].batchCheck, retained.drafts[0].batchCheck)
+    await reopened.state.adopt()
+    const result = reopened.emitted.at(-1)
+    assert.equal(result[0], 'saved')
+    editor.state.openSavedAgentDrafts(...result.slice(1))
+    await settle()
+    assert.equal(editor.state.current.value.id, 'saved-2')
+    assert.equal(editor.state.generatedOutput.value, rawOutput)
+    assert.equal(editor.state.viewingSavedGeneration.value, true)
+    assert.equal(editor.state.dirty.value, false)
+    assert.equal(editor.state.pendingAgentBatch.value, null)
+    assert.equal(editor.state.templates.value.filter(row => row.id.startsWith('saved-')).length, 3)
+    assert.equal(editor.state.templates.value.find(row => row.id === original.id).name, 'Local unsaved edit')
+    assert.deepEqual(f.requests.map(req => req.url.split('/').at(-1)), [
+        'AgentContext', 'GenerateDraft', 'CheckFeasibility', 'SaveGeneratedDrafts',
+    ])
+    assert.deepEqual(reopened.requests.map(req => req.url.split('/').at(-1)), ['AgentContext', 'SaveGeneratedDrafts'])
+    assert.equal(editor.requests.some(req => /CompileAgentDraft|CheckFeasibility|CreateTemplate/.test(req.url)), false)
+})
+
+test('generated processes use the selected parameter set for one sequential feasibility check per template, continuing after errors', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const filename = './components/ProcessAgentDialog.vue'
+    const editor = await processDurationFixture(t)
+    const f = componentFixture(filename, {}, { scope })
+    t.after(f.stop)
+    const drafts = ['Conflict', 'Request error', 'Missing parameters', 'Incomplete', 'Feasible'].map((name, index) => ({
+        schemaVersion: '1', processingMode: 'asGenerated', processName: name, questions: [], diagnostics: [],
+        template: { ...editor.backend.templates[0], id: 'p' + index, revision: 0, name },
+    }))
+    const rawOutput = '{"unfinished":'
+    const pending = drafts.map(() => defer())
+    const checks = () => f.requests.filter(req => req.url === '/OperationProcess/CheckFeasibility')
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'snapshot',
+            calculationParameterSetID: 'alternate', agents: ['deepseek'], defaultAgentID: 'deepseek', catalog: editor.backend.catalog } })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ data: {
+            schemaVersion: '1', processingMode: 'asGenerated', drafts, rawOutput, diagnostics: [], agentID: 'deepseek', generationAttempts: 1,
+        } })
+        if (url === '/OperationProcess/CheckFeasibility') return pending[checks().length - 1].promise
+        assert.fail('Unexpected request ' + url)
+    })
+    await f.state.loadContext('alternate')
+    f.state.description.value = 'Generate five processes'
+    const generation = f.state.generate()
+    await settle()
+    const issue = { category: 'resource', severity: 'error', message: 'Release clearance overlaps', activityIDs: ['activity'], eventIDs: [], routeIDs: ['r2'], cellIDs: [] }
+    const receipt = { calculationParameterSetID: 'alternate', calculationParameterSetName: 'Alternative', elapsedMilliseconds: 3, checkedCombinations: 1 }
+    const responses = [
+        { ...receipt, status: 'infeasible', summary: 'Resource conflict', issues: [issue], schedule: [] },
+        new Error('Feasibility service unavailable'),
+        { ...receipt, status: 'unknown', summary: 'Missing minimum duration', issues: [], schedule: [] },
+        { ...receipt, status: 'invalid', summary: 'Missing activity reference', issues: [], schedule: [] },
+        { ...receipt, status: 'feasible', summary: 'Found a schedule', issues: [], schedule: [
+            { activityID: 'activity', name: 'Arrival', routeID: 'r1', routeName: 'Route 1', startSeconds: 0, endSeconds: 60 },
+        ] },
+    ]
+    const progress = renderControl(filename, f, node => node.tag === 'p' && node.loc.source.includes('class="agent-check-progress"'))
+    const selectedCheck = renderControl(filename, f, node => node.tag === 'section' &&
+        node.props.some(prop => prop.name === 'class' && prop.value?.content === 'agent-check'))
+    const tabs = renderControl(filename, f, node => node.tag === 'el-tab-pane' && node.loc.source.includes('v-for="tab in draftTabs"'))
+    for (const [index, response] of responses.entries()) {
+        assert.equal(checks().length, index + 1)
+        assert.equal(progress().props.role, 'status')
+        assert.match(progress().children, new RegExp(index + '/6 items processed'))
+        assert.match(tabs().children[index].props.label, /Checking$/)
+        assert.equal(checks()[index].method, 'post')
+        assert.deepEqual(checks()[index].config, { template: drafts[index].template, calculationParameterSetID: 'alternate' })
+        if (response instanceof Error) pending[index].reject(response)
+        else pending[index].resolve({ data: response })
+        await settle()
+        const recorded = f.state.batch.value.drafts[index].batchCheck
+        if (response instanceof Error) assert.equal(recorded.state, 'error')
+        else {
+            assert.equal(recorded.state, 'complete')
+            assert.deepEqual(recorded.result, response)
+        }
+    }
+    await generation
+    assert.equal(checks().length, drafts.length)
+    assert.equal(f.state.canAdopt.value, true)
+    assert.match(progress().children, /6\/6 items processed/)
+    assert.deepEqual(tabs().children.map(tab => tab.props.label), [
+        'Conflict · Infeasible', 'Request error · Check error', 'Missing parameters · Unverified', 'Incomplete · Template needs completion',
+        'Feasible · Feasible', 'Model output · Unable to check',
+    ])
+    assert.deepEqual(f.state.batch.value.drafts.map(draft => draft.template), [...drafts.map(draft => draft.template), undefined])
+    assert.equal(f.state.batch.value.drafts.at(-1).rawOutput, rawOutput)
+    for (const [index, response] of responses.entries()) {
+        f.state.switchReviewTab(f.state.draftTabName(index))
+        const control = selectedCheck().children.find(child => child.props?.title)
+        if (response instanceof Error) {
+            assert.equal(control.props.description, response.message)
+            assert.equal(control.props.type, 'warning')
+        } else {
+            assert.equal(control.type.name, 'ProcessFeasibilityReport')
+            assert.deepEqual(control.props.result, response)
+        }
+    }
+    f.state.switchReviewTab(f.state.draftTabName(drafts.length))
+    assert.equal(f.state.result.value.batchCheck.state, 'unavailable')
+    assert.equal(selectedCheck().children.find(child => child.props?.title).props.type, 'warning')
+    assert.deepEqual(f.requests.map(req => req.url.split('/').at(-1)), [
+        'AgentContext', 'GenerateDraft', ...drafts.map(() => 'CheckFeasibility'),
+    ])
+})
+
+test('a disconnected generation keeps every completed as-generated preview available to save', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const f = componentFixture('./components/ProcessAgentDialog.vue', {}, { scope })
+    t.after(f.stop)
+    let stream
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'v1',
+            agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day' } })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ headers: { 'content-type': 'application/x-ndjson' },
+            data: new ReadableStream({ start(controller) { stream = controller } }) })
+    })
+    await f.state.loadContext()
+    f.state.description.value = '停站和立即折返'
+    const running = f.state.generate()
+    const drafts = ['停站', '立即折返'].map(name => ({ schemaVersion: '1', processingMode: 'asGenerated',
+        processName: name, template: { ...f.backend.templates[0], name }, intent: { name }, questions: [], diagnostics: [] }))
+    for (const [index, draft] of drafts.entries()) {
+        const frame = { type: 'progress', progress: { stage: 'preview', itemIndex: index + 1, draft } }
+        stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n'))
+    }
+    stream.close()
+    await running
+    assert.deepEqual(f.state.batch.value.drafts, drafts)
+    assert.equal(f.state.canAdopt.value, true)
+    assert.match(f.state.error.value, /save the drafts already received/)
+    assert.equal(f.requests.some(req => req.url.endsWith('/CheckFeasibility')), false)
+})
+
+test('closing the agent during a check preserves the running batch on reopen and leaving its station cancels the queue', async t => {
+    const filename = './components/ProcessAgentDialog.vue'
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const station = { ...scope, schemaVersion: '1', contextVersion: 'snapshot', calculationParameterSetID: 'day',
+        agents: ['deepseek'], defaultAgentID: 'deepseek' }
+    const life = new AbortController()
+    const f = componentFixture(filename, {}, { scope, batchCheckSignal: life.signal })
+    const drafts = ['First', 'Second', 'Third'].map(name => ({ schemaVersion: '1', processingMode: 'asGenerated',
+        processName: name, template: { ...f.backend.templates[0], id: name, name }, diagnostics: [], questions: [] }))
+    const requests = []
+    f.intercept((_method, url, _input, options) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: station })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ data: { schemaVersion: '1', drafts, diagnostics: [] } })
+        if (url.endsWith('/CheckFeasibility')) {
+            const check = defer()
+            requests.push({ ...check, signal: options.signal })
+            return check.promise
+        }
+    })
+    await f.state.loadContext()
+    f.state.description.value = 'Three processes'
+    const generation = f.state.generate()
+    await settle()
+    assert.equal(requests.length, 1)
+    const retained = f.state.batch.value
+    f.state.close()
+    f.stop()
+    assert.equal(requests[0].signal.aborted, false)
+    const reopened = componentFixture(filename, {}, { scope, pendingBatch: retained, batchCheckSignal: life.signal })
+    t.after(reopened.stop)
+    reopened.intercept((_method, url) => {
+        assert.ok(url.endsWith('/AgentContext'), 'Reviewing the retained batch must not make new generation or feasibility requests')
+        return Promise.resolve({ data: station })
+    })
+    await reopened.state.loadContext(undefined, retained)
+    assert.equal(reopened.state.result.value.batchCheck.state, 'running')
+    requests[0].resolve({ data: { status: 'feasible', summary: 'First complete', issues: [], schedule: [] } })
+    await settle()
+    assert.equal(reopened.state.result.value.batchCheck.result.summary, 'First complete')
+    assert.equal(requests.length, 2)
+    life.abort()
+    assert.equal(requests[1].signal.aborted, true)
+    requests[1].reject(new Error('Canceled'))
+    await generation
+    await settle()
+    assert.equal(requests.length, 2)
+})
+
+test('a batch without a parameter set reports unavailable, while a single generated process keeps its original preview', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    for (const { count, parameterSetID } of [{ count: 2, parameterSetID: '' }, { count: 1, parameterSetID: 'day' }]) {
+        const f = componentFixture('./components/ProcessAgentDialog.vue', {}, { scope })
+        t.after(f.stop)
+        const drafts = Array.from({ length: count }, (_, index) => ({
+            schemaVersion: '1', processingMode: 'asGenerated', template: { ...f.backend.templates[0], id: 't' + index },
+            processName: 'Draft ' + index, diagnostics: [], questions: [],
+        }))
+        f.intercept((_method, url) => {
+            if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'snapshot',
+                agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: parameterSetID } })
+            if (url.endsWith('/GenerateDraft')) return Promise.resolve({ data: { schemaVersion: '1', processingMode: 'asGenerated', drafts, diagnostics: [] } })
+            assert.fail('Unexpected request ' + url)
+        })
+        await f.state.loadContext()
+        f.state.description.value = 'Generate processes'
+        await f.state.generate()
+        await settle()
+        if (count === 1) assert.equal(f.state.result.value.batchCheck, undefined)
+        else assert.deepEqual(f.state.batch.value.drafts.map(draft => draft.batchCheck.state), ['unavailable', 'unavailable'])
+        assert.equal(f.state.canAdopt.value, true)
+        assert.deepEqual(f.requests.map(req => req.url.split('/').at(-1)), ['AgentContext', 'GenerateDraft'])
+    }
+})
+
+test('older receipts save every generated item and the diagnostic-only item together, including after reopening', async t => {
+    const editor = await processDurationFixture(t)
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const context = { ...scope, schemaVersion: '1', contextVersion: 'version', calculationParameterSetID: 'day',
+        agents: ['deepseek'], defaultAgentID: 'deepseek', catalog: editor.backend.catalog }
+    const source = editor.state.current.value
+    source.name = 'Original unsaved edit'
+    const drafts = ['Stop', 'Pass', 'Unavailable'].map(name => ({
+        schemaVersion: '1', processName: name, sourceTexts: [name],
+        generationAttempts: name === 'Pass' ? 3 : 2,
+        intent: { name, activities: [], precedences: [], questions: [] }, questions: [],
+        template: { ...editor.backend.templates[0], id: 'preview-' + name, revision: 0, name },
+        diagnostics: [], feasibility: { status: 'feasible', calculationParameterSetID: 'day' },
+    }))
+    drafts[2] = { ...drafts[2], template: null, intent: null, diagnostics: ['No compatible route'] }
+    const description = 'Generate Stop and Pass and Unavailable separately.'
+    const filename = './components/ProcessAgentDialog.vue'
+    function open(pendingBatch, version = 'version') {
+        const f = componentFixture(filename, {}, { scope, pendingBatch })
+        t.after(f.stop)
+        f.intercept((_method, url, input) => {
+            if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...context, contextVersion: version } })
+            if (url.endsWith('/GenerateDraft')) {
+                assert.equal(input.allowMultiple, true)
+                assert.equal(input.description, description)
+                return Promise.resolve({ data: { schemaVersion: '1', drafts, diagnostics: [], agentID: 'deepseek', generationAttempts: 3 } })
+            }
+            if (url.endsWith('/SaveGeneratedDrafts')) return Promise.resolve({ data: { templates: input.drafts.map((draft, i) =>
+                ({ ...editor.backend.templates[0], id: 'saved' + i, name: draft.processName, revision: 1 })) } })
+        })
+        return f
+    }
+    const first = open(null)
+    await first.state.loadContext()
+    first.state.description.value = description
+    await first.state.generate()
+    assert.equal(first.requests.filter(req => req.url.endsWith('/GenerateDraft')).length, 1)
+    assert.deepEqual(first.state.batch.value.drafts.map(draft => draft.processName), ['Stop', 'Pass', 'Unavailable'])
+    const expectedCounts = { batchRetries: 1, draftRepairs: [{ itemIndex: 2, processName: 'Pass', count: 1 }] }
+    assert.deepEqual(first.state.legacyRetryCounts.value, expectedCounts)
+    const selector = renderControl(filename, first, node => node.tag === 'el-tabs' && node.loc.source.includes('@update:model-value="switchReviewTab"'))
+    selector().props['onUpdate:modelValue']('proposal-3')
+    assert.equal(first.state.canAdopt.value, true)
+    assert.deepEqual(first.state.result.value.diagnostics, ['No compatible route'])
+    const retained = { ...first.state.batch.value, saveRequestID: undefined }
+    first.state.close()
+    const reopened = open(retained, 'changed')
+    await reopened.state.loadContext(undefined, retained)
+    reopened.state.selectDraft(1)
+    assert.equal(reopened.state.canAdopt.value, true)
+    await reopened.state.adopt()
+    const req = reopened.requests.at(-1)
+    assert.match(req.url, /SaveGeneratedDrafts$/)
+    assert.deepEqual(req.config.drafts.map(d => d.processName), ['Stop', 'Pass', 'Unavailable'])
+    assert.equal(JSON.parse(req.config.drafts[2].rawOutput).diagnostics[0], 'No compatible route')
+    assert.equal(reopened.requests.some(r => /CompileAgentDraft|GenerateDraft$/.test(r.url)), false)
+    editor.state.agentVisible.value = true
+    editor.state.openSavedAgentDrafts(...reopened.emitted.at(-1).slice(1))
+    assert.equal(editor.state.current.value.name, 'Pass')
+    assert.equal(editor.state.templates.value.find(item => item.id === source.id).name, 'Original unsaved edit')
+    assert.equal(editor.state.pendingAgentBatch.value, null)
+    editor.props.stationSchemeID = 'other'
+    editor.state.agentVisible.value = true
+    editor.state.rememberAgentBatch(retained)
+    assert.equal(editor.state.pendingAgentBatch.value, null)
+})
+
+test('closing the generator while the provider runs drops the late response', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const f = componentFixture('./components/ProcessAgentDialog.vue', {}, { scope })
+    t.after(f.stop)
+    const generation = defer()
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1',
+            contextVersion: 'snapshot', agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: '',
+            catalog: f.backend.catalog, layout: { nodes: [], links: [] } } })
+        if (url.endsWith('/GenerateDraft')) return generation.promise
+    })
+    await f.state.loadContext()
+    f.state.description.value = 'Generate'
+    const pending = f.state.generate()
+    f.state.close()
+    generation.resolve({ data: { schemaVersion: '1', questions: [], diagnostics: [], intent: null } })
+    await pending
+    assert.equal(f.state.result.value, null)
+    assert.deepEqual(f.emitted, [['close']])
+})
+
+test('the generator displays streamed progress before completion and cancels without losing reviewed drafts', async t => {
+    const filename = './components/ProcessAgentDialog.vue'
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const previous = { schemaVersion: '1', processName: 'Existing', diagnostics: [], questions: [] }
+    const retained = { ...scope, description: 'Stop and turn back', agentID: 'deepseek', stationType: 'auto',
+        contextVersion: 'v1', calculationParameterSetID: 'day', drafts: [previous], selectedIndex: 0, diagnostics: [] }
+    const f = componentFixture(filename, {}, { scope, pendingBatch: retained })
+    t.after(f.stop)
+    let stream, signal
+    f.intercept((_method, url, _input, options) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'v1',
+            agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day' } })
+        if (url.endsWith('/GenerateDraft')) {
+            signal = options.signal
+            return Promise.resolve({ headers: { 'content-type': 'application/x-ndjson' },
+                data: new ReadableStream({ start(controller) { stream = controller } }) })
+        }
+    })
+    const send = async frame => {
+        stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n'))
+        await settle()
+    }
+    let now = 0, tick
+    t.mock.method(performance, 'now', () => now)
+    t.mock.method(globalThis, 'setInterval', callback => { tick = callback; return 9 })
+    const clearTimer = t.mock.method(globalThis, 'clearInterval', () => {})
+    await f.state.loadContext(undefined, retained)
+    const first = f.state.generate()
+    await send({ type: 'progress', progress: { stage: 'request', attempt: 1 } })
+    assert.match(f.state.progressLabel.value, /Waiting for DeepSeek/)
+    const batchRetry = { requestNumber: 2, scope: 'batch', reasons: ['Missing a process'] }
+    await send({ type: 'progress', progress: { stage: 'repair', attempt: 2, retry: batchRetry } })
+    assert.match(f.state.progressLabel.value, /batch retry/i)
+    assert.match(f.state.retryLabel(batchRetry), /Model request 2.*entire batch/)
+    now = 3200
+    tick()
+    assert.equal(f.state.elapsedSeconds.value, 3)
+    await send({ type: 'progress', progress: { stage: 'output', outputChars: 0 } })
+    assert.match(f.state.progressLabel.value, /Waiting for the draft text/)
+    const snippet = '{"name":"<接车>","minDuration":3}'
+    await send({ type: 'progress', progress: { stage: 'output', outputChars: 350, outputPreview: snippet } })
+    await send({ type: 'progress', progress: { stage: 'waiting' } })
+    assert.match(f.state.progressLabel.value, /Receiving the revised draft from DeepSeek/)
+    assert.equal(f.state.progress.value.outputChars, 350)
+    assert.equal(f.state.progress.value.attempt, 2)
+    const preview = renderControl(filename, f, node => node.tag === 'pre' && node.loc.source.includes('outputPreview'))
+    assert.equal(preview().children, snippet)
+    await send({ type: 'progress', progress: { stage: 'validation', itemIndex: 2, itemCount: 2, processName: 'Turnaround' } })
+    assert.match(f.state.progressItem.value, /Draft 2 of 2.*Turnaround/)
+    assert.match(f.state.progressLabel.value, /time, space and resource occupancy in SwitchYard/)
+    assert.equal(f.state.modelActive.value, false)
+    assert.equal(f.state.progress.value.outputPreview, undefined)
+    assert.equal(f.state.progress.value.outputChars, undefined)
+    assert.equal(f.state.progress.value.requestNumber, undefined)
+    assert.equal(f.state.draftProgressLabel(1), f.state.progressLabel.value)
+    assert.match(f.state.draftProgressLabel(0), /Awaiting validation/)
+    assert.equal(f.state.draftTabLabel({ index: 0, accepted: false, draft: { ...previous, feasibility: { status: 'feasible' } } }), previous.processName)
+    for (const [feasibilityStatus, label] of [
+        ['feasible', /found a feasible schedule/],
+        ['unknown', /could not determine feasibility/],
+        ['infeasible', /found no feasible schedule/],
+        ['invalid', /needs completion/],
+    ]) {
+        await send({ type: 'progress', progress: { stage: 'validated', feasibilityStatus } })
+        assert.match(f.state.progressLabel.value, label)
+    }
+    await send({ type: 'progress', progress: { stage: 'validated', accepted: false } })
+    assert.match(f.state.progressLabel.value, /needs completion/)
+    const draftRetry = { requestNumber: 3, scope: 'draft', itemIndex: 2, processName: 'Turnaround', reasons: ['Route does not return to the same end'] }
+    await send({ type: 'progress', progress: { stage: 'repair', attempt: 3, retry: draftRetry } })
+    assert.match(f.state.progressLabel.value, /revision/)
+    assert.match(f.state.progressItem.value, /Draft 2.*Turnaround/)
+    assert.match(f.state.draftProgressLabel(1), /is revising this draft/)
+    assert.match(f.state.retryLabel(draftRetry), /Model request 3.*Revise draft 2.*Turnaround/)
+    assert.deepEqual(f.state.latestRetries.value, [draftRetry, batchRetry])
+    assert.equal(f.state.progress.value.outputChars, undefined)
+    assert.equal(f.state.progress.value.outputPreview, undefined)
+    const cancel = renderControl(filename, f, node => node.tag === 'el-button' && node.loc.source.includes('@click="cancelGeneration"'))
+    cancel().props.onClick()
+    assert.equal(signal.aborted, true)
+    assert.equal(f.state.canGenerate.value, true)
+    assert.equal(f.state.generationCancelled.value, true)
+    assert.equal(f.state.result.value.processName, 'Existing')
+    assert.equal(clearTimer.mock.callCount(), 1)
+    assert.ok(!f.emitted.some(event => event[0] === 'close'))
+    // A provider that races cancellation must not replace a newer attempt.
+    const oldStream = stream
+    const second = f.state.generate()
+    await send({ type: 'progress', progress: { stage: 'request', attempt: 1 } })
+    assert.equal(f.state.elapsedSeconds.value, 0)
+    assert.deepEqual(f.state.retryHistory.value, [])
+    assert.equal(f.state.generationCancelled.value, false)
+    assert.equal(f.state.progressItem.value, '')
+    try { oldStream.close() } catch { /* The reader may already have cancelled the first stream. */ }
+    await first
+    assert.equal(f.state.generating.value, true)
+    stream.close()
+    await second
+    assert.equal(f.state.generating.value, false)
+    assert.match(f.state.error.value, /progress connection was interrupted/i)
+    assert.equal(f.state.result.value.processName, 'Existing')
+    assert.equal(clearTimer.mock.callCount(), 2)
+})
+
+test('batch retry reasons remain visible after an empty result and survive review of successful drafts', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const filename = './components/ProcessAgentDialog.vue'
+    const retry = { requestNumber: 2, scope: 'batch', reasons: ['Expected ten processes'] }
+    const batch = { schemaVersion: '1', generationAttempts: 2, drafts: [], diagnostics: ['Incomplete batch'], retryHistory: [retry] }
+    function open(pendingBatch) {
+        const f = componentFixture(filename, {}, { scope, pendingBatch })
+        t.after(f.stop)
+        f.intercept((_method, url) => {
+            if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'v1',
+                agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day' } })
+            if (url.endsWith('/GenerateDraft')) return Promise.resolve({ data: batch })
+        })
+        return f
+    }
+    const first = open()
+    await first.state.loadContext()
+    first.state.description.value = 'Generate ten processes'
+    await first.state.generate()
+    assert.equal(first.state.result.value, null)
+    assert.equal(first.state.requestCount.value, 2)
+    assert.match(first.state.error.value, /Incomplete batch/)
+    function readRendered(node) {
+        if (Array.isArray(node)) return node.map(readRendered).join('')
+        return typeof node === 'string' ? node : node?.children ? readRendered(node.children) : ''
+    }
+    const section = renderControl(filename, first, node => node.tag === 'section' &&
+        node.props.some(prop => prop.value?.content === 'agent-retries'))
+    assert.match(readRendered(section()), /Model request 2.*Retry entire batch.*Expected ten processes/s)
+
+    batch.drafts = ['Stop', 'Pass'].map(processName => ({ schemaVersion: '1', processName, diagnostics: [], questions: [] }))
+    batch.diagnostics = []
+    await first.state.generate()
+    const retained = first.state.batch.value
+    const reopened = open(retained)
+    await reopened.state.loadContext(undefined, retained)
+    assert.deepEqual(reopened.state.retryHistory.value, [retry])
+    assert.deepEqual(reopened.state.latestRetries.value[0].reasons, ['Expected ten processes'])
+
+    delete batch.retryHistory
+    await first.state.generate()
+    assert.equal(first.state.legacyRetryCounts.value, undefined)
+    assert.match(readRendered(section()), /2 requests.*no reason details/s)
+    batch.generationAttempts = 1
+    await first.state.generate()
+    assert.doesNotMatch(readRendered(section()), /Retries in this generation/)
+})
+
+test('the open dialog preserves complete reasoning deltas by model request, apart from draft output and retained drafts', async t => {
+    const filename = './components/ProcessAgentDialog.vue'
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const f = componentFixture(filename, {}, { scope })
+    t.after(f.stop)
+    let stream
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'v',
+            agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day' } })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ headers: { 'content-type': 'application/x-ndjson' },
+            data: new ReadableStream({ start(controller) { stream = controller } }) })
+    })
+    const send = async frame => { stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n')); await settle() }
+    const step = progress => send({ type: 'progress', progress })
+    function renderedText(node) {
+        if (Array.isArray(node)) return node.map(renderedText).join('')
+        return typeof node === 'string' ? node : node?.children ? renderedText(node.children) : ''
+    }
+    const details = renderControl(filename, f, node => node.tag === 'details' && node.loc.source.includes('class="agent-reasoning"'))
+    const long = '甲\n乙 '.repeat(2700)
+    await f.state.loadContext()
+    f.state.description.value = 'Generate batch'
+    const first = f.state.generate()
+    await step({ stage: 'request', requestNumber: 1 })
+    assert.match(renderedText(details()), /Waiting for reasoning text/)
+    await step({ stage: 'reasoning', requestNumber: 1, reasoningDelta: '  begin\n' })
+    await step({ stage: 'reasoning', requestNumber: 1, reasoningDelta: long })
+    await step({ stage: 'reasoning', requestNumber: 1, reasoningDelta: '<script>尾</script>  ' })
+    await step({ stage: 'output', requestNumber: 1, outputChars: 80, outputPreview: 'draft output' })
+    const stop = { itemIndex: 1, itemCount: 2, processName: '保定至邯郸停站通过' }
+    await step({ stage: 'review', ...stop })
+    assert.match(f.state.progressLabel.value, /Checking the draft against its source/)
+    assert.match(f.state.progressItem.value, /Draft 1 of 2.*保定至邯郸停站通过/)
+    assert.match(renderedText(details()), /Request history/)
+    assert.equal(details().props.open, false)
+    assert.equal(f.state.progress.value.outputPreview, undefined)
+    await step({ stage: 'validation', ...stop })
+    assert.match(f.state.progressLabel.value, /Checking time, space and resource occupancy in SwitchYard/)
+    assert.equal(f.state.reasoningLog.value.length, 1)
+    assert.equal(f.state.progress.value.requestNumber, undefined)
+    await step({ stage: 'repair', requestNumber: 2, attempt: 2, retry: { requestNumber: 2, scope: 'batch', reasons: ['Count'] } })
+    await step({ stage: 'reasoning', requestNumber: 2, reasoningDelta: 'batch retry' })
+    assert.equal(f.state.progressItem.value, '')
+    assert.equal(details().props.open, true)
+    await step({ stage: 'repair', requestNumber: 3, attempt: 3, itemIndex: 2, processName: 'Turnaround',
+        retry: { requestNumber: 3, scope: 'draft', itemIndex: 2, reasons: ['Route'] } })
+    await step({ stage: 'reasoning', requestNumber: 3, reasoningDelta: 'draft revision' })
+    assert.match(f.state.progressLabel.value, /preparing a draft revision/)
+    assert.match(f.state.progressItem.value, /Draft 2.*Turnaround/)
+    assert.equal(f.state.reasoningLog.value[0].text, '  begin\n' + long + '<script>尾</script>  ')
+    assert.match(renderedText(details()), /Model request 2.*batch retry.*Model request 3.*Draft 2.*Turnaround.*draft revision/s)
+    assert.doesNotMatch(renderedText(details()), /draft output/)
+    f.state.cancelGeneration()
+    await first
+    assert.equal(f.state.reasoningLog.value.length, 3)
+    assert.match(renderedText(details()), /Request history/)
+    const second = f.state.generate()
+    assert.equal(f.state.reasoningLog.value.length, 0)
+    await step({ stage: 'request', requestNumber: 1 })
+    await send({ type: 'result', result: { schemaVersion: '1', generationAttempts: 1, drafts: ['Stop', 'Pass'].map(processName =>
+        ({ processName, diagnostics: [], questions: [], schemaVersion: '1' })), diagnostics: [] } })
+    await second
+    assert.match(renderedText(details()), /No reasoning text received/)
+    assert.ok(!JSON.stringify(f.state.batch.value).includes('reasoning'))
+    const third = f.state.generate()
+    await step({ stage: 'request' })
+    await step({ stage: 'reasoning', reasoningDelta: 'complete' })
+    await step({ stage: 'reasoning', reasoningDelta: ' reasoning text' })
+    await step({ stage: 'validation', itemIndex: 1 })
+    assert.equal(f.state.reasoningLog.value.length, 1)
+    assert.match(renderedText(details()), /Request history/)
+    await send({ type: 'result', result: { schemaVersion: '1', generationAttempts: 1, drafts: [], diagnostics: ['Incomplete batch'] } })
+    await third
+    assert.match(renderedText(details()), /complete reasoning text/)
+    f.state.stationType.value = 'other'
+    assert.equal(f.state.showReasoning.value, false)
+    assert.equal(f.state.reasoningLog.value.length, 0)
+})
+
+test('draft tabs stream before a batch finishes, keep siblings during repair, and restore reviewed drafts after cancellation or disconnect', async t => {
+    const filename = './components/ProcessAgentDialog.vue'
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const f = componentFixture(filename, {}, { scope })
+    t.after(f.stop)
+    let stream
+    f.intercept((_method, url) => {
+        if (url.endsWith('/AgentContext')) return Promise.resolve({ data: { ...scope, schemaVersion: '1', contextVersion: 'v',
+            agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day' } })
+        if (url.endsWith('/GenerateDraft')) return Promise.resolve({ headers: { 'content-type': 'application/x-ndjson' },
+            data: new ReadableStream({ start(controller) { stream = controller } }) })
+    })
+    const send = async frame => { stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n')); await settle() }
+    const draft = name => ({ schemaVersion: '1', processName: name, diagnostics: [], questions: [],
+        intent: { name, activities: [], precedences: [], questions: [] },
+        template: { ...f.backend.templates[0], id: name, name, revision: 0 },
+        feasibility: { status: 'feasible', calculationParameterSetID: 'day' } })
+    const preview = (itemIndex, name, accepted) => send({ type: 'progress', progress: {
+        stage: 'preview', itemIndex, draft: accepted === false
+            ? { ...draft(name), template: null, feasibility: null, diagnostics: ['Missing activity source.'] }
+            : draft(name), accepted: accepted === true ? true : undefined } })
+    const names = () => f.state.draftTabs.value.map(tab => tab.draft.processName)
+    const panes = renderControl(filename, f, node => node.tag === 'el-tab-pane' && node.loc.source.includes('v-for="tab in draftTabs"'))
+    const tabControl = renderControl(filename, f, node => node.tag === 'el-tabs' && node.loc.source.includes('switchReviewTab'))
+
+    await f.state.loadContext()
+    f.state.description.value = 'Two independent processes'
+    const first = f.state.generate()
+    await preview(1, 'A first attempt')
+    assert.equal(f.state.generating.value, true)
+    assert.deepEqual(names(), ['A first attempt'])
+    assert.deepEqual(panes().children.map(vnode => vnode.props.label), ['A first attempt'])
+    assert.equal(f.state.result.value.processName, 'A first attempt')
+    assert.equal(f.state.activeTab.value, 'proposal')
+    assert.equal(f.state.canAdopt.value, false)
+    await preview(2, 'B first attempt', false)
+    assert.deepEqual(panes().children.map(vnode => vnode.props.label), ['A first attempt', 'B first attempt · Needs completion'])
+    tabControl().props['onUpdate:modelValue']('proposal-2')
+    assert.equal(f.state.result.value.processName, 'B first attempt')
+    assert.deepEqual(f.state.result.value.diagnostics, ['Missing activity source.'])
+    assert.equal(f.state.activeTab.value, 'proposal-2')
+    assert.equal(f.state.batch.value, null)
+
+    await send({ type: 'progress', progress: { stage: 'repair', retry: { requestNumber: 2, scope: 'batch', reasons: ['Wrong count'] } } })
+    assert.deepEqual(names(), [])
+    assert.equal(f.state.result.value, null)
+    await preview(1, 'A')
+    await preview(2, 'B')
+    f.state.switchReviewTab('proposal-2')
+    await send({ type: 'progress', progress: { stage: 'repair', itemIndex: 1,
+        retry: { requestNumber: 3, scope: 'draft', itemIndex: 1, reasons: ['Wrong route'] } } })
+    assert.ok(names().includes('B'))
+    assert.equal(f.state.result.value.processName, 'B')
+    await preview(1, 'A repaired', true)
+    assert.deepEqual(names(), ['A repaired', 'B'])
+    assert.equal(f.state.result.value.processName, 'B')
+    await preview(2, 'B', true)
+    assert.equal(f.state.canAdopt.value, false)
+    await send({ type: 'result', result: { schemaVersion: '1', agentID: 'deepseek', generationAttempts: 3,
+        drafts: [draft('A repaired'), draft('B')], diagnostics: [] } })
+    await first
+    assert.equal(f.state.batch.value.selectedIndex, 1)
+    assert.equal(f.state.activeTab.value, 'proposal-2')
+    assert.equal(f.state.result.value.processName, 'B')
+    assert.equal(f.state.canAdopt.value, true)
+    const batch = f.state.batch.value
+
+    for (const end of ['cancel', 'disconnect']) {
+        const pending = f.state.generate()
+        await preview(1, 'Temporary draft')
+        assert.deepEqual(names(), ['Temporary draft'])
+        if (end === 'cancel') f.state.cancelGeneration()
+        else stream.close()
+        await pending
+        assert.equal(f.state.generating.value, false)
+        assert.deepEqual(f.state.batch.value, batch)
+        assert.deepEqual(names(), ['A repaired', 'B'])
+        assert.equal(f.state.result.value.processName, 'B')
+        assert.equal(f.state.activeTab.value, 'proposal-2')
+        if (end === 'disconnect') assert.match(f.state.error.value, /connection was interrupted/i)
+    }
 })

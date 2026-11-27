@@ -21,6 +21,15 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       WebApi__Hosts__0: http://0.0.0.0:8080
+      # Same server-side chat settings as nstd.ui.
+      DurationPredictionAgent__Enabled: ${NSTD_DEEPSEEK_ENABLED:-false}
+      DurationPredictionAgent__Endpoint: ${NSTD_DEEPSEEK_ENDPOINT:-https://api.deepseek.com/chat/completions}
+      DurationPredictionAgent__ApiKey: ${NSTD_DEEPSEEK_API_KEY:-}
+      DurationPredictionAgent__RequireApiKey: ${NSTD_DEEPSEEK_REQUIRE_API_KEY:-true}
+      DurationPredictionAgent__Model: ${NSTD_DEEPSEEK_MODEL:-deepseek-v4-flash}
+      DurationPredictionAgent__TimeoutSeconds: ${NSTD_DEEPSEEK_TIMEOUT_SECONDS:-3600}
+      OperationProcessAgent__DefaultProvider: ${SWITCHYARD_PROCESS_AGENT:-deepseek}
+      OperationProcessAgent__NamedStopoverStationType: ${SWITCHYARD_NAMED_STOPOVER_STATION_TYPE-high-speed}
       Jwt__SecretKey: ${SWITCHYARD_JWT_KEY:?Set SWITCHYARD_JWT_KEY in .env.docker}
       # Same-origin deployment needs no CORS entry. No historic origins are inherited.
       Cors__AllowedOrigins__0: ${SWITCHYARD_CORS_ORIGIN:-}

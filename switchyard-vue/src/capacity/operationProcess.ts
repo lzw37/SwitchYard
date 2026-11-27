@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { createClientId } from '@/utils/clientId'
+import type { ProcessAgentIntent } from './processAgent'
 
 /** Durations and event times are in minutes; time is relative to the template origin. */
 export const activityTypes = ['Arrival', 'Departure', 'Through', 'Shunting', 'Locomotive', 'Dwelling'] as const
@@ -31,6 +32,8 @@ export interface ProcessAnchor {
 export interface ProcessRouteAnchors { routeID: string; startAnchor: string | null; endAnchor: string | null }
 export interface ProcessTemplate extends ProcessScope {
     id: string; name: string; description: string; revision: number
+    agentReference?: boolean
+    generatedDraft?: { intent?: ProcessAgentIntent | null; rawOutput?: string | null; sourceTexts?: string[] | null } | null
     activities: ProcessActivity[]; events: ProcessEvent[]; precedences: ProcessPrecedence[]
     anchors: ProcessAnchor[]; routeAnchors: ProcessRouteAnchors[]
 }
