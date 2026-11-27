@@ -198,6 +198,7 @@
                         <h2>{{ t('calculationParameters.occupancy.title') }}</h2>
                     </header>
                     <OccupationTimeGantt
+                        ref="occupancyGanttRef"
                         class="calc-occupation-gantt"
                         v-model:scale-x="occupancyGanttScaleX"
                         v-model:auto-fit="occupancyGanttAutoFit"
@@ -617,6 +618,7 @@ const isBatchRouteTypesIndeterminate = computed(() => !isAllBatchRouteTypesSelec
     && batchRouteTimeSettings.value.some(setting => setting.routeCount > 0 && setting.selected))
 const uniformStartOccupationShift = ref<number | null>(0)
 const uniformEndOccupationShift = ref<number | null>(0)
+const occupancyGanttRef = ref<InstanceType<typeof OccupationTimeGantt> | null>(null)
 const occupancyGanttScaleX = ref(1)
 const occupancyGanttAutoFit = ref(false)
 const routePaneWidth = ref(320)
@@ -1689,6 +1691,14 @@ async function loadStationRouteEnds(options: { preserveDraft?: boolean } = {}) {
     }
 }
 
+function fitOccupancyGanttAfterLoad(loadVersion: number) {
+    // Fit the rendered data once without enabling continuous auto-fit while editing.
+    void nextTick(() => {
+        if (disposed || !props.active || loadVersion !== routeTimeLoadVersion) return
+        occupancyGanttRef.value?.fitToViewport()
+    })
+}
+
 async function loadRouteTimes(options: { preserveDraft?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
@@ -1718,6 +1728,7 @@ async function loadRouteTimes(options: { preserveDraft?: boolean } = {}) {
         syncUniformShiftDraftFromRows()
         rememberRouteTimeBaseline()
         setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
+        fitOccupancyGanttAfterLoad(loadVersion)
     } catch (error) {
         if (!isCurrent()) return
         console.error('Failed to load station route times:', error)
@@ -1761,6 +1772,7 @@ async function createRouteTimes() {
         syncUniformShiftDraftFromRows()
         rememberRouteTimeBaseline()
         setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
+        fitOccupancyGanttAfterLoad(loadVersion)
         ElMessage.success(t('calculationParameters.manager.messages.createSuccess', { count: routeTimes.value.length }))
     } catch (error) {
         if (loadVersion !== routeTimeLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value.trim()
@@ -1811,6 +1823,7 @@ async function saveRouteTimes() {
         syncUniformShiftDraftFromRows()
         rememberRouteTimeBaseline()
         setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
+        fitOccupancyGanttAfterLoad(loadVersion)
         ElMessage.success(t('calculationParameters.manager.messages.saveSuccess'))
     } catch (error) {
         if (loadVersion !== routeTimeLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value.trim()

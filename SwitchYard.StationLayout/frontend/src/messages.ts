@@ -84,6 +84,8 @@ export const stationLayoutMessages = {
         },
         "cells": {
           "title": "轨道电路区段（Cell）",
+          "resizePanel": "调整轨道电路区段面板宽度",
+          "resizePanelHint": "拖动调整宽度，双击恢复默认；方向键微调",
           "list": "Cell 列表",
           "info": "Cell 信息",
           "links": "包含 Link",
@@ -520,6 +522,8 @@ export const stationLayoutMessages = {
         },
         "cells": {
           "title": "Track circuit sections (Cells)",
+          "resizePanel": "Resize the track circuit panel",
+          "resizePanelHint": "Drag to resize, double-click to reset; use arrow keys for fine adjustments",
           "list": "Cell list",
           "info": "Cell details",
           "links": "Included links",

@@ -10,6 +10,7 @@ import {
 import { DEFAULT_SIGNAL_TYPE, normalizeSignalType, signalTypeMenuOptions, signalTypeOptions } from "./assets/stationLayoutSignalStyles";
 import StationLayoutEditor from "./components/StationLayoutEditor.vue";
 import StationLayoutEditToolbar from "./components/StationLayoutEditToolbar.vue";
+import CellPanelResizer from "./components/CellPanelResizer.vue";
 import { createStationLayoutTranslator } from "./messages";
 import { isStationLayoutArchive, parseStationLayoutJson, serializeStationLayoutJson, validateStationLayoutJson, remapStationLayoutIds } from "./layoutJson";
 import {
@@ -259,6 +260,8 @@ const routeSearchForm = ref({
 const routeSearchRoutes = ref([]);
 const selectedRouteIndex = ref(-1);
 const cellPanelVisible = ref(false);
+const cellPanelRef = ref(null);
+const cellPanelWidth = ref(null);
 const cells = ref([]);
 const selectedCellId = ref("");
 const selectedCellLinkId = ref("");
@@ -4000,7 +4003,10 @@ defineExpose({ exportJson, importJson, confirmLeave });
                         @click="saveData">{{ t('stationLayout.menu.saveData') }}</el-button>
                 </div>
             </aside>
-            <aside v-if="cellPanelVisible" class="cell-side-panel">
+            <CellPanelResizer v-if="cellPanelVisible" v-model="cellPanelWidth" :panel="cellPanelRef"
+                :active="props.active" :label="t('stationLayout.editor.cells.resizePanel')"
+                :hint="t('stationLayout.editor.cells.resizePanelHint')" />
+            <aside v-if="cellPanelVisible" ref="cellPanelRef" class="cell-side-panel">
                 <div class="cell-side-panel-header">
                     <div>
                         <div class="cell-side-panel-title">{{ t('stationLayout.editor.cells.title') }}</div>
@@ -4009,7 +4015,7 @@ defineExpose({ exportJson, importJson, confirmLeave });
                     <el-button text size="small" @click="toggleCellPanel">{{ t('stationLayout.schemeManager.close') }}</el-button>
                 </div>
                 <div class="cell-side-panel-body">
-                    <section class="cell-panel-section">
+                    <section class="cell-panel-section cell-list-section">
                         <div class="cell-panel-section-header">
                             <span>{{ t('stationLayout.editor.cells.list') }}</span>
                             <div class="cell-panel-actions">
@@ -4023,20 +4029,22 @@ defineExpose({ exportJson, importJson, confirmLeave });
                                 </el-button>
                             </div>
                         </div>
-                        <el-table :data="cells" class="cell-table" size="small" height="190" row-key="id"
-                            highlight-current-row :current-row-key="selectedCellId" @row-click="selectCellRow">
-                            <el-table-column label="ID" width="112">
-                                <template #default="{ row }">
-                                    {{ getCellDisplayId(row) }}
-                                </template>
-                            </el-table-column>
-                            <el-table-column prop="name" :label="t('stationLayout.editor.cells.name')" min-width="120" show-overflow-tooltip />
-                            <el-table-column :label="t('stationLayout.editor.cells.links')" width="72">
-                                <template #default="{ row }">
-                                    {{ getCellLinkCount(row) }}
-                                </template>
-                            </el-table-column>
-                        </el-table>
+                        <div class="cell-table-wrap">
+                            <el-table :data="cells" class="cell-table" size="small" height="100%" row-key="id"
+                                highlight-current-row :current-row-key="selectedCellId" @row-click="selectCellRow">
+                                <el-table-column label="ID" min-width="88" show-overflow-tooltip>
+                                    <template #default="{ row }">
+                                        {{ getCellDisplayId(row) }}
+                                    </template>
+                                </el-table-column>
+                                <el-table-column prop="name" :label="t('stationLayout.editor.cells.name')" min-width="96" show-overflow-tooltip />
+                                <el-table-column :label="t('stationLayout.editor.cells.links')" width="64">
+                                    <template #default="{ row }">
+                                        {{ getCellLinkCount(row) }}
+                                    </template>
+                                </el-table-column>
+                            </el-table>
+                        </div>
                     </section>
 
                     <section class="cell-panel-section cell-detail-section">
@@ -4931,8 +4939,12 @@ defineExpose({ exportJson, importJson, confirmLeave });
 }
 
 .cell-side-panel {
-    flex: 0 0 460px;
-    width: 460px;
+    container-type: inline-size;
+    container-name: cell-panel;
+    flex: 0 0 var(--cell-panel-width, clamp(340px, 45%, 880px));
+    width: var(--cell-panel-width, clamp(340px, 45%, 880px));
+    max-width: 100%;
+    min-width: 0;
     height: 100%;
     min-height: 0;
     display: flex;
@@ -4940,6 +4952,8 @@ defineExpose({ exportJson, importJson, confirmLeave });
     background-color: #fff;
     border-left: 1px solid var(--el-border-color-light);
     box-shadow: -4px 0 12px rgba(0, 0, 0, 0.08);
+    box-sizing: border-box;
+    overflow: hidden;
 }
 
 .cell-side-panel-header {
@@ -4947,6 +4961,7 @@ defineExpose({ exportJson, importJson, confirmLeave });
     align-items: center;
     justify-content: space-between;
     gap: 12px;
+    flex: 0 0 auto;
     padding: 14px 16px 12px;
     border-bottom: 1px solid var(--el-border-color-lighter);
 }
@@ -4962,13 +4977,16 @@ defineExpose({ exportJson, importJson, confirmLeave });
     margin-top: 2px;
     font-size: 12px;
     color: #909399;
+    overflow-wrap: anywhere;
 }
 
 .cell-side-panel-body {
     flex: 1 1 auto;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
+    min-width: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(140px, 0.85fr) minmax(180px, 1.15fr);
     gap: 12px;
     overflow: auto;
     padding: 12px 16px;
@@ -4976,13 +4994,21 @@ defineExpose({ exportJson, importJson, confirmLeave });
 
 .cell-panel-section {
     display: flex;
+    min-width: 0;
     min-height: 0;
     flex-direction: column;
     gap: 10px;
+    overflow: hidden;
+}
+
+.cell-list-section {
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
 }
 
 .cell-detail-section {
-    flex: 1 1 auto;
+    container-type: inline-size;
+    container-name: cell-detail;
 }
 
 .cell-panel-section-header {
@@ -4990,6 +5016,8 @@ defineExpose({ exportJson, importJson, confirmLeave });
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
     min-height: 28px;
     font-size: 13px;
     font-weight: 600;
@@ -5005,6 +5033,17 @@ defineExpose({ exportJson, importJson, confirmLeave });
     justify-content: flex-end;
 }
 
+.cell-panel-actions :deep(.el-button + .el-button),
+.cell-link-toolbar-actions :deep(.el-button + .el-button) {
+    margin-left: 0;
+}
+
+.cell-table-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+    min-height: 0;
+}
+
 .cell-table {
     width: 100%;
 }
@@ -5012,11 +5051,15 @@ defineExpose({ exportJson, importJson, confirmLeave });
 .cell-detail-content {
     display: flex;
     flex-direction: column;
+    flex: 1 1 0;
+    min-width: 0;
     min-height: 0;
     gap: 10px;
+    overflow: auto;
 }
 
 .cell-form {
+    flex: 0 0 auto;
     padding-right: 4px;
 }
 
@@ -5044,6 +5087,8 @@ defineExpose({ exportJson, importJson, confirmLeave });
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
 }
 
 .cell-link-toolbar-title {
@@ -5054,6 +5099,8 @@ defineExpose({ exportJson, importJson, confirmLeave });
 }
 
 .cell-link-tabs {
+    flex: 0 0 auto;
+    min-width: 0;
     min-height: 130px;
 }
 
@@ -5084,12 +5131,40 @@ defineExpose({ exportJson, importJson, confirmLeave });
 
 .cell-link-detail-value {
     font-family: Consolas, "Microsoft YaHei", monospace;
+    overflow-wrap: anywhere;
 }
 
 .cell-empty,
 .cell-link-empty {
     flex: 1 1 auto;
     min-height: 120px;
+}
+
+@container cell-panel (min-width: 700px) {
+    .cell-side-panel-body {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+        grid-template-rows: minmax(0, 1fr);
+    }
+
+    .cell-list-section {
+        padding-right: 12px;
+        padding-bottom: 0;
+        border-right: 1px solid var(--el-border-color-lighter);
+        border-bottom: 0;
+    }
+}
+
+@container cell-detail (max-width: 360px) {
+    .cell-form :deep(.el-form-item) {
+        flex-direction: column;
+        align-items: stretch;
+    }
+
+    .cell-form :deep(.el-form-item__label) {
+        width: auto !important;
+        justify-content: flex-start;
+        padding-right: 0;
+    }
 }
 
 .route-search-panel {
@@ -5186,11 +5261,6 @@ defineExpose({ exportJson, importJson, confirmLeave });
     .equipment-side-panel {
         flex-basis: 320px;
         width: 320px;
-    }
-
-    .cell-side-panel {
-        flex-basis: 340px;
-        width: 340px;
     }
 
     .route-search-panel {
