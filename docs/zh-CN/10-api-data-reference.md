@@ -2,7 +2,7 @@
 
 [文档目录](README.md) · [English](../en/10-api-data-reference.md)
 
-本章供接入客户端、维护数据和定位接口错误时使用。主服务当前包含 175 个控制器 HTTP 操作，完整方法及路径见[接口清单](appendix-api-routes.md)。请求字段以本章链接的 DTO 和对应控制器签名为准；开发环境还可以打开 `/swagger` 查看运行服务的 OpenAPI。生产环境默认不开启 Swagger。
+本章供接入客户端、维护数据和定位接口错误时使用。路由索引见[接口清单](appendix-api-routes.md)，当前请求字段与方法以本章链接的 DTO 和对应控制器签名为准；开发环境还可以打开 `/swagger` 查看运行服务的 OpenAPI。生产环境默认不开启 Swagger。
 
 ## 地址与协议
 
@@ -45,9 +45,9 @@ Authorization: Bearer <token>
 | `/api/Auth/login`、`refresh`、`logout`、`createuser` | 无需已有 JWT；仍检查凭据、令牌或注册数据 |
 | `/api/Auth/userinfo`、`changepassword` | 需要 JWT |
 | `/api/Admin/...` | `Admin` 角色 |
-| `/Hump/...` | JWT，并按具体操作检查实例所有者或管理员权限 |
+| `/Hump/...` | JWT；所有者、共享用户和管理员可读写实例数据；删除整个实例、转移所有者及管理共享仅限所有者或管理员 |
 | `/Capacity/...`、`/StationLayout/...`、`/OperationPlan/...`、`/OperationProcess/...` | JWT，且校验实例及方案范围；不能跨范围拼接对象 ID |
-| `/SketchLayout/schemes...` | 每次请求从 HumpDatabase 重新查询有效用户及当前角色；普通用户访问自己的方案，管理员可管理全部 |
+| `/SketchLayout/schemes...` | 每次请求从 HumpDatabase 重新查询有效用户及当前角色；所有者、共享用户和管理员可读写与分析；删除整个方案、改所有者及共享管理仅限所有者或管理员 |
 | `/Course/...`、`/api/System/version` | 允许匿名访问 |
 | `/api/capacity-agents/...` | 认证入口校验账号，其他接口需要 JWT，并按代理访问规则和任务所有者限制 |
 | `/hubs/capacity-agent` | 专门的 `CapacityAgent` 授权策略；普通浏览器登录令牌不等同于代理令牌 |
@@ -69,6 +69,33 @@ Authorization: Bearer <token>
 | Course | 资源清单及支持范围读取的文件流 | [CourseController](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/CourseController.cs) |
 
 分页接口使用 `pageNumber` 和 `pageSize`，默认分别为 1 和 10，单页上限 100。用户分页另外支持 `keyword`。以 `GetInstancePage` 或 `/api/Admin/users/paged` 返回的分页结构读取总数，不要把普通列表接口当作分页接口。
+
+用户资料、登录和管理员用户接口返回可空的 `displayName`。注册、管理员创建与更新、个人资料更新均可提交此字段：去掉首尾空白后最多 100 个字符；更新时省略或传 `null` 保留原值，传空字符串清空。显示时回退到 `name` / `username`；登录和 JWT 的名称仍使用用户名。Hump、Capacity 的归属和共享记录使用用户名，SketchLayout 内部保存用户 ID、接口接受用户名。项目列表另返回 `ownerDisplayName`；`GET /Capacity/GetProjectMemberDetails?instanceID=...` 返回 `{ username, displayName }[]`，只允许有该项目访问权的用户读取。
+
+项目所有者或管理员可通过 `POST /Capacity/AddProjectMember` 提交 `{ instanceID, username }` 单独添加用户，通过 `DELETE /Capacity/RemoveProjectMember?instanceID=...&username=...` 单独移除。两者成功时返回当前 `{ username, displayName }[]`，重复操作不会产生重复记录或影响其他成员。添加仅接受用户名；账号不存在返回 404 与 `code: "user_not_found"`，项目所有者无需重复添加，返回 400 与 `code: "project_owner"`。
+
+修改项目所有者使用 `PUT /Capacity/SetProjectOwner` 和 `{ instanceID, username }`，仅当前所有者或管理员可调用。接口只接受精确用户名，不存在返回 404 与 `code: "user_not_found"`；成功返回含 `ownerDisplayName`、`canManage` 和 `canDelete` 的最新项目对象。只更新所有者并清理新所有者的冗余共享授权，其他项目数据及成员不变；重复提交当前所有者幂等成功。
+
+### 驼峰与布置图的所有者和共享接口
+
+已有共享用户可读取访问用户列表；添加、移除成员及转移所有者仅限当前所有者或管理员。界面标签为 **显示名（用户名）**，请求必须使用准确的登录用户名，首尾空白会去除；用户 ID、显示名不能代替用户名。
+
+| 方法与路径 | 输入 | 成功响应 |
+| --- | --- | --- |
+| `GET /Hump/GetProjectMemberDetails` | 查询参数 `instanceID` | 当前 `{ username, displayName }[]` |
+| `POST /Hump/AddProjectMember` | `{ instanceID, username }` | 当前 `{ username, displayName }[]` |
+| `DELETE /Hump/RemoveProjectMember` | 查询参数 `instanceID`、`username` | 当前 `{ username, displayName }[]` |
+| `PUT /Hump/SetProjectOwner` | `{ instanceID, username }` | 最新实例，含 `owner`、`ownerDisplayName`、`canManage`、`canDelete` |
+| `GET /SketchLayout/schemes/{id}/members` | 路径中的方案 ID | 当前 `{ username, displayName }[]` |
+| `POST /SketchLayout/schemes/{id}/members` | `{ username }` | 当前 `{ username, displayName }[]` |
+| `DELETE /SketchLayout/schemes/{id}/members` | 查询参数 `username` | 当前 `{ username, displayName }[]` |
+| `PUT /SketchLayout/schemes/{id}/owner` | `{ username }` | 最新方案摘要，含 `ownerId`、`ownerName`、`ownerDisplayName`、`canManage`、`canDelete` |
+
+添加不存在的用户名或将所有权转给不存在的账号，返回 404 与 `code: "user_not_found"`；重复添加所有者返回 400 与 `code: "project_owner"`。重复添加已有成员、移除已无授权的成员均为幂等操作，不影响其他成员。Hump 的移除还可清理账号已删除后遗留的用户名授权；SketchLayout 移除时需将用户名解析为用户 ID，因此账号不存在时返回 404 与 `code: "user_not_found"`。
+
+Hump 列表、SketchLayout 方案摘要与详情返回当前调用者的 `canManage`、`canDelete`。共享用户可编辑项目业务数据、计算或分析、复制，但不能删除整个实例或方案，也不能修改所有者或共享设置。服务端在后续操作中检查已撤销的访问权，不能只依赖界面隐藏按钮。
+
+转移所有者保留其他项目数据和共享成员，移除新所有者的冗余共享记录，不会自动给原所有者保留成员身份；重复设置当前所有者幂等成功。SketchLayout 的所有者接口只修改 `OwnerId`、`OwnerName`，不保存 `DocumentJson`、递增 `revision` 或覆盖待保存的图形。Hump 与 SketchLayout 的副本均不继承访问用户。
 
 ## 常用请求示例
 
@@ -208,7 +235,7 @@ Content-Type: application/json
 2. `PUT /SketchLayout/schemes/{id}` 提交 `{ "revision": <current-revision>, "document": { ...完整方案... } }`。
 3. 保存成功后使用返回的新 revision 更新客户端。
 4. `POST /SketchLayout/schemes/{id}/analysis` 分析服务端已保存的文档，不会自动读取尚未保存的浏览器编辑。
-5. 删除使用 `DELETE /SketchLayout/schemes/{id}?revision=<current-revision>`。
+5. 仅所有者或管理员可使用 `DELETE /SketchLayout/schemes/{id}?revision=<current-revision>` 删除整个方案。
 
 Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代理服务器也需允许相应请求大小，应用限制和代理限制同时生效。
 
@@ -236,9 +263,9 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 
 | 配置节 | 主要对象 | 关系与标识 |
 | --- | --- | --- |
-| `HumpDatabase` | `user`、`refreshtoken`、`humpinstance`、`slopeline`、平纵断面、车辆、条件、计算及间隔结果 | 用户是所有模块的账号来源；实例 Owner 主要保存用户名 |
+| `HumpDatabase` | `user`、`refreshtoken`、`humpinstance`、`humpprojectmember`、`slopeline`、平纵断面、车辆、条件、计算及间隔结果 | 用户是所有模块的账号来源；实例 Owner 和共享授权使用用户名 |
 | `CapacityDatabase` | `capacityinstance`、`stationscheme`、Node/Link/Cell 等布局、`stationroute`、`stationroutetime`、计划、列车、移动、过程、图表和分析 | 实例 → 站场方案 → 作业计划 → 列车 → 移动 |
-| `SketchLayoutDatabase` | `sketchlayoutscheme` | 按 `OwnerId` 归属，文档保存在 `DocumentJson`，另存名称、说明和 revision |
+| `SketchLayoutDatabase` | `sketchlayoutscheme`、`sketchlayoutschememember` | 按 `OwnerId` 归属、以 `(SchemeID, UserID)` 共享，文档保存在 `DocumentJson`，另存名称、说明和 revision |
 
 能力模块的作业过程模板属于**站场方案共享库**。兼容存储仍有 `OperationPlanID` 列，但共享键为 `''`；删除一个作业计划不应理解为删除方案模板。
 
@@ -250,6 +277,8 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 
 数据库基础结构在 [Database](../../SwitchYard.WebApi/SwitchYard.Service/Database) 下；后续结构和旧数据转换还由 [OperationPlanSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationPlanSchemaMigration.cs)、[StationLayoutSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/StationLayout/StationLayoutSchemaMigration.cs) 和 [OperationProcessRouteMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessRouteMigration.cs) 管理。只执行基础 SQL 不等同于完成全部升级。迁移与回滚见[部署与运维](08-deployment-operations.md)。
 
+共享表由 [HumpProjectAccess](../../SwitchYard.WebApi/SwitchYard.Service/Services/HumpProjectAccess.cs) 和 [SketchLayoutAccessMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/SketchLayoutAccessMigration.cs) 在启动时幂等初始化，保留既有项目数据和布置图修订号，不自动推定共享用户。
+
 ## 删除与关联数据维护
 
 程序主要通过应用层事务和范围条件维护关联，而不是依靠一个跨数据库外键级联。维护脚本不能只按显示名称或单个局部 ID 删除数据。
@@ -257,12 +286,13 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 | 操作 | 当前影响范围 |
 | --- | --- |
 | 删除能力实例 | 清理其站场方案、布局、进路、时间参数、模板、计划、列车、移动、快照、图表和分析，再删除实例 |
+| 删除驼峰实例 | 仅所有者或管理员可执行；在删除事务中清理其设计、计算数据和共享授权 |
 | 删除站场方案 | 清理该方案下的布局、进路、共享模板和全部计划相关数据 |
 | 删除作业计划 | 清理该计划的列车、移动、过程快照、图表设置和分析；保留方案共享模板 |
 | 删除列车 | 清理关联移动和过程快照，并使该计划相关分析结果失效 |
 | 删除进路 | 检查实际移动、模板、过程与快照的引用；仍被引用则拒绝，解除引用后清理进路参数和相关分析 |
 | 修改驼峰几何 | 相应计算曲线、减速器状态及关联间隔结果可能被清理，保留可编辑计算设置以便重算 |
-| 删除布置图方案 | 删除该方案及其 JSON 内部设施、进路、流程和设置；需匹配 revision |
+| 删除布置图方案 | 仅所有者或管理员可执行；删除方案、共享授权及 JSON 内部设施、进路、流程和设置；需匹配 revision |
 | 删除用户 | 当前用户删除服务只删除用户记录，不代表跨三库业务资料已级联删除 |
 
 能力实例“复制”通过 `CapacityInstanceCopyService` 在单一事务内复制全部项目数据，包括站场、模板、计划、分析、牵引与求解记录及日志。内部对象按类型和所属范围重新分配 ID，关系字段、JSON 字典键值及复合区段引用同步转换，避免历史数据中相同短 ID 相互混淆。正在执行的求解任务复制为草稿，提交后立即进入任务列表；账号级求解预设保留引用。任一步骤失败均回滚，不保留空项目或不完整子数据。

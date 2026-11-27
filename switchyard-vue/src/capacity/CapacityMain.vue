@@ -239,10 +239,14 @@ function openProjectManager() {
 function handleProjectDeleted(id: string) {
     if (selectedInstance.value === id) clearLoadedProject()
 }
-function handleInstancesChanged(confirmedProjectId?: string) {
+function handleInstancesChanged(confirmedProjectId?: string, updatedProject?: CapacityInstance) {
+    if (updatedProject) instances.value = updatedProject.canManage === false
+        ? instances.value.filter(project => project.id !== updatedProject.id)
+        : instances.value.map(project => project.id === updatedProject.id ? updatedProject : project)
+    if (updatedProject?.canManage === false && updatedProject.id === confirmedProjectId && selectedInstance.value === confirmedProjectId) clearLoadedProject()
     void loadInstances({ preserveSelection: false, confirmedProjectId })
 }
-const userDisplayName = computed(() => authStore.username.trim() || t('common.userMenu.guest'))
+const userDisplayName = computed(() => authStore.displayName?.trim() || authStore.username.trim() || t('common.userMenu.guest'))
 const userDisplayRole = computed(() => {
     const role = authStore.role.trim()
     if (!role) return t('createUser.roles.user')

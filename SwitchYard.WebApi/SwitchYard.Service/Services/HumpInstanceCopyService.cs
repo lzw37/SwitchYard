@@ -92,7 +92,7 @@ namespace SwitchYard.Service.Services
                 normalizedOwner);
         }
 
-        public HumpInstanceCopyResult CopyInstance(string sourceInstanceID, string? newInstanceName, string owner)
+        public HumpInstanceCopyResult CopyInstance(string sourceInstanceID, string? newInstanceName, string owner, Action<DBConnector>? authorize = null)
         {
             var normalizedSourceInstanceID = sourceInstanceID?.Trim() ?? string.Empty;
             var normalizedNewInstanceName = newInstanceName?.Trim() ?? string.Empty;
@@ -115,14 +115,19 @@ namespace SwitchYard.Service.Services
             {
                 dbConnector.BeginTransaction();
 
+                var lockSuffix = DBConnector.IsMySql(DBConnector.HumpDatabaseSectionName) ? " FOR UPDATE" : "";
                 var sourceInstance = (dbConnector.Query<HumpInstance>(
-                    "SELECT * FROM humpinstance WHERE ID = @id",
+                    $"SELECT * FROM humpinstance WHERE ID = @id{lockSuffix}",
                     new { id = normalizedSourceInstanceID }) ?? new List<HumpInstance>()).FirstOrDefault();
                 if (sourceInstance == null)
                 {
                     dbConnector.Rollback();
                     return HumpInstanceCopyResult.Fail(404, "Source instance not found.");
                 }
+
+                // HTTP callers recheck current membership under the same project lock as sharing changes.
+                // Registration template copies are trusted internal calls and omit this callback.
+                authorize?.Invoke(dbConnector);
 
                 if (string.IsNullOrWhiteSpace(normalizedNewInstanceName))
                 {
@@ -486,6 +491,11 @@ namespace SwitchYard.Service.Services
                     normalizedOwner);
 
                 return HumpInstanceCopyResult.Ok(copiedInstance);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                dbConnector.Rollback();
+                return HumpInstanceCopyResult.Fail(403, "Project access changed. Reload before copying.");
             }
             catch (MissingMappedReferenceException ex)
             {

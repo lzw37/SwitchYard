@@ -8,7 +8,7 @@ namespace SwitchYard.Service.Services;
 /// <summary>Copies a project snapshot in one transaction, including optional relational tables and saved jobs.</summary>
 public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGenerator ids)
 {
-    public IReadOnlyList<StoredCapacitySolveJob> Copy(string sourceID, CapacityInstance target, string? expectedOwner)
+    public IReadOnlyList<StoredCapacitySolveJob> Copy(string sourceID, CapacityInstance target, string? expectedOwner, Action<DBConnector>? authorize = null)
     {
         db.BeginTransaction();
         try
@@ -17,6 +17,7 @@ public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGener
             var source = db.Query<CapacityInstance>($"SELECT * FROM capacityinstance WHERE ID=@sourceID{suffix}", new { sourceID })?.SingleOrDefault()
                 ?? throw new InvalidOperationException("Source project no longer exists.");
             if (source.Owner != expectedOwner) throw new InvalidOperationException("Source project ownership changed. Reload before copying.");
+            authorize?.Invoke(db);
             if (target.ID == sourceID || (db.Query<long>("SELECT COUNT(*) FROM capacityinstance WHERE ID=@ID", target)?.Single() ?? 0) != 0)
                 throw new InvalidOperationException("Target project ID already exists.");
 
@@ -24,7 +25,8 @@ public sealed class CapacityInstanceCopyService(DBConnector db, SnowflakeIdGener
             Require(db.ExecuteNonQuery("INSERT INTO capacityinstance(ID,Name,Owner,CreatedDate,IsActive) VALUES(@ID,@Name,@Owner,@CreatedDate,@IsActive)", target), 1);
             var tables = ReadTables();
             var snapshots = new List<TableSnapshot>();
-            foreach (var table in tables.Where(name => name != "capacityinstance"))
+            foreach (var table in tables.Where(name => !name.Equals("capacityinstance", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals(CapacityProjectAccess.TableName, StringComparison.OrdinalIgnoreCase)))
             {
                 var columns = Columns(table);
                 if (!columns.Contains("InstanceID", StringComparer.OrdinalIgnoreCase)) continue;

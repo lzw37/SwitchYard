@@ -168,7 +168,7 @@ public sealed class TractionWorkspaceController(
         var username = User.Identity?.Name;
         var isAdmin = string.Equals(username, "Admin", StringComparison.OrdinalIgnoreCase)
             || User.Claims.Any(claim => claim.Type == ClaimTypes.Role && string.Equals(claim.Value, "Admin", StringComparison.OrdinalIgnoreCase));
-        if (!isAdmin && (string.IsNullOrWhiteSpace(username) || !string.Equals(instance.Owner, username, StringComparison.Ordinal)))
+        if (!CapacityProjectAccess.CanReadWrite(db, scope.InstanceID, username, isAdmin))
             return StatusCode(StatusCodes.Status403Forbidden, new SpeedProfileApiError("forbidden", "无权访问此实例。"));
         if ((db.Query<int>("SELECT COUNT(1) FROM stationscheme WHERE InstanceID=@InstanceID AND ID=@StationSchemeID", scope)?.FirstOrDefault() ?? 0) == 0)
             return NotFound(new SpeedProfileApiError("station-scheme-not-found", "站场方案不存在。"));

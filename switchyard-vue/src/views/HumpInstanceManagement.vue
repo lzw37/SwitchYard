@@ -6,10 +6,10 @@
                 <p class="subtitle">{{ t('humpInstanceManagement.subtitle') }}</p>
             </div>
             <div class="header-actions">
-                <el-button size="small" icon="el-icon-refresh" :loading="loading" @click="loadInstances">
+                <el-button size="small" icon="el-icon-refresh" :loading="loading" :disabled="accessBusy" @click="loadInstances">
                     {{ t('humpInstanceManagement.toolbar.refresh') }}
                 </el-button>
-                <el-button size="small" type="primary" icon="el-icon-plus" @click="openCreate">
+                <el-button size="small" type="primary" icon="el-icon-plus" :disabled="accessBusy" @click="openCreate">
                     {{ t('humpInstanceManagement.toolbar.create') }}
                 </el-button>
             </div>
@@ -21,12 +21,20 @@
             style="width: 100%"
             v-loading="loading"
             :empty-text="t('humpInstanceManagement.empty')"
+            row-key="id"
+            :expand-row-keys="expandedIds"
+            @expand-change="handleExpand"
         >
+            <el-table-column type="expand">
+                <template #default="{ row }">
+                    <ProjectAccessEditor v-if="expandedIds.includes(row.id)" class="expanded-access" :project="accessTarget(row, authStore)" :api="accessApi" :disabled="loading || saving || copying" @busy="accessBusy = $event" @owner-changed="handleOwnerChanged" />
+                </template>
+            </el-table-column>
             <el-table-column prop="id" :label="t('humpInstanceManagement.columns.id')" width="220" />
             <el-table-column prop="name" :label="t('humpInstance.columns.name')" min-width="220" />
             <el-table-column :label="t('humpInstance.columns.owner')" min-width="200">
                 <template #default="{ row }">
-                    {{ resolveOwnerLabel(row.owner) }}
+                    {{ row.ownerDisplayName ? userLabel({ name: row.owner || '', displayName: row.ownerDisplayName }) : resolveOwnerLabel(row.owner) }}
                 </template>
             </el-table-column>
             <el-table-column prop="createdDate" :label="t('humpInstance.columns.createdDate')" width="200">
@@ -43,10 +51,10 @@
             </el-table-column>
             <el-table-column :label="t('humpInstance.columns.actions')" width="260" fixed="right">
                 <template #default="{ row }">
-                    <el-button size="small" type="success" @click="openCopy(row)">
+                    <el-button size="small" type="success" :disabled="accessBusy" @click="openCopy(row)">
                         {{ tr('humpInstance.buttons.copy', '复制', 'Copy') }}
                     </el-button>
-                    <el-button size="small" type="primary" @click="openEdit(row)">
+                    <el-button size="small" type="primary" :disabled="accessBusy" @click="openEdit(row)">
                         {{ t('humpInstance.buttons.edit') }}
                     </el-button>
                 </template>
@@ -60,6 +68,7 @@
                 :page-size="pagination.pageSize"
                 :page-sizes="pageSizes"
                 :total="pagination.totalCount"
+                :disabled="accessBusy"
                 layout="total, sizes, prev, pager, next, jumper"
                 @current-change="handleCurrentChange"
                 @size-change="handleSizeChange"
@@ -77,14 +86,14 @@
                     <el-input v-model="formData.name" :placeholder="t('humpInstance.placeholder.name')" />
                 </el-form-item>
 
-                <el-form-item prop="owner" :label="t('humpInstance.columns.owner')">
+                <el-form-item v-if="dialogMode === 'create'" prop="owner" :label="t('humpInstance.columns.owner')">
                     <el-select
                         v-model="formData.owner"
                         :placeholder="t('humpInstanceManagement.placeholder.owner')"
                         :disabled="users.length === 0"
                         filterable
                     >
-                        <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
+                        <el-option v-for="user in users" :key="user.id" :label="userLabel(user)" :value="user.id" />
                     </el-select>
                 </el-form-item>
 
@@ -141,7 +150,7 @@
                         :disabled="users.length === 0"
                         filterable
                     >
-                        <el-option v-for="user in users" :key="user.id" :label="user.name" :value="user.id" />
+                        <el-option v-for="user in users" :key="user.id" :label="userLabel(user)" :value="user.id" />
                     </el-select>
                 </el-form-item>
 
@@ -177,11 +186,18 @@ import axios from '@/utils/axios'
 import { ElMessage } from 'element-plus'
 import type { FormInstance, FormRules } from 'element-plus'
 import { DEFAULT_PAGE_SIZES, type PagedResult } from '@/types/pagination'
+import ProjectAccessEditor from '@/components/projects/ProjectAccessEditor.vue'
+import { accessTarget, createProjectAccessApi } from '@/components/projects/projectAccess'
+import type { ProjectOwnerUpdate } from '@/components/projects/projectAccess'
+import { useAuthStore } from '@/stores/auth'
 
 interface HumpInstance {
     id: string
     name: string
     owner?: string
+    ownerDisplayName?: string | null
+    canManage?: boolean
+    canDelete?: boolean
     createdDate?: string
     isActive: number
 }
@@ -189,10 +205,26 @@ interface HumpInstance {
 interface UserRecord {
     id: string
     name: string
+    displayName?: string | null
     role: string
 }
 
 const { t, te, locale } = useI18n()
+const authStore = useAuthStore()
+authStore.hydrateFromStorage()
+const accessApi = createProjectAccessApi(axios, 'Hump')
+const accessBusy = ref(false)
+const expandedIds = ref<string[]>([])
+function handleExpand(row: HumpInstance, expanded: HumpInstance[]) {
+    if (accessBusy.value) return
+    expandedIds.value = expanded.some(item => item.id === row.id) ? [row.id] : []
+}
+function handleOwnerChanged(update: ProjectOwnerUpdate) {
+    instanceLoadVersion++
+    const changed = update.data as HumpInstance
+    instances.value = update.project.canManage ? instances.value.map(row => row.id === changed.id ? changed : row) : instances.value.filter(row => row.id !== changed.id)
+    void loadInstances()
+}
 const instances = ref<HumpInstance[]>([])
 const users = ref<UserRecord[]>([])
 const loading = ref(false)
@@ -266,11 +298,12 @@ const copyFormRules = reactive<FormRules>({
     owner: [{ required: true, message: t('humpInstanceManagement.validation.ownerRequired'), trigger: 'change' }],
 })
 
+const userLabel = (user: Pick<UserRecord, 'name' | 'displayName'>) => user.displayName?.trim() ? `${user.displayName.trim()}（${user.name}）` : user.name
 const ownerLookup = computed(() => {
     const map = new Map<string, string>()
     users.value.forEach((user) => {
-        map.set(user.id, user.name)
-        map.set(user.name, user.name)
+        map.set(user.id, userLabel(user))
+        map.set(user.name, userLabel(user))
     })
     return map
 })
@@ -300,7 +333,9 @@ const formatDate = (value?: string) => {
     return date.toLocaleString()
 }
 
+let instanceLoadVersion = 0
 const loadInstances = async () => {
+    const version = ++instanceLoadVersion
     loading.value = true
     try {
         const response = await axios.get<PagedResult<HumpInstance>>('/Hump/GetInstancePage', {
@@ -310,6 +345,7 @@ const loadInstances = async () => {
             },
         })
 
+        if (version !== instanceLoadVersion) return
         const result = response.data
         const totalPages = Math.max(1, Math.ceil((result.totalCount || 0) / (result.pageSize || pagination.pageSize)))
         if (result.totalCount > 0 && pagination.pageNumber > totalPages) {
@@ -326,12 +362,13 @@ const loadInstances = async () => {
         pagination.pageSize = result.pageSize || pagination.pageSize
         pagination.totalCount = result.totalCount || 0
     } catch (error: any) {
+        if (version !== instanceLoadVersion) return
         console.error('Failed to load instances', error)
         ElMessage.error(t('humpInstance.messages.loadError'))
         instances.value = []
         pagination.totalCount = 0
     } finally {
-        loading.value = false
+        if (version === instanceLoadVersion) loading.value = false
     }
 }
 
@@ -341,6 +378,7 @@ const loadUsers = async () => {
         users.value = (response.data || []).map((item) => ({
             id: item.id,
             name: item.name,
+            displayName: item.displayName,
             role: item.role,
         }))
 
@@ -358,11 +396,13 @@ const loadUsers = async () => {
 }
 
 const handleCurrentChange = (pageNumber: number) => {
+    if (accessBusy.value) return
     pagination.pageNumber = pageNumber
     void loadInstances()
 }
 
 const handleSizeChange = (pageSize: number) => {
+    if (accessBusy.value) return
     pagination.pageSize = pageSize
     pagination.pageNumber = 1
     void loadInstances()
@@ -376,6 +416,7 @@ const resetForm = () => {
 }
 
 const openCreate = () => {
+    if (accessBusy.value) return
     dialogMode.value = 'create'
     resetForm()
     dialogVisible.value = true
@@ -383,6 +424,7 @@ const openCreate = () => {
 }
 
 const openEdit = (instance: HumpInstance) => {
+    if (accessBusy.value) return
     dialogMode.value = 'edit'
     formData.id = instance.id
     formData.name = instance.name
@@ -393,6 +435,7 @@ const openEdit = (instance: HumpInstance) => {
 }
 
 const openCopy = (instance: HumpInstance) => {
+    if (accessBusy.value) return
     copyForm.sourceInstanceID = instance.id
     copyForm.newInstanceName = tr(
         'humpInstanceManagement.copy.defaultName',
@@ -407,7 +450,7 @@ const openCopy = (instance: HumpInstance) => {
 }
 
 const handleSubmit = async () => {
-    if (!formRef.value) return
+    if (!formRef.value || accessBusy.value) return
 
     try {
         await formRef.value.validate()
@@ -429,7 +472,6 @@ const handleSubmit = async () => {
             await axios.put('/Hump/EditInstance', {
                 id: formData.id,
                 name: formData.name.trim(),
-                owner: formData.owner,
                 isActive: formData.isActive,
             })
             ElMessage.success(t('humpInstance.messages.editSuccess'))
@@ -450,7 +492,7 @@ const handleSubmit = async () => {
 }
 
 const handleCopy = async () => {
-    if (!copyFormRef.value) return
+    if (!copyFormRef.value || accessBusy.value) return
 
     try {
         await copyFormRef.value.validate()
@@ -498,6 +540,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.expanded-access { margin:16px; }
 .instance-management-page {
     padding: 24px;
     background: #fff;

@@ -14,6 +14,9 @@ namespace SwitchYard.Service.Models
         [StringLength(50, MinimumLength = 3, ErrorMessage = "用户名长度必须在3-50个字符之间")]
         public string Username { get; set; } = string.Empty;
 
+        /// <summary>Optional display label, trimmed to at most 100 characters.</summary>
+        public string? DisplayName { get; set; }
+
         /// <summary>
         /// 密码
         /// </summary>

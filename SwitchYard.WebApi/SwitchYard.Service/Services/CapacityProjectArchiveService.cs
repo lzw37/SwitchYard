@@ -24,7 +24,7 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
     };
     private readonly CapacityInstanceCopyService persistence = new(db, ids);
 
-    public CapacityProjectArchive Export(string sourceID, string? expectedOwner)
+    public CapacityProjectArchive Export(string sourceID, string? expectedOwner, Action<DBConnector>? authorize = null)
     {
         db.BeginTransaction();
         try
@@ -33,11 +33,14 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
             var project = db.Query<CapacityInstance>($"SELECT * FROM capacityinstance WHERE ID=@sourceID{suffix}", new { sourceID })?.SingleOrDefault()
                 ?? throw new InvalidDataException("项目已不存在，请刷新后重试。");
             if (project.Owner != expectedOwner) throw new InvalidDataException("项目所有者已改变，请刷新后重试。");
+            authorize?.Invoke(db);
             var tables = persistence.ReadTables();
             var snapshots = new List<CapacityProjectArchiveTable>();
             foreach (var table in tables.Order(StringComparer.Ordinal))
             {
-                if (table.Equals("capacityinstance", StringComparison.OrdinalIgnoreCase)) continue;
+                // Account permissions are managed on the destination, never granted by a migration file.
+                if (table.Equals("capacityinstance", StringComparison.OrdinalIgnoreCase)
+                    || table.Equals(CapacityProjectAccess.TableName, StringComparison.OrdinalIgnoreCase)) continue;
                 var columns = persistence.Columns(table);
                 if (!columns.Contains("InstanceID", StringComparer.OrdinalIgnoreCase)) continue;
                 snapshots.Add(EncodeTable(table, columns,
@@ -360,6 +363,7 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
         {
             ValidateTable(table);
             if (!names.Add(table.Name) || table.Name.Equals("capacityinstance", StringComparison.OrdinalIgnoreCase)
+                || table.Name.Equals(CapacityProjectAccess.TableName, StringComparison.OrdinalIgnoreCase)
                 || !table.Columns.Contains("InstanceID", StringComparer.OrdinalIgnoreCase))
                 throw new InvalidDataException("项目文件包含重复或不属于项目的数据表。");
         }

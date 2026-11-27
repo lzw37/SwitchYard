@@ -15,6 +15,9 @@ namespace SwitchYard.Service.Models
         /// </summary>
         public string Name { get; set; } = string.Empty;
 
+        /// <summary>Omitted/null preserves the existing label; an empty string clears it.</summary>
+        public string? DisplayName { get; set; }
+
         /// <summary>
         /// 角色
         /// </summary>

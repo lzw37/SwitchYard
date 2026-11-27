@@ -34,29 +34,43 @@ public sealed class SketchLayoutController(UserService users, SketchLayoutStore 
     [HttpPut("{id}")]
     public IActionResult Update(string id, SchemeWriteRequest request)
     {
-        var existing = store.Get(id, OwnerId, Admin);
-        if (existing == null) return NotFound();
-        var updatedAt = DateTime.UtcNow.ToString("O");
-        // Return the snapshot committed by this request, even if another writer immediately updates it.
-        try
-        {
-            return store.Update(id, OwnerId, Admin, request, updatedAt)
-            ? Ok(existing with { Document = request.Document, Revision = request.Revision + 1, UpdatedAt = updatedAt })
-            : Conflict(new { message = "方案已被其他窗口修改，请重新加载后再编辑。" });
-        }
+        // The store checks live sharing under the same lock used by revoke/transfer/delete,
+        // and returns exactly the snapshot committed by this editor.
+        try { return Respond(store.UpdateAuthorized(id, OwnerId, Admin, request)); }
         catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
     }
     [HttpDelete("{id}")]
     public IActionResult Delete(string id, [FromQuery] int revision)
-    {
-        if (store.Get(id, OwnerId, Admin) == null) return NotFound();
-        return store.Delete(id, OwnerId, Admin, revision) ? NoContent() : Conflict(new { message = "方案已更新，请重新加载后再删除。" });
-    }
+        => Respond(store.DeleteAuthorized(id, OwnerId, Admin, revision));
+
+    [HttpGet("{id}/members")]
+    public IActionResult GetMembers(string id) => Respond(store.GetMembers(id, OwnerId, Admin));
+
+    [HttpPost("{id}/members")]
+    public IActionResult AddMember(string id, SchemeMemberRequest request)
+        => request is null ? BadRequest() : Respond(store.AddMember(id, OwnerId, Admin, request.Username));
+
+    [HttpDelete("{id}/members")]
+    public IActionResult RemoveMember(string id, [FromQuery] string username)
+        => Respond(store.RemoveMember(id, OwnerId, Admin, username));
+
+    [HttpPut("{id}/owner")]
+    public IActionResult SetOwner(string id, SchemeOwnerRequest request)
+        => request is null ? BadRequest() : Respond(store.SetOwner(id, OwnerId, Admin, request.Username));
+
     [HttpPost("{id}/analysis")]
     public IActionResult Analyze(string id)
     {
         var scheme = store.Get(id, OwnerId, Admin); if (scheme == null) return NotFound();
         try { return Ok(SketchLayoutAnalyzer.Analyze(scheme.Document)); }
         catch (ArgumentException e) { return BadRequest(new { message = e.Message }); }
+    }
+
+    private IActionResult Respond<T>(SketchLayoutStore.MutationResult<T> result)
+    {
+        if (result.StatusCode == 200) return Ok(result.Value);
+        if (result.StatusCode == 204) return NoContent();
+        if (result.StatusCode == 404 && result.Code is null) return NotFound();
+        return StatusCode(result.StatusCode, new { code = result.Code, message = result.Message });
     }
 }

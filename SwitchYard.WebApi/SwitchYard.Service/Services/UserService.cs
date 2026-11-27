@@ -14,6 +14,7 @@ namespace SwitchYard.Service.Services
     /// </summary>
     public class UserService
     {
+        public const int MaxDisplayNameLength = 100;
         private readonly ILogger<UserService> _logger;
         private readonly IConfiguration _configuration;
 
@@ -79,8 +80,8 @@ namespace SwitchYard.Service.Services
             {
                 var dbConnector = DBConnector.GetDBConnector();
                 var sql = includeInactive
-                    ? "SELECT id, name, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE name = @Username"
-                    : "SELECT id, name, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE name = @Username AND isactive = 1";
+                    ? "SELECT id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE name = @Username"
+                    : "SELECT id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE name = @Username AND isactive = 1";
                 var users = dbConnector.Query<User>(sql, new { Username = username });
                 return users?.FirstOrDefault();
             }
@@ -116,8 +117,8 @@ namespace SwitchYard.Service.Services
             {
                 var dbConnector = DBConnector.GetDBConnector();
                 var sql = includeInactive
-                    ? "SELECT id, name, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE id = @Id"
-                    : "SELECT id, name, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE id = @Id AND isactive = 1";
+                    ? "SELECT id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE id = @Id"
+                    : "SELECT id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword FROM user WHERE id = @Id AND isactive = 1";
                 var users = dbConnector.Query<User>(sql, new { Id = id });
                 return users?.FirstOrDefault();
             }
@@ -137,10 +138,12 @@ namespace SwitchYard.Service.Services
             string? email = null,
             string role = "User",
             uint isActive = 1,
-            uint mustChangePassword = 0)
+            uint mustChangePassword = 0,
+            string? displayName = null)
         {
             try
             {
+                if (!TryNormalizeDisplayName(displayName, out var normalizedDisplayName)) return null;
                 var existingUser = GetUserByUsername(username);
                 if (existingUser != null)
                 {
@@ -155,6 +158,7 @@ namespace SwitchYard.Service.Services
                 {
                     Id = userId,
                     Name = username,
+                    DisplayName = normalizedDisplayName,
                     PasswordHash = hashedPassword,
                     Email = email,
                     Role = role,
@@ -164,12 +168,13 @@ namespace SwitchYard.Service.Services
                 };
 
                 var dbConnector = DBConnector.GetDBConnector();
-                var sql = @"INSERT INTO user (id, name, passwordhash, role, email, createat, isactive, mustchangepassword)
-                            VALUES (@Id, @Name, @PasswordHash, @Role, @Email, @CreateAt, @IsActive, @MustChangePassword)";
+                var sql = @"INSERT INTO user (id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword)
+                            VALUES (@Id, @Name, @DisplayName, @PasswordHash, @Role, @Email, @CreateAt, @IsActive, @MustChangePassword)";
                 var rowsAffected = dbConnector.ExecuteNonQuery(sql, new
                 {
                     Id = newUser.Id,
                     Name = newUser.Name,
+                    DisplayName = newUser.DisplayName,
                     PasswordHash = newUser.PasswordHash,
                     Role = newUser.Role,
                     Email = newUser.Email,
@@ -225,7 +230,7 @@ namespace SwitchYard.Service.Services
             try
             {
                 var dbConnector = DBConnector.GetDBConnector();
-                var sql = "SELECT id, name, passwordhash, role, email, createat, isactive, mustchangepassword FROM user ORDER BY createat DESC";
+                var sql = "SELECT id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword FROM user ORDER BY createat DESC";
                 return dbConnector.Query<User>(sql) ?? new List<User>();
             }
             catch (Exception ex)
@@ -249,7 +254,7 @@ namespace SwitchYard.Service.Services
 
                 if (!string.IsNullOrWhiteSpace(trimmedKeyword))
                 {
-                    whereSql = "WHERE id LIKE @Keyword OR name LIKE @Keyword OR role LIKE @Keyword OR email LIKE @Keyword";
+                    whereSql = "WHERE id LIKE @Keyword OR name LIKE @Keyword OR displayname LIKE @Keyword OR role LIKE @Keyword OR email LIKE @Keyword";
                     parameters.Add("Keyword", $"%{trimmedKeyword}%");
                 }
 
@@ -260,7 +265,7 @@ namespace SwitchYard.Service.Services
                 parameters.Add("Offset", Math.Max(0, (pageNumber - 1) * pageSize));
 
                 var dataSql = $@"
-                    SELECT id, name, passwordhash, role, email, createat, isactive, mustchangepassword
+                    SELECT id, name, displayname, passwordhash, role, email, createat, isactive, mustchangepassword
                     FROM user
                     {whereSql}
                     ORDER BY createat DESC, id DESC
@@ -296,10 +301,13 @@ namespace SwitchYard.Service.Services
         {
             try
             {
+                if (!TryNormalizeDisplayName(updatedUser.DisplayName, out var normalizedDisplayName)) return false;
+                var updateDisplayName = updatedUser.DisplayName is not null;
                 var dbConnector = DBConnector.GetDBConnector();
                 var sql = @"UPDATE user
                             SET id = @Id,
                                 name = @Name,
+                                displayname = CASE WHEN @UpdateDisplayName = 1 THEN @DisplayName ELSE displayname END,
                                 passwordhash = @PasswordHash,
                                 role = @Role,
                                 email = @Email,
@@ -313,6 +321,8 @@ namespace SwitchYard.Service.Services
                     CurrentUserId = currentUserId,
                     Id = updatedUser.Id,
                     Name = updatedUser.Name,
+                    DisplayName = normalizedDisplayName,
+                    UpdateDisplayName = updateDisplayName ? 1 : 0,
                     PasswordHash = updatedUser.PasswordHash,
                     Role = updatedUser.Role,
                     Email = updatedUser.Email,
@@ -334,23 +344,63 @@ namespace SwitchYard.Service.Services
         /// Update user email.
         /// </summary>
         public bool UpdateUserEmail(string userId, string? email)
+            => UpdateUserProfile(userId, email);
+
+        /// <summary>Update presentation fields while keeping login and authorization identities unchanged.</summary>
+        public bool UpdateUserProfile(string userId, string? email, string? displayName = null)
         {
             try
             {
+                if (!TryNormalizeDisplayName(displayName, out var normalizedDisplayName)) return false;
                 var dbConnector = DBConnector.GetDBConnector();
-                var sql = "UPDATE user SET email = @Email WHERE id = @Id";
+                var sql = @"UPDATE user SET email = @Email,
+                    displayname = CASE WHEN @UpdateDisplayName = 1 THEN @DisplayName ELSE displayname END WHERE id = @Id";
                 var rowsAffected = dbConnector.ExecuteNonQuery(sql, new
                 {
                     Id = userId,
-                    Email = email
+                    Email = email,
+                    DisplayName = normalizedDisplayName,
+                    UpdateDisplayName = displayName is not null ? 1 : 0
                 });
                 return rowsAffected > 0;
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Failed to update user email: {UserId}", userId);
+                _logger.LogError(ex, "Failed to update user profile: {UserId}", userId);
                 return false;
             }
+        }
+
+        /// <summary>Bulk display labels keyed by exact account identity; never reads password hashes.</summary>
+        public IReadOnlyDictionary<string, string?> GetDisplayNames(IEnumerable<string> usernames)
+        {
+            var requested = usernames.Where(name => !string.IsNullOrWhiteSpace(name)).ToHashSet(StringComparer.Ordinal);
+            var result = new Dictionary<string, string?>(StringComparer.Ordinal);
+            if (requested.Count == 0) return result;
+            try
+            {
+                var db = DBConnector.GetDBConnector();
+                foreach (var batch in requested.Chunk(500))
+                    foreach (var row in db.Query<DisplayNameRow>("SELECT name, displayname FROM user WHERE name IN @names", new { names = batch }) ?? [])
+                        // MySQL's account table may use a case-insensitive collation; identity keys must stay exact.
+                        if (requested.Contains(row.Name)) result[row.Name] = row.DisplayName;
+            }
+            catch (Exception ex) { _logger.LogError(ex, "Failed to load user display names."); }
+            return result;
+        }
+
+        public static bool TryNormalizeDisplayName(string? input, out string? displayName)
+        {
+            displayName = input?.Trim();
+            if (displayName?.Length > MaxDisplayNameLength) return false;
+            if (string.IsNullOrEmpty(displayName)) displayName = null;
+            return true;
+        }
+
+        private sealed class DisplayNameRow
+        {
+            public string Name { get; set; } = "";
+            public string? DisplayName { get; set; }
         }
 
         /// <summary>

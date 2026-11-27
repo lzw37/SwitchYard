@@ -17,7 +17,7 @@ Opening a page and obtaining API authorization are separate checks; a visible pa
 | Courses | `/courses` | Teaching videos, PDFs and fill-in-the-blank exercises |
 | Sketch layout analysis | `/sketchlayout` | Facilities, workflows, relationships and conflicts; authentication required |
 | Login / registration | `/login` / `/createuser` | Start a session or request an account |
-| Profile | `/userinfo` | View account details and change email/password |
+| Profile | `/userinfo` | View account details and change display name, email or password |
 | User management | `/usermanagement` | Administrator account management |
 | Hump instance management | `/hump/instancemanagement` | Administrator management of instances and ownership |
 | No permission | `/no-permission` | Message shown when a protected management route is denied |
@@ -49,6 +49,7 @@ The self-registration form has these requirements:
 | Input | Current web form requirement |
 | --- | --- |
 | Username | 3–50 characters; must be unique |
+| Display name | Optional, up to 100 characters; blank falls back to username |
 | Password | 6–30 characters |
 | Password confirmation | Must match the password |
 | Email | Must have a valid email format when supplied |
@@ -67,7 +68,7 @@ Client-side hashing does not replace HTTPS deployment; consult the API documenta
 
 Choose Profile from the user menu at the top right to open `/userinfo`.
 Username and role identify the current account; this page cannot be used to promote your own role.
-After changing the email address, save and check the success message.
+You can edit your display name and email address; save and check the success message. Display name (`DisplayName`) is used on pages and allows up to 100 characters. A blank value falls back to the username. Display names need not be unique; changing one does not change the login username, project ownership or sharing permissions.
 
 To change a password:
 
@@ -92,7 +93,7 @@ Entering a management address directly does not give ordinary users administrato
 
 Administrators can search and page through accounts, and perform these actions:
 
-- Create accounts with a role, email address and enabled status.
+- Create accounts with a display name, role, email address and enabled status, and search by display name.
 - Edit account details and enable or disable accounts.
 - Reset passwords; the user must change the temporary password at the next login.
 - Delete accounts; the UI and service prevent deleting the currently signed-in account.
@@ -103,7 +104,7 @@ Bulk import procedure:
 1. Download `user_info_template.xlsx` from User management.
 2. Use its first worksheet and retain the column headings.
 3. Replace example rows with real accounts; example accounts are not automatically ignored.
-4. Fill in `username`, `password`, `role`, `email` and `isActive`.
+4. Fill in `username`, `password`, `role`, `email` and `isActive`; optionally fill in `displayName` in the sixth column. Existing five-column templates remain supported.
 5. Upload the file and inspect success/failure counts and individual errors.
 6. Correct and retry failed rows only, avoiding accounts already created by the first import.
 
@@ -114,6 +115,7 @@ Bulk import procedure:
 | `role` | `User` or `Admin`; blank defaults to `User` |
 | `email` | Optional email address |
 | `isActive` | `1` enabled, `0` disabled; blank defaults to enabled |
+| `displayName` | Optional name for page display, up to 100 characters |
 
 Rows with both username and password empty are skipped; a row missing only one is reported as failed.
 The import reports each row separately. Partial success is not complete success.

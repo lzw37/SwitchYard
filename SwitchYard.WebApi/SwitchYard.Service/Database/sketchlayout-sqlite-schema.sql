@@ -10,3 +10,11 @@ CREATE TABLE IF NOT EXISTS sketchlayoutscheme (
     DocumentJson TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_sketchlayoutscheme_owner ON sketchlayoutscheme(OwnerId,UpdatedAt);
+
+CREATE TABLE IF NOT EXISTS sketchlayoutschememember (
+    SchemeID TEXT NOT NULL COLLATE BINARY,
+    UserID TEXT NOT NULL COLLATE BINARY,
+    PRIMARY KEY (SchemeID,UserID),
+    FOREIGN KEY (SchemeID) REFERENCES sketchlayoutscheme(Id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS ix_sketchlayoutschememember_user ON sketchlayoutschememember(UserID,SchemeID);

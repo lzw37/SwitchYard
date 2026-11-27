@@ -39,8 +39,7 @@ public sealed class CapacitySolveJobService
             record.Job.Settings = CapacitySolvePresetService.NormalizeSettings(record.Job.Settings ?? ReadSettings(record.Request.Input));
             if (record.Job.Status == "draft") record.Request.Input = ApplySettings(record.Request.Input, record.Job.Settings);
             record.Request.Name = record.Job.Name;
-            record.Job.InstanceId ??= record.SaturatedPlanContext?.InstanceId ?? record.Request.InstanceId ?? InputField(record.Request.Input, "instanceId");
-            record.Job.InstanceId = record.Job.InstanceId?.Trim();
+            record.Job.InstanceId = ProjectInstanceId(record);
             record.Request.InstanceId = record.Job.InstanceId;
             _jobs[record.Job.JobId] = record;
         }
@@ -58,10 +57,12 @@ public sealed class CapacitySolveJobService
         foreach (var record in records) _jobs.TryAdd(record.Job.JobId, record);
     }
 
-    public (CapacitySolveJob? Job, string? Error) CreateDraft(CapacitySolveDraftRequest request, string requestedBy)
+    public (CapacitySolveJob? Job, string? Error) CreateDraft(CapacitySolveDraftRequest request, string requestedBy, bool requestedByAdmin = false)
     {
         var instanceId = request.InstanceId?.Trim() ?? string.Empty;
         if (instanceId.Length == 0 || string.IsNullOrWhiteSpace(requestedBy)) return (null, "实例和任务所有者不能为空。");
+        if (!CapacityProjectAccess.CanReadWrite(OpenProjectDatabase(), instanceId, requestedBy, requestedByAdmin))
+            return (null, "无权访问此能力分析实例。");
         if (request.Name?.Trim().Length > 100) return (null, "任务名称最长为 100 个字符。");
         var input = request.Input?.Clone() ?? JsonSerializer.SerializeToElement<object?>(null);
         var inputError = ValidateDraftInput(instanceId, request.StationSchemeId, request.OperationPlanId, input);
@@ -87,12 +88,13 @@ public sealed class CapacitySolveJobService
         return (Clone(job), null);
     }
 
-    public (CapacitySolveJob? Job, string? Error) UpdateDraft(string jobId, CapacitySolveDraftRequest request, string currentUsername)
+    public (CapacitySolveJob? Job, string? Error) UpdateDraft(string jobId, CapacitySolveDraftRequest request, string currentUsername, bool isAdmin = false)
     {
         if (!_jobs.TryGetValue(jobId, out var record)) return (null, "任务不存在。");
         lock (record)
         {
             if (!_jobs.ContainsKey(jobId)) return (null, "任务不存在。");
+            if (!CanAccessRecord(record, currentUsername, isAdmin)) return (null, "无权访问此求解任务。");
             if (record.Job.Status != "draft") return (null, "只有尚未开始求解的草稿可以编辑。");
             if (record.Job.Revision != request.Revision) return (null, "草稿已被修改，请重新打开任务后再编辑。");
             if (!string.Equals(record.Job.InstanceId, request.InstanceId?.Trim(), StringComparison.Ordinal)) return (null, "不能更改任务所属实例。");
@@ -188,13 +190,14 @@ public sealed class CapacitySolveJobService
         lock (record)
         {
             if (!_jobs.ContainsKey(jobId)) return (null, "任务不存在。");
+            if (!CanAccessRecord(record, currentUsername, requestedByAdmin)) return (null, "无权访问此求解任务。");
             var rerun = IsTerminal(record.Job.Status);
             if (!rerun && (record.Job.Status != "draft" || !revision.HasValue)) return (null, "请等待当前任务结束后再重新求解。");
             if (revision.HasValue && record.Job.Revision != revision) return (null, "任务已更新，请刷新后再开始求解。");
             if (string.IsNullOrWhiteSpace(record.Request.AgentId) || string.IsNullOrWhiteSpace(record.Request.ModelId) || record.Request.Input.ValueKind is JsonValueKind.Undefined or JsonValueKind.Null)
                 return (null, "请选择计算代理、求解器并生成请求数据。");
             SaturatedPlanJobContext? planContext;
-            try { planContext = PreparePlanContext(record.Job, record.Request, record.SaturatedPlanContext, requestedByAdmin); }
+            try { planContext = PreparePlanContext(record.Job, record.Request, record.SaturatedPlanContext, requestedByAdmin, currentUsername); }
             catch (Exception exception) { return (null, "准备结果计划失败：" + exception.Message); }
             var job = Clone(record.Job);
             var candidate = record.WithJob(job);
@@ -230,6 +233,8 @@ public sealed class CapacitySolveJobService
         var instanceId = (saturatedPlanContext?.InstanceId ??
             (string.IsNullOrWhiteSpace(request.InstanceId) ? inputInstanceId : request.InstanceId))?.Trim();
         if (string.IsNullOrWhiteSpace(instanceId)) return (null, "求解任务必须指定所属实例。");
+        if (!CapacityProjectAccess.CanReadWrite(OpenProjectDatabase(), instanceId, requestedBy, requestedByAdmin))
+            return (null, "无权访问此能力分析实例。");
         if (!string.IsNullOrWhiteSpace(inputInstanceId) && !string.Equals(inputInstanceId, instanceId, StringComparison.Ordinal))
             return (null, "求解输入的实例与当前选择的实例不一致，请重新生成输入。");
         if (request.Name?.Trim().Length > 100) return (null, "任务名称最长为 100 个字符。");
@@ -267,7 +272,7 @@ public sealed class CapacitySolveJobService
             Request = new CapacitySolveJobRequest { Name = job.Name, InstanceId = instanceId, AgentId = request.AgentId, ModelId = request.ModelId, Input = request.Input.Clone() },
             SaturatedPlanContext = saturatedPlanContext
         };
-        try { record.SaturatedPlanContext = PreparePlanContext(job, record.Request, saturatedPlanContext, requestedByAdmin); }
+        try { record.SaturatedPlanContext = PreparePlanContext(job, record.Request, saturatedPlanContext, requestedByAdmin, requestedBy); }
         catch (Exception exception) { _agents.Release(job.AgentId, jobId); return (null, "准备结果计划失败：" + exception.Message); }
         try
         {
@@ -283,8 +288,17 @@ public sealed class CapacitySolveJobService
         return await DispatchAsync(record, jobId, connectionId, resources);
     }
 
-    private SaturatedPlanJobContext? PreparePlanContext(CapacitySolveJob job, CapacitySolveJobRequest request, SaturatedPlanJobContext? existing, bool requestedByAdmin)
+    private SaturatedPlanJobContext? PreparePlanContext(CapacitySolveJob job, CapacitySolveJobRequest request, SaturatedPlanJobContext? existing, bool requestedByAdmin, string? currentUsername = null)
     {
+        // A shared user may run somebody else's saved task. Result persistence must recheck the
+        // current runner's live project permission, not inherit the original author's authority.
+        if (existing is not null && currentUsername is not null)
+            existing = new SaturatedPlanJobContext
+            {
+                InstanceId = existing.InstanceId, StationSchemeId = existing.StationSchemeId, SourceOperationPlanId = existing.SourceOperationPlanId,
+                PresetId = existing.PresetId, PresetName = existing.PresetName, SourceSnapshot = existing.SourceSnapshot,
+                RequestedBy = currentUsername, RequestedByAdmin = requestedByAdmin
+            };
         if (existing?.SourceSnapshot != null) return existing;
         var trains = request.Input.ValueKind == JsonValueKind.Object
             ? request.Input.EnumerateObject().FirstOrDefault(property => string.Equals(property.Name, "trains", StringComparison.OrdinalIgnoreCase)).Value : default;
@@ -295,7 +309,8 @@ public sealed class CapacitySolveJobService
         return _saturatedPlans.Capture(existing ?? new SaturatedPlanJobContext
         {
             InstanceId = job.InstanceId, StationSchemeId = job.StationSchemeId, SourceOperationPlanId = job.SourceOperationPlanId,
-            RequestedBy = job.RequestedBy, RequestedByAdmin = requestedByAdmin || string.Equals(job.RequestedBy, "Admin", StringComparison.OrdinalIgnoreCase)
+            RequestedBy = currentUsername ?? job.RequestedBy,
+            RequestedByAdmin = requestedByAdmin || (currentUsername is null && string.Equals(job.RequestedBy, "Admin", StringComparison.OrdinalIgnoreCase))
         }, request.Input);
     }
 
@@ -542,13 +557,14 @@ public sealed class CapacitySolveJobService
         }
     }
 
-    public async Task<CapacitySolveJob?> CancelAsync(string jobId)
+    public async Task<CapacitySolveJob?> CancelAsync(string jobId, string currentUsername, bool isAdmin = false)
     {
         if (!_jobs.TryGetValue(jobId, out var record)) return null;
         string executionId;
         string agentId;
         lock (record)
         {
+            if (!CanAccessRecord(record, currentUsername, isAdmin)) return null;
             if (!IsActive(record.Job.Status)) return Clone(record.Job);
             record.Job.Status = "cancelling";
             record.Job.ProgressMessage = "已请求取消，等待计算代理停止（离线时将在重连后执行）";
@@ -615,11 +631,12 @@ public sealed class CapacitySolveJobService
         }
     }
 
-    public bool Delete(string jobId)
+    public bool Delete(string jobId, string currentUsername, bool isAdmin = false)
     {
         if (!_jobs.TryGetValue(jobId, out var record)) return false;
         lock (record)
         {
+            if (!CanAccessRecord(record, currentUsername, isAdmin)) return false;
             if (record.Job.Status != "draft" && !IsTerminal(record.Job.Status)) return false;
             _store.Delete(jobId);
             return _jobs.TryRemove(jobId, out _);
@@ -662,6 +679,28 @@ public sealed class CapacitySolveJobService
     public JsonElement? GetInput(string jobId) =>
         _jobs.TryGetValue(jobId, out var record) ? record.Request.Input.Clone() : null;
 
+    public bool CanAccess(string jobId, string? username, bool isAdmin = false)
+    {
+        if (!_jobs.TryGetValue(jobId, out var record)) return false;
+        lock (record) return CanAccessRecord(record, username, isAdmin);
+    }
+
+    private static bool CanAccessRecord(StoredCapacitySolveJob record, string? username, bool isAdmin)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return false;
+        var instanceId = ProjectInstanceId(record);
+        if (!string.IsNullOrWhiteSpace(instanceId))
+            return CapacityProjectAccess.CanReadWrite(OpenProjectDatabase(), instanceId, username, isAdmin);
+        // Only legacy tasks without a project retain requester-only visibility.
+        return isAdmin || string.Equals(record.Job.RequestedBy, username, StringComparison.Ordinal);
+    }
+
+    private static DBConnector OpenProjectDatabase() => DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName);
+
+    private static string? ProjectInstanceId(StoredCapacitySolveJob record) =>
+        new[] { record.Job.InstanceId, record.SaturatedPlanContext?.InstanceId, record.Request.InstanceId, InputField(record.Request.Input, "instanceId") }
+            .FirstOrDefault(value => !string.IsNullOrWhiteSpace(value))?.Trim();
+
     public IReadOnlyList<CapacitySolveJob> GetRecent(string requestedBy, bool includeAll, int limit = 50, string? instanceId = null) =>
         GetPage(requestedBy, includeAll, limit, 0, null, instanceId).Items;
 
@@ -669,7 +708,9 @@ public sealed class CapacitySolveJobService
     {
         var normalizedInstanceId = instanceId?.Trim();
         if (string.IsNullOrEmpty(normalizedInstanceId)) return (Array.Empty<CapacitySolveJob>(), 0);
-        var jobs = _jobs.Values.Where(r => includeAll || string.Equals(r.Job.RequestedBy, requestedBy, StringComparison.Ordinal))
+        if (!CapacityProjectAccess.CanReadWrite(OpenProjectDatabase(), normalizedInstanceId, requestedBy, includeAll))
+            return (Array.Empty<CapacitySolveJob>(), 0);
+        var jobs = _jobs.Values
             .Select(r => { lock (r) return WithConnectionStatus(Clone(r.Job, includeResult: false)); })
             .Where(job => string.Equals(job.InstanceId, normalizedInstanceId, StringComparison.Ordinal))
             .Where(job => string.IsNullOrEmpty(status) || (status == "active" ? IsActive(job.Status) : job.Status == status))

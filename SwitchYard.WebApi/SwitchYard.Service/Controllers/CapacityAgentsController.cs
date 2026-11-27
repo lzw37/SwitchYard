@@ -149,7 +149,7 @@ public sealed class CapacityAgentsController : ControllerBase
     {
         var username = User.Identity?.Name;
         if (string.IsNullOrWhiteSpace(username)) return Unauthorized();
-        var (job, error) = _jobs.CreateDraft(request, username);
+        var (job, error) = _jobs.CreateDraft(request, username, IsAdmin());
         return job == null ? BadRequest(new { message = error }) : CreatedAtAction(nameof(GetJob), new { jobId = job.JobId }, job);
     }
 
@@ -159,7 +159,7 @@ public sealed class CapacityAgentsController : ControllerBase
     {
         var access = CheckJobAccess(jobId, out var username);
         if (access != null) return access;
-        var (job, error) = _jobs.UpdateDraft(jobId, request, username);
+        var (job, error) = _jobs.UpdateDraft(jobId, request, username, IsAdmin());
         return job == null ? Conflict(new { message = error }) : Ok(job);
     }
 
@@ -271,7 +271,7 @@ public sealed class CapacityAgentsController : ControllerBase
                 RequestedBy = username,
                 RequestedByAdmin = IsAdmin()
             };
-            var (job, error) = await _jobs.SubmitAsync(solveRequest, username, cancellationToken, context);
+            var (job, error) = await _jobs.SubmitAsync(solveRequest, username, cancellationToken, context, requestedByAdmin: IsAdmin());
             if (job == null)
             {
                 return Conflict(new { message = error });
@@ -310,9 +310,10 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpPost("jobs/{jobId}/cancel")]
     public async Task<IActionResult> CancelJob(string jobId)
     {
-        var access = CheckJobAccess(jobId, out _);
+        var access = CheckJobAccess(jobId, out var username);
         if (access != null) return access;
-        return Ok(await _jobs.CancelAsync(jobId));
+        var job = await _jobs.CancelAsync(jobId, username, IsAdmin());
+        return job is null ? Forbid() : Ok(job);
     }
 
     [Authorize]
@@ -331,9 +332,9 @@ public sealed class CapacityAgentsController : ControllerBase
     [HttpDelete("jobs/{jobId}")]
     public IActionResult DeleteJob(string jobId)
     {
-        var access = CheckJobAccess(jobId, out _);
+        var access = CheckJobAccess(jobId, out var username);
         if (access != null) return access;
-        return _jobs.Delete(jobId) ? NoContent() : Conflict(new { message = "请先取消任务并等待计算代理确认停止，再删除记录。" });
+        return _jobs.Delete(jobId, username, IsAdmin()) ? NoContent() : Conflict(new { message = "请先取消任务并等待计算代理确认停止，再删除记录。" });
     }
 
     [Authorize]
@@ -358,22 +359,19 @@ public sealed class CapacityAgentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(username)) return Unauthorized();
         var job = _jobs.Get(jobId, includeResult: false);
         if (job == null) return NotFound();
-        return !IsAdmin() && !string.Equals(job.RequestedBy, username, StringComparison.Ordinal) ? Forbid() : null;
+        return _jobs.CanAccess(jobId, username, IsAdmin()) ? null : Forbid();
     }
 
     [Authorize]
     [HttpGet("jobs/{jobId}")]
     public IActionResult GetJob(string jobId)
     {
+        var access = CheckJobAccess(jobId, out _);
+        if (access != null) return access;
         var job = _jobs.Get(jobId);
         if (job == null)
         {
             return NotFound();
-        }
-
-        if (!IsAdmin() && !string.Equals(job.RequestedBy, User.Identity?.Name, StringComparison.Ordinal))
-        {
-            return Forbid();
         }
 
         return Ok(job);
@@ -435,7 +433,7 @@ public sealed class CapacityAgentsController : ControllerBase
             return NotFound(new { message = "能力计算实例不存在。" });
         }
 
-        if (!IsAdmin() && !string.Equals(instance.Owner, User.Identity?.Name, StringComparison.Ordinal))
+        if (!CapacityProjectAccess.CanReadWrite(dbConnector, request.InstanceId, User.Identity?.Name, IsAdmin()))
         {
             return Forbid();
         }

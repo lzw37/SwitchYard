@@ -223,8 +223,7 @@ public sealed partial class SaturatedOperationPlanService
             "SELECT ID, Name, Owner, CreatedDate, IsActive FROM capacityinstance WHERE ID = @id",
             new { id = context.InstanceId }) ?? new List<CapacityInstance>()).FirstOrDefault()
             ?? throw new InvalidOperationException("能力计算实例不存在。");
-        if (!context.RequestedByAdmin &&
-            !string.Equals(instance.Owner, context.RequestedBy, StringComparison.Ordinal))
+        if (!CapacityProjectAccess.CanReadWrite(db, context.InstanceId, context.RequestedBy, context.RequestedByAdmin))
         {
             throw new UnauthorizedAccessException("当前用户无权保存该实例的结果作业计划。");
         }

@@ -25,6 +25,9 @@
         <el-table :data="users" v-loading="loading" stripe style="width: 100%">
             <el-table-column prop="id" label="ID" min-width="170" />
             <el-table-column prop="name" :label="t('userManager.columns.username')" min-width="130" />
+            <el-table-column :label="t('common.userIdentity.displayName')" min-width="160" show-overflow-tooltip>
+                <template #default="{ row }">{{ userDisplayLabel(row) }}</template>
+            </el-table-column>
             <el-table-column prop="role" :label="t('userManager.columns.role')" min-width="120"><template #default="{ row }">{{ row.role === 'Admin' ? t('createUser.roles.admin') : row.role === 'User' ? t('createUser.roles.user') : row.role }}</template></el-table-column>
             <el-table-column prop="email" :label="t('userManager.columns.email')" min-width="180" />
             <el-table-column :label="t('userManager.columns.createdAt')" min-width="180">
@@ -71,6 +74,10 @@
                 <el-form-item :label="t('userManager.columns.username')">
                     <el-input v-model="createForm.username" />
                 </el-form-item>
+                <el-form-item :label="t('common.userIdentity.displayName')">
+                    <el-input v-model="createForm.displayName" :placeholder="t('common.userIdentity.displayNamePlaceholder')" maxlength="100" show-word-limit clearable />
+                    <div class="identity-hint">{{ t('common.userIdentity.displayNameHint') }}</div>
+                </el-form-item>
                 <el-form-item :label="t('createUser.password')">
                     <el-input v-model="createForm.password" type="password" show-password />
                 </el-form-item>
@@ -106,6 +113,10 @@
                 </el-form-item>
                 <el-form-item :label="t('userManager.columns.username')">
                     <el-input v-model="editForm.name" />
+                </el-form-item>
+                <el-form-item :label="t('common.userIdentity.displayName')">
+                    <el-input v-model="editForm.displayName" :placeholder="t('common.userIdentity.displayNamePlaceholder')" maxlength="100" show-word-limit clearable />
+                    <div class="identity-hint">{{ t('common.userIdentity.displayNameHint') }}</div>
                 </el-form-item>
                 <el-form-item :label="t('userManager.columns.role')">
                     <el-select v-model="editForm.role" style="width: 100%">
@@ -215,6 +226,7 @@ interface ImportResult {
 interface UserRecord {
     id: string
     name: string
+    displayName?: string | null
     role: string
     email?: string | null
     createAt: string
@@ -223,6 +235,7 @@ interface UserRecord {
 
 interface CreateUserPayload {
     username: string
+    displayName?: string | null
     password: string
     role: string
     email?: string | null
@@ -250,6 +263,7 @@ const editVisible = ref(false)
 const resetPasswordVisible = ref(false)
 const importResultVisible = ref(false)
 const editingSourceId = ref('')
+const editingCurrentUser = ref(false)
 
 const importing = ref(false)
 const importResult = ref<ImportResult | null>(null)
@@ -257,6 +271,7 @@ const importFileInput = ref<HTMLInputElement | null>(null)
 
 const createForm = reactive({
     username: '',
+    displayName: '',
     password: '',
     confirmPassword: '',
     role: 'User',
@@ -267,6 +282,7 @@ const createForm = reactive({
 const editForm = reactive<UserRecord>({
     id: '',
     name: '',
+    displayName: '',
     role: 'User',
     email: '',
     createAt: '',
@@ -289,6 +305,11 @@ const isCurrentUser = (user: UserRecord): boolean => {
     return !!currentUsername.value && user.name.toLowerCase() === currentUsername.value.toLowerCase()
 }
 
+const userDisplayLabel = (user: UserRecord, includeUsername = false): string => {
+    const displayName = user.displayName?.trim() || user.name
+    return includeUsername && displayName !== user.name ? `${displayName} (${user.name})` : displayName
+}
+
 const hashPassword = (password: string): string => {
     return CryptoJS.SHA256(password).toString()
 }
@@ -304,6 +325,7 @@ const formatCreateAt = (value: string): string => {
 
 const resetCreateForm = () => {
     createForm.username = ''
+    createForm.displayName = ''
     createForm.password = ''
     createForm.confirmPassword = ''
     createForm.role = 'User'
@@ -379,6 +401,10 @@ const openCreate = () => {
 }
 
 const createUser = async () => {
+    if (createForm.displayName.trim().length > 100) {
+        ElMessage.warning(t('common.userIdentity.displayNameLength'))
+        return
+    }
     if (!createForm.username.trim() || !createForm.password.trim()) {
         ElMessage.warning(t('userManager.messages.credentialsRequired'))
         return
@@ -398,6 +424,7 @@ const createUser = async () => {
     try {
         const payload: CreateUserPayload = {
             username: createForm.username.trim(),
+            displayName: createForm.displayName.trim(),
             password: hashPassword(createForm.password),
             role: createForm.role,
             isActive: Number(createForm.isActive),
@@ -421,8 +448,10 @@ const createUser = async () => {
 
 const openEdit = (row: UserRecord) => {
     editingSourceId.value = row.id
+    editingCurrentUser.value = row.name === currentUsername.value
     editForm.id = row.id
     editForm.name = row.name
+    editForm.displayName = row.displayName || ''
     editForm.role = row.role
     editForm.email = row.email || ''
     editForm.createAt = normalizeCreateAt(row.createAt)
@@ -432,6 +461,10 @@ const openEdit = (row: UserRecord) => {
 
 const saveUser = async () => {
     if (!editingSourceId.value) return
+    if ((editForm.displayName?.trim().length || 0) > 100) {
+        ElMessage.warning(t('common.userIdentity.displayNameLength'))
+        return
+    }
 
     if (!editForm.id.trim() || !editForm.name.trim() || !editForm.role.trim()) {
         ElMessage.warning(t('userManager.messages.requiredFields'))
@@ -440,14 +473,17 @@ const saveUser = async () => {
 
     saving.value = true
     try {
-        await axios.put(`/api/Admin/users/${editingSourceId.value}`, {
+        const displayName = editForm.displayName?.trim() || ''
+        const response = await axios.put<UserRecord>(`/api/Admin/users/${editingSourceId.value}`, {
             id: editForm.id.trim(),
             name: editForm.name.trim(),
+            displayName,
             role: editForm.role.trim(),
             email: editForm.email?.trim() || null,
             createAt: editForm.createAt,
             isActive: Number(editForm.isActive),
         })
+        if (editingCurrentUser.value) authStore.updateProfile({ displayName: response.data?.displayName === undefined ? displayName : response.data.displayName })
 
         ElMessage.success(t('userManager.messages.saveSuccess'))
         editVisible.value = false
@@ -474,7 +510,7 @@ const confirmDelete = async (row: UserRecord) => {
 
     try {
         await ElMessageBox.confirm(
-            t('userManager.messages.deleteConfirm', { username: row.name }),
+            t('userManager.messages.deleteConfirm', { username: userDisplayLabel(row, true) }),
             t('userManager.dialogs.deleteTitle'),
             {
                 type: 'warning',
@@ -606,6 +642,7 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+.identity-hint { margin-top:4px; color:var(--el-text-color-secondary); font-size:12px; line-height:1.5; }
 .user-management {
     padding: 16px;
 }

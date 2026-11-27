@@ -40,6 +40,8 @@ namespace SwitchYard.Service.Models
         /// </summary>
         public string Name { get; set; } = string.Empty;
 
+        public string? DisplayName { get; set; }
+
         /// <summary>
         /// 角色
         /// </summary>

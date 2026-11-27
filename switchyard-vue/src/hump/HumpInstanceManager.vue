@@ -19,7 +19,9 @@
                 <el-table :data="pagedInstances" class="instance-table" height="100%" v-loading="parentLoading" highlight-current-row row-key="id" :current-row-key="selectedId" @row-click="selectRow">
                     <el-table-column prop="id" label="ID" width="180" show-overflow-tooltip />
                     <el-table-column prop="name" :label="t('humpInstance.columns.name')" min-width="140" show-overflow-tooltip />
-                    <el-table-column prop="owner" :label="t('humpInstance.columns.owner')" min-width="110" show-overflow-tooltip />
+                    <el-table-column prop="owner" :label="t('humpInstance.columns.owner')" min-width="140" show-overflow-tooltip>
+                        <template #default="{ row }">{{ ownerLabel(row) }}</template>
+                    </el-table-column>
                     <el-table-column :label="t('humpInstance.columns.isActive')" width="90">
                         <template #default="{ row }"><el-tag :type="row.isActive === 1 ? 'success' : 'info'" size="small">{{ t(row.isActive === 1 ? 'humpInstance.status.active' : 'humpInstance.status.inactive') }}</el-tag></template>
                     </el-table-column>
@@ -41,16 +43,16 @@
                     <div v-if="selectedInstance" class="header-actions">
                         <el-button size="small" type="success" :icon="CopyDocument" :disabled="busy || parentLoading" @click="openCopy(selectedInstance)">{{ t('humpInstance.buttons.copy') }}</el-button>
                         <el-button size="small" :icon="Edit" :disabled="busy || parentLoading" @click="openEdit(selectedInstance)">{{ t('humpInstance.buttons.edit') }}</el-button>
-                        <el-button size="small" type="danger" :icon="Delete" :disabled="busy || parentLoading" @click="confirmDelete(selectedInstance)">{{ t('humpInstance.buttons.delete') }}</el-button>
+                        <el-button v-if="canDeleteInstance(selectedInstance)" size="small" type="danger" :icon="Delete" :disabled="busy || parentLoading" @click="confirmDelete(selectedInstance)">{{ t('humpInstance.buttons.delete') }}</el-button>
                     </div>
                 </div>
                 <el-descriptions v-if="selectedInstance" :column="1" border>
                     <el-descriptions-item label="ID">{{ selectedInstance.id }}</el-descriptions-item>
                     <el-descriptions-item :label="t('humpInstance.columns.name')">{{ selectedInstance.name }}</el-descriptions-item>
-                    <el-descriptions-item :label="t('humpInstance.columns.owner')">{{ selectedInstance.owner }}</el-descriptions-item>
                     <el-descriptions-item :label="t('humpInstance.columns.createdDate')">{{ formatDate(selectedInstance.createdDate) }}</el-descriptions-item>
                     <el-descriptions-item :label="t('humpInstance.columns.isActive')"><el-tag :type="selectedInstance.isActive === 1 ? 'success' : 'info'">{{ t(selectedInstance.isActive === 1 ? 'humpInstance.status.active' : 'humpInstance.status.inactive') }}</el-tag></el-descriptions-item>
                 </el-descriptions>
+                <ProjectAccessEditor v-if="selectedInstance" :project="selectedAccess" :api="accessApi" :disabled="saving || copying || deleting || parentLoading" :before-owner-change="beforeOwnerChange" @busy="accessBusy = $event" @owner-changed="handleOwnerChanged" />
                 <el-empty v-else :description="t('humpMain.instances.selectDetails')" />
             </section>
         </div>
@@ -154,12 +156,18 @@ import type { FormInstance, FormRules } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { DEFAULT_PAGE_SIZES } from '@/types/pagination'
 import { getHumpMissingReferenceMessage } from '@/utils/humpMissingReference'
+import ProjectAccessEditor from '@/components/projects/ProjectAccessEditor.vue'
+import { accessTarget, createProjectAccessApi, userLabel } from '@/components/projects/projectAccess'
+import type { ProjectOwnerUpdate } from '@/components/projects/projectAccess'
 
 interface HumpInstance {
-    id?: string
+    id: string
     name: string
-    owner?: string
-    createdDate?: string
+    owner: string
+    ownerDisplayName?: string | null
+    canManage?: boolean
+    canDelete?: boolean
+    createdDate: string
     isActive: number
 }
 
@@ -168,12 +176,13 @@ const props = withDefaults(defineProps<{
     currentInstance?: HumpInstance | null
     parentLoading?: boolean
     unavailable?: boolean
+    beforeProjectUnavailable?: (id: string) => boolean | Promise<boolean>
 }>(), { instances: () => [], currentInstance: null, parentLoading: false, unavailable: false })
 const emit = defineEmits<{
     refresh: []
     load: [id: string]
     unload: []
-    instancesChanged: []
+    instancesChanged: [confirmedProjectId?: string, updatedProject?: HumpInstance]
     deleted: [id: string]
 }>()
 
@@ -188,12 +197,17 @@ const { width: viewportWidth } = useViewportSize()
 const selectedInstance = computed(() => props.instances.find(item => item.id === selectedId.value) || null)
 const filteredInstances = computed(() => {
     const query = filter.value.trim().toLowerCase()
-    return query ? props.instances.filter(item => [item.id, item.name, item.owner].some(value => (value || '').toLowerCase().includes(query))) : props.instances
+    return query ? props.instances.filter(item => [item.id, item.name, item.owner, item.ownerDisplayName].some(value => (value || '').toLowerCase().includes(query))) : props.instances
 })
+const ownerLabel = (instance: HumpInstance) => userLabel(instance.owner || '', instance.ownerDisplayName)
+const selectedAccess = computed(() => accessTarget(selectedInstance.value, authStore))
+const accessApi = createProjectAccessApi(axios, 'Hump')
+const accessBusy = ref(false)
+let confirmedOwnerProject = ''
 const saving = ref(false)
 const copying = ref(false)
 const deleting = ref(false)
-const busy = computed(() => saving.value || copying.value || deleting.value)
+const busy = computed(() => saving.value || copying.value || deleting.value || accessBusy.value)
 const dialogVisible = ref(false)
 const copyDialogVisible = ref(false)
 const dialogMode = ref<'create' | 'edit'>('create')
@@ -270,6 +284,19 @@ watch(() => filteredInstances.value.length, count => {
 })
 
 function selectRow(row: HumpInstance) { selectedId.value = row.id || '' }
+function canDeleteInstance(row?: HumpInstance | null) { return accessTarget(row, authStore)?.canDelete === true }
+async function beforeOwnerChange(id: string, username: string) {
+    const project = props.instances.find(item => item.id === id)
+    confirmedOwnerProject = ''
+    if (props.currentInstance?.id !== id || authStore.isAdmin || username === project?.owner) return true
+    if (!props.beforeProjectUnavailable || !await props.beforeProjectUnavailable(id)) return false
+    confirmedOwnerProject = id
+    return true
+}
+function handleOwnerChanged(update: ProjectOwnerUpdate) {
+    emit('instancesChanged', confirmedOwnerProject === update.project.id ? confirmedOwnerProject : undefined, update.data as HumpInstance)
+    confirmedOwnerProject = ''
+}
 function loadInstance(row: HumpInstance) {
     if (!row.id || row.isActive !== 1 || busy.value || props.parentLoading) return
     selectedId.value = row.id
@@ -399,7 +426,6 @@ const editInstance = async () => {
         await axios.put('/Hump/EditInstance', {
             id: formData.id,
             name: formData.name.trim(),
-            owner: formData.owner,
             isActive: formData.isActive,
         })
         ElMessage.success(t('humpInstance.messages.editSuccess'))
@@ -412,6 +438,7 @@ const editInstance = async () => {
 }
 
 const confirmDelete = (row: HumpInstance) => {
+    if (busy.value || props.parentLoading || !canDeleteInstance(props.instances.find(item => item.id === row.id))) return
     ElMessageBox.confirm(
         t('humpInstance.messages.deleteConfirm', { name: row.name }),
         t('humpInstance.dialogs.deleteTitle'),
@@ -431,9 +458,11 @@ const confirmDelete = (row: HumpInstance) => {
 }
 
 const deleteInstance = async (id: string) => {
-    if (busy.value) return
+    if (busy.value || props.parentLoading || !canDeleteInstance(props.instances.find(item => item.id === id))) return
     deleting.value = true
     try {
+        if (props.beforeProjectUnavailable && !await props.beforeProjectUnavailable(id)) return
+        if (!canDeleteInstance(props.instances.find(item => item.id === id))) return
         await axios.delete('/Hump/DeleteInstance', {
             params: { id }, timeout: 0,
         })

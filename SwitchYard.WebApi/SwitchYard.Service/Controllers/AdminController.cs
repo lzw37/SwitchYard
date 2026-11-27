@@ -38,6 +38,7 @@ namespace SwitchYard.Service.Controllers
                     {
                         id = user.Id,
                         name = user.Name,
+                        displayName = user.DisplayName,
                         role = user.Role,
                         email = user.Email,
                         createAt = user.CreateAt,
@@ -66,6 +67,7 @@ namespace SwitchYard.Service.Controllers
                     {
                         Id = user.Id,
                         Name = user.Name,
+                        DisplayName = user.DisplayName,
                         Role = user.Role,
                         Email = user.Email,
                         CreateAt = user.CreateAt,
@@ -96,6 +98,9 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest(new { message = "Username and password cannot be empty" });
                 }
 
+                if (!UserService.TryNormalizeDisplayName(request.DisplayName, out var displayName))
+                    return BadRequest(new { message = "Display name cannot exceed 100 characters." });
+
                 if (request.IsActive != 0 && request.IsActive != 1)
                 {
                     return BadRequest(new { message = "isActive must be 0 or 1" });
@@ -120,7 +125,8 @@ namespace SwitchYard.Service.Controllers
                     string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
                     normalizedRole,
                     request.IsActive,
-                    mustChangePassword: 1
+                    mustChangePassword: 1,
+                    displayName: displayName
                 );
 
                 if (createdUser == null)
@@ -158,6 +164,7 @@ namespace SwitchYard.Service.Controllers
                 {
                     id = createdUser.Id,
                     name = createdUser.Name,
+                    displayName = createdUser.DisplayName,
                     role = createdUser.Role,
                     email = createdUser.Email,
                     createAt = createdUser.CreateAt,
@@ -181,6 +188,9 @@ namespace SwitchYard.Service.Controllers
                 {
                     return BadRequest(new { message = "User ID cannot be empty" });
                 }
+
+                if (!UserService.TryNormalizeDisplayName(request.DisplayName, out var displayName))
+                    return BadRequest(new { message = "Display name cannot exceed 100 characters." });
 
                 var currentUser = _userService.GetUserById(id);
                 if (currentUser == null)
@@ -231,6 +241,8 @@ namespace SwitchYard.Service.Controllers
                 {
                     Id = newUserId,
                     Name = newUsername,
+                    // Preserve null as an omitted update; the service distinguishes it from an empty clear request.
+                    DisplayName = request.DisplayName,
                     PasswordHash = currentUser.PasswordHash,
                     Role = normalizedRole,
                     Email = string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
@@ -249,6 +261,7 @@ namespace SwitchYard.Service.Controllers
                 {
                     id = updatedUser.Id,
                     name = updatedUser.Name,
+                    displayName = request.DisplayName is null ? currentUser.DisplayName : displayName,
                     role = updatedUser.Role,
                     email = updatedUser.Email,
                     createAt = updatedUser.CreateAt,
@@ -359,9 +372,10 @@ namespace SwitchYard.Service.Controllers
             ws.Cell(1, 3).Value = "role";
             ws.Cell(1, 4).Value = "email";
             ws.Cell(1, 5).Value = "isActive";
+            ws.Cell(1, 6).Value = "displayName";
 
             // Style headers
-            var headerRange = ws.Range(1, 1, 1, 5);
+            var headerRange = ws.Range(1, 1, 1, 6);
             headerRange.Style.Font.Bold = true;
             headerRange.Style.Fill.BackgroundColor = XLColor.FromHtml("#4472C4");
             headerRange.Style.Font.FontColor = XLColor.White;
@@ -373,12 +387,14 @@ namespace SwitchYard.Service.Controllers
             ws.Cell(2, 3).Value = "User";
             ws.Cell(2, 4).Value = "zhangsan@example.com";
             ws.Cell(2, 5).Value = 1;
+            ws.Cell(2, 6).Value = "张三";
 
             ws.Cell(3, 1).Value = "lisi_admin";
             ws.Cell(3, 2).Value = "Admin@456";
             ws.Cell(3, 3).Value = "Admin";
             ws.Cell(3, 4).Value = "";
             ws.Cell(3, 5).Value = 1;
+            ws.Cell(3, 6).Value = "李四";
 
             // Auto-fit columns
             ws.Columns().AdjustToContents();
@@ -441,6 +457,9 @@ namespace SwitchYard.Service.Controllers
                     var role = GetCell(wsRow, "role", 3);
                     var email = GetCell(wsRow, "email", 4);
                     var isActiveStr = GetCell(wsRow, "isActive", 5);
+                    // The optional new column is header-based so older five-column imports remain unchanged.
+                    var displayNameInput = colIndex.TryGetValue("displayName", out var displayNameColumn)
+                        ? wsRow.Cell(displayNameColumn).GetString() : null;
 
                     // Skip completely empty rows
                     if (string.IsNullOrEmpty(username) && string.IsNullOrEmpty(password))
@@ -450,6 +469,13 @@ namespace SwitchYard.Service.Controllers
                     {
                         failedCount++;
                         results.Add(new { row = rowNum, username, success = false, error = "用户名和密码不能为空" });
+                        continue;
+                    }
+
+                    if (!UserService.TryNormalizeDisplayName(displayNameInput, out var displayName))
+                    {
+                        failedCount++;
+                        results.Add(new { row = rowNum, username, success = false, error = "姓名不能超过100个字符" });
                         continue;
                     }
 
@@ -495,7 +521,8 @@ namespace SwitchYard.Service.Controllers
                         string.IsNullOrEmpty(email) ? null : email,
                         normalizedRole,
                         isActive,
-                        mustChangePassword: 1
+                        mustChangePassword: 1,
+                        displayName: displayName
                     );
 
                     if (createdUser == null)

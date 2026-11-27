@@ -107,6 +107,9 @@ export interface SchemeSummary {
   id: string;
   ownerId: string;
   ownerName: string;
+  ownerDisplayName?: string | null;
+  canManage?: boolean;
+  canDelete?: boolean;
   name: string;
   description: string;
   revision: number;
@@ -117,6 +120,9 @@ export interface SchemeDetail {
   id: string;
   ownerId: string;
   ownerName: string;
+  ownerDisplayName?: string | null;
+  canManage?: boolean;
+  canDelete?: boolean;
   revision: number;
   createdAt: string;
   updatedAt: string;

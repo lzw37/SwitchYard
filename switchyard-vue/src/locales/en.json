@@ -242,7 +242,7 @@
     },
     "login": {
         "title": "User Login",
-        "usernamePlaceholder": "Please enter username",
+        "usernamePlaceholder": "Please enter login username",
         "passwordPlaceholder": "Please enter password",
         "login": "Sign In",
         "registerPrompt": "Don't have an account?",
@@ -259,7 +259,7 @@
     },
     "createUser": {
         "title": "Create New User",
-        "username": "Username",
+        "username": "Login username",
         "password": "Password",
         "confirmPassword": "Confirm Password",
         "email": "Email",
@@ -296,10 +296,10 @@
         "networkError": "Network error, please try again later"
     },
     "userManager": {
-        "searchPlaceholder": "Search ID, username, email or role",
+        "searchPlaceholder": "Search ID, login username, display name, email or role",
         "refresh": "Refresh",
         "columns": {
-            "username": "Username",
+            "username": "Login username",
             "email": "Email",
             "role": "Role",
             "active": "Activation",
@@ -365,7 +365,7 @@
     "userInfo": {
         "title": "User Profile",
         "labels": {
-            "username": "Username",
+            "username": "Login username",
             "email": "Email",
             "role": "Role"
         },
@@ -389,6 +389,12 @@
         }
     },
     "common": {
+        "userIdentity": {
+            "displayName": "Display name",
+            "displayNamePlaceholder": "Optional; leave blank to use the login username",
+            "displayNameHint": "Shown on pages; does not change the login username or access permissions.",
+            "displayNameLength": "Display name cannot exceed 100 characters"
+        },
         "confirm": "Confirm",
         "cancel": "Cancel",
         "titles": {
@@ -1438,7 +1444,7 @@
             "source": "Source Project",
             "newName": "New Project Name",
             "defaultName": "{name} Copy",
-            "generatedIdHint": "Copies the entire project and its data with new IDs and updated references. Active solve jobs become drafts."
+            "generatedIdHint": "Copies the entire project and its data with new IDs and updated references. Active solve jobs become drafts. The new project does not inherit shared users."
         },
         "placeholder": {
             "newName": "Please enter a new project name",
@@ -1449,7 +1455,45 @@
             "copyError": "Failed to copy project"
         }
     },
+    "projectAccess": {
+        "leaveTitle": "Leave current project",
+        "leaveConfirm": "Continuing will leave the current project and discard unsaved changes. Continue?",
+        "owner": "Owner",
+        "members": "Access users",
+        "change": "Change",
+        "add": "Add",
+        "refresh": "Refresh",
+        "ownerPlaceholder": "Enter the new owner's username",
+        "memberPlaceholder": "Enter the username to add",
+        "loading": "Loading access users…",
+        "empty": "No shared users added",
+        "loadError": "Failed to load access users",
+        "ownerError": "Failed to change the project owner. Please try again",
+        "addError": "Failed to add the access user. Please try again",
+        "removeError": "Failed to remove the access user. Please try again",
+        "userNotFound": "This username does not exist. Check it and try again",
+        "alreadyOwner": "This user already owns the project and does not need to be added"
+    },
     "capacityProjects": {
+        "ownership": {
+            "change": "Change",
+            "username": "New owner's username",
+            "placeholder": "Enter the new owner's username",
+            "saveError": "Failed to change the project owner. Please try again"
+        },
+        "sharing": {
+            "users": "Access users",
+            "loading": "Loading access users…",
+            "empty": "No shared users added",
+            "addUsers": "Add an access user",
+            "placeholder": "Enter the username to add",
+            "add": "Add",
+            "loadError": "Failed to load access users",
+            "addError": "Failed to add the access user. Please try again",
+            "removeError": "Failed to remove the access user. Please try again",
+            "userNotFound": "This username does not exist. Check it and try again",
+            "projectOwner": "This user already owns the project and does not need to be added"
+        },
         "archive": {
             "export": "Export project",
             "import": "Import project",
@@ -1459,8 +1503,7 @@
             "noFile": "Choose a .capacity file (up to 100 MiB)",
             "name": "New project name",
             "namePlaceholder": "Leave blank to keep the archived project name",
-            "exportHint": "Exports all saved project data, solve jobs, results and logs in one .capacity ZIP package with separate JSON files for each data type. Save changes in each workspace before exporting.",
-            "importHint": "Imports all data as a new project owned by your account, with new IDs and preserved references. Existing projects are kept. Active solve jobs become drafts. Load the imported project from the list when ready.",
+            "importHint": "Imports all data as a new project owned by your account, with new IDs and preserved references. Existing projects are kept. Active solve jobs become drafts. The new project does not inherit shared users. Load it from the list when ready.",
             "uploading": "Uploading project file…",
             "restoring": "Validating and importing the project. Please wait…",
             "invalidFile": "Choose a valid, nonempty .capacity file",

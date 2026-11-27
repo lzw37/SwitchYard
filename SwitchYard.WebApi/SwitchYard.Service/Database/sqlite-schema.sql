@@ -1,6 +1,7 @@
 CREATE TABLE IF NOT EXISTS "user" (
     "id" TEXT NULL,
     "name" TEXT NULL,
+    "displayname" TEXT NULL,
     "passwordhash" TEXT NULL,
     "createat" DATETIME NULL,
     "role" TEXT NULL,

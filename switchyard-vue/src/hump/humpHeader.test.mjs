@@ -5,6 +5,7 @@ import { runInNewContext } from 'node:vm'
 import { parse, compileScript, compileTemplate } from '@vue/compiler-sfc'
 import ts from 'typescript'
 import * as vue from 'vue'
+import * as projectAccess from '../components/projects/projectAccess.ts'
 
 const flush = () => new Promise(setImmediate)
 function fixture(t, file = './HumpMain.vue', options = {}) {
@@ -14,7 +15,7 @@ function fixture(t, file = './HumpMain.vue', options = {}) {
     }).outputText
     const exports = {}, cleanup = [], events = [], navigation = [], messages = []
     const storage = options.storage || new Map()
-    const auth = vue.reactive({ username: 'test', role: 'Admin', hydrateFromStorage() {}, clearAuth() { this.username = ''; this.role = '' } })
+    const auth = vue.reactive({ username: 'test', role: 'Admin', get isAdmin() { return this.role === 'Admin' }, hydrateFromStorage() {}, clearAuth() { this.username = ''; this.role = '' } })
     const locale = vue.ref('zh')
     runInNewContext(source, { exports, console: { error() {} }, window: { removeEventListener() {} }, localStorage: {
         getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
@@ -24,10 +25,11 @@ function fixture(t, file = './HumpMain.vue', options = {}) {
         if (name === 'vue-router') return { useRouter: () => ({ push: path => navigation.push(path), replace: path => navigation.push(path) }) }
         if (name === '@/stores/auth') return { useAuthStore: () => auth }
         if (name === '@/utils/axios') return { default: options.api || { get: async () => ({ data: options.rows || [] }) } }
-        if (name === 'element-plus') return { ElMessage: Object.fromEntries(['error', 'success'].map(kind => [kind, message => messages.push({ kind, message })])), ElMessageBox: { confirm: async () => {} } }
+        if (name === 'element-plus') return { ElMessage: Object.fromEntries(['error', 'success'].map(kind => [kind, message => messages.push({ kind, message })])), ElMessageBox: { confirm: options.confirm || (async () => {}) } }
         if (name === '@/types/pagination') return { DEFAULT_PAGE_SIZES: [10, 20, 50, 100] }
         if (name === '@/components/ui/useViewportSize') return { useViewportSize: () => ({ width: vue.ref(1280) }) }
         if (name === '@/utils/humpMissingReference') return { getHumpMissingReferenceMessage: (_error, key) => key }
+        if (name === '@/components/projects/projectAccess') return projectAccess
         if (name === '@element-plus/icons-vue' || name.endsWith('.vue')) return {}
         throw new Error(`Unexpected import ${name}`)
     } })
@@ -105,6 +107,11 @@ test('the header buttons open management and toggle language through the actual 
     assert.equal(f.storage.get('locale'), 'en')
     control(f, 'language-switch').props.onClick()
     assert.equal(f.locale.value, 'zh')
+    assert.equal(f.state.userDisplayName.value, 'test')
+    f.auth.displayName = '  页面名称  '
+    assert.equal(f.state.userDisplayName.value, '页面名称')
+    assert.equal(f.storage.get('hump:current-instance:test'), 'A', 'display names do not change remembered-account keys')
+    f.auth.displayName = ' '
     assert.equal(f.state.userDisplayName.value, 'test')
     assert.equal(f.state.userDisplayRole.value, 'createUser.roles.admin')
     f.auth.role = 'User'
@@ -262,4 +269,97 @@ test('creation and copying select new details while retaining the loaded instanc
     assert.equal(f.state.selectedId.value, 'copy')
     assert.equal(f.props.currentInstance.id, 'A')
     assert.equal(f.events.some(([name]) => name === 'load'), false)
+})
+
+test('shared Hump users can edit metadata without sending owner and cannot delete a complete project', async t => {
+    const project = { id: 'A', name: 'Shared', owner: 'other', ownerDisplayName: 'Other User', isActive: 1, canManage: false, canDelete: false }
+    const writes = []
+    const f = fixture(t, './HumpInstanceManager.vue', {
+        props: { instances: [project], currentInstance: project },
+        api: { put: async (url, body) => { writes.push({ url, body }); return { data: 'ok' } }, delete: () => assert.fail('shared users must not delete the project') },
+    })
+    f.state.openEdit(project)
+    f.state.formData.owner = 'forged-owner'
+    await f.state.editInstance()
+    assert.equal(writes.length, 1)
+    assert.equal('owner' in writes[0].body, false)
+    assert.equal(f.state.selectedAccess.value.canManage, false, 'server flags override even an admin account fixture')
+    assert.equal(f.state.ownerLabel(project), 'Other User（other）')
+    await f.state.deleteInstance('A')
+    f.state.confirmDelete(project)
+})
+
+test('transferring a loaded Hump project requires confirmation and applies ownership loss even if refresh fails', async t => {
+    const project = { id: 'A', name: 'Current', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    let reject = false, prompts = 0, failRefresh = false
+    const f = fixture(t, undefined, {
+        api: { get: async () => { if (failRefresh) throw new Error('offline'); return { data: [project] } } },
+        confirm: async () => { prompts++; if (reject) throw new Error('cancel') },
+    })
+    await f.state.initializeInstances()
+    f.state.loadInstance('A')
+    reject = true
+    assert.equal(await f.state.beforeProjectUnavailable('A'), false)
+    assert.equal(f.state.selectedLine.value, 'A')
+    reject = false
+    assert.equal(await f.state.beforeProjectUnavailable('A'), true)
+    assert.equal(prompts, 2)
+    const manager = fixture(t, './HumpInstanceManager.vue', { props: { instances: [project], currentInstance: project, beforeProjectUnavailable: f.state.beforeProjectUnavailable } })
+    manager.auth.role = 'User'
+    assert.equal(await manager.state.beforeOwnerChange('A', 'other'), true)
+    failRefresh = true
+    const changed = { ...project, owner: 'other', canManage: false, canDelete: false }
+    manager.state.handleOwnerChanged({ project: { id: 'A', owner: 'other', canManage: false, canDelete: false }, data: changed })
+    assert.equal(manager.events[0][1], 'A')
+    f.state.handleInstancesChanged('A', changed)
+    assert.equal(f.state.selectedLine.value, null)
+    assert.equal(f.state.lines.value.length, 0)
+    await flush()
+    assert.equal(f.state.lines.value.length, 0)
+    assert.equal(f.state.showInstanceManager.value, true)
+    manager.props.beforeProjectUnavailable = undefined
+    assert.equal(await manager.state.beforeOwnerChange('A', 'other'), false, 'missing guard cannot silently confirm losing the current workspace')
+})
+
+test('administrator Hump ownership updates preserve the current project and immediately update its owner label', async t => {
+    const project = { id: 'A', name: 'Current', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    let fail = false
+    const f = fixture(t, undefined, { api: { get: async () => { if (fail) throw new Error('offline'); return { data: [project] } } } })
+    await f.state.initializeInstances()
+    f.state.loadInstance('A')
+    fail = true
+    f.state.handleInstancesChanged(undefined, { ...project, owner: 'other', ownerDisplayName: 'Other' })
+    await flush()
+    assert.equal(f.state.selectedLine.value, 'A')
+    assert.equal(f.state.currentInstance.value.ownerDisplayName, 'Other')
+})
+
+test('admin Hump list ignores stale pagination responses after ownership changes and editing never resends owner', async t => {
+    const project = { id: 'A', name: 'Old', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    const pending = [], writes = []
+    const f = fixture(t, '../views/HumpInstanceManagement.vue', {
+        api: {
+            get: () => new Promise(resolve => pending.push(resolve)),
+            put: async (url, body) => { writes.push({ url, body }); return { data: 'ok' } },
+        },
+    })
+    const first = f.state.loadInstances()
+    const changed = { ...project, owner: 'Other', ownerDisplayName: 'New Owner' }
+    f.state.instances.value = [project]
+    f.state.handleOwnerChanged({ project: { id: 'A', owner: 'Other', canManage: true, canDelete: true }, data: changed })
+    pending[0]({ data: { items: [project], totalCount: 1, pageNumber: 1, pageSize: 10 } })
+    await first
+    assert.equal(f.state.instances.value[0].owner, 'Other')
+    assert.equal(f.state.loading.value, true)
+    pending[1]({ data: { items: [changed], totalCount: 1, pageNumber: 1, pageSize: 10 } })
+    await flush()
+    f.state.openEdit(changed)
+    f.state.formRef.value = { validate: async () => true }
+    f.state.formData.owner = 'forged-id'
+    const saving = f.state.handleSubmit()
+    await flush()
+    assert.equal('owner' in writes[0].body, false)
+    pending[2]({ data: { items: [changed], totalCount: 1, pageNumber: 1, pageSize: 10 } })
+    await saving
+    assert.equal(f.state.loading.value, false)
 })

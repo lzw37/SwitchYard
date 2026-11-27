@@ -4,6 +4,19 @@ namespace SwitchYard.Service.Services;
 /// Callers own the transaction.</summary>
 public static class HumpDataLifecycle
 {
+    public static void DeleteInstanceChildren(DBConnector db, string instanceID)
+    {
+        // Delete dependent data and account-local access together under the caller's project lock.
+        foreach (var table in new[]
+        {
+            "headwaycheckdata", "headwaycheckresult", "headwaycheckwagon", "headwaycheckscheme",
+            "retarderstatus", "humpcalculationdata", "humpcalculation", "vpositionsegment", "vposition", "humpscheme",
+            "retarder", "switch", "positionsegment", "position", "slopeline", "wagonconcept", "operationcondition",
+            HumpProjectAccess.TableName
+        })
+            DeleteAndVerify(db, table, "InstanceID=@instanceID", new { instanceID });
+    }
+
     public static void RemoveCalculationReferences(DBConnector db, string instanceID, IEnumerable<string> calculationIDs)
     {
         foreach (var batch in calculationIDs.Distinct(StringComparer.Ordinal).Chunk(400))

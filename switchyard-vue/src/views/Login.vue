@@ -61,6 +61,7 @@ interface LoginResponse {
     refreshToken: string;
     refreshTokenExpiresIn: number;
     name: string;
+    displayName?: string | null;
     role: string;
     mustChangePassword?: boolean;
 }
@@ -135,6 +136,7 @@ const handleLogin = async () => {
                     refreshToken: data.refreshToken,
                     refreshTokenExpiresIn: data.refreshTokenExpiresIn,
                     username: data.name,
+                    displayName: data.displayName,
                     role: data.role || "User",
                     mustChangePassword: data.mustChangePassword === true,
                 });

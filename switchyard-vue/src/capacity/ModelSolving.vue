@@ -224,7 +224,6 @@ import { normalizePlanNavigation, type PlanNavigationScope, type PlanNavigationR
 import { Connection, Document, Download, Edit, MagicStick, Refresh, VideoPlay, View } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useDeferredTabRefresh } from './useDeferredTabRefresh'
-import { useAuthStore } from '@/stores/auth'
 import { useCapacityStore } from '@/stores/capacity'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useI18n } from 'vue-i18n'
@@ -286,7 +285,6 @@ const { t } = useI18n()
 const stationSchemes = ref<StationScheme[]>([])
 const operationPlans = ref<OperationPlan[]>([])
 const agents = ref<CapacityAgent[]>([])
-const authStore = useAuthStore()
 const capacityStore = useCapacityStore()
 const stationSchemeId = ref(capacityStore.stationSchemeId(props.selectedInstanceId))
 const operationPlanId = ref('')
@@ -356,7 +354,7 @@ const canSubmit = computed(() => {
         job && job.instanceId === props.selectedInstanceId && !isSolveJobActive(job.status) &&
         (job.status !== 'draft' || (!formLocked.value && inputJson.value.trim())) &&
         selectedAgent.value?.isConnected &&
-        (selectedAgent.value?.canUse || (job.status !== 'draft' && authStore.isAdmin && job.requestedBy !== authStore.username)) &&
+        selectedAgent.value?.canUse &&
         selectedAgent.value?.isAvailable &&
         selectedModelId.value &&
         !submitting.value && !creatingTask.value && !managementBusy.value,
