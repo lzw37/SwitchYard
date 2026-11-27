@@ -11,12 +11,24 @@ import pinia from "@/stores";
 import { useAuthStore } from "@/stores/auth";
 import { getLoginUrl } from "./authRedirect";
 
+declare module "axios" {
+    interface AxiosRequestConfig {
+        /** The caller renders request errors in its own interface. Authentication still refreshes normally. */
+        skipErrorMessage?: boolean;
+    }
+}
+
 interface RefreshResponse {
     token: string;
     tokenType?: string;
     expiresIn?: number;
     refreshToken?: string;
     refreshTokenExpiresIn?: number;
+    name?: string;
+    username?: string;
+    displayName?: string | null;
+    role?: string;
+    mustChangePassword?: boolean;
 }
 
 interface RetriableRequestConfig extends InternalAxiosRequestConfig {
@@ -119,9 +131,10 @@ const refreshAccessToken = async (): Promise<string> => {
                     expiresIn: data.expiresIn,
                     refreshToken: data.refreshToken,
                     refreshTokenExpiresIn: data.refreshTokenExpiresIn,
-                    username: authStore.username,
-                    role: authStore.role,
-                    mustChangePassword: authStore.mustChangePassword,
+                    username: data.username || data.name || authStore.username,
+                    displayName: data.displayName === undefined ? authStore.displayName : data.displayName,
+                    role: data.role ?? authStore.role,
+                    mustChangePassword: data.mustChangePassword ?? authStore.mustChangePassword,
                 });
 
                 return data.token;
@@ -177,6 +190,9 @@ axios.interceptors.response.use(
         // Leaving a lazy 3D page intentionally cancels its pending data loads.
         if (axios.isCancel(error)) return Promise.reject(error);
         const originalRequest = error.config as RetriableRequestConfig | undefined;
+        if (originalRequest?.skipErrorMessage && error.response?.status !== 401) {
+            return Promise.reject(error);
+        }
 
         if (error.response) {
             if (isHumpMissingReferencePayload(error.response.data)) {

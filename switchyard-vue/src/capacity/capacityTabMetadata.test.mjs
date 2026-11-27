@@ -15,7 +15,7 @@ function fixture(t, file, props, api, extras = {}) {
     const exports = {}, unmount = [], events = []
     let leaveRoute
     const storage = extras.storage || new Map()
-    runInNewContext(source, { exports, console: { error() {} }, AbortController, localStorage: {
+    runInNewContext(source, { exports, console: { error() {} }, AbortController, Blob, FormData, ...extras.globals, localStorage: {
         getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value), removeItem: key => storage.delete(key),
     }, require(name) {
         if (name === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { unmount.push(fn) } }
@@ -31,7 +31,7 @@ function fixture(t, file, props, api, extras = {}) {
     } })
     const scope = vue.effectScope()
     const reactiveProps = vue.reactive(props)
-    const state = scope.run(() => exports.default.setup(reactiveProps, { expose() {}, emit: (...args) => events.push(args) }))
+    const state = scope.run(() => exports.default.setup(reactiveProps, { expose() {}, emit: (...args) => { events.push(args); extras.emit?.(...args) } }))
     t.after(() => { unmount.forEach(fn => fn()); scope.stop() })
     return { state, props: reactiveProps, events, storage, leaveRoute: () => leaveRoute() }
 }
@@ -226,12 +226,636 @@ test('startup lookup failure still opens project management for retry', async t 
     assert.equal(f.state.activeTab.value, 'stationLayout')
 })
 
-function projectManagerFixture(t, rows, api = {}) {
+function projectManagerFixture(t, rows, api = {}, extras = {}) {
     return fixture(t, './CapacityInstanceManager.vue', { instances: rows, currentInstance: rows[0] || null, loading: false, unavailable: false }, api, {
         '@/components/ui/useViewportSize': { useViewportSize: () => ({ width: vue.ref(1280) }) },
         '@/types/pagination': { DEFAULT_PAGE_SIZES: [10, 20, 50, 100] },
+        ...extras,
     })
 }
+
+test('display names label project users while sharing payloads and ownership keep canonical usernames', async t => {
+    const row = { id: 'A', name: 'Project', owner: 'owner-account', ownerDisplayName: '展示名称', isActive: 1, canManage: true }
+    const requests = []
+    const f = projectManagerFixture(t, [row], {
+        get: async url => {
+            assert.equal(url, '/Capacity/GetProjectMemberDetails')
+            return { data: [{ username: 'alice-account', displayName: '相同显示名称' }, { username: 'bob-account', displayName: '相同显示名称' }] }
+        },
+        delete: async (url, config) => {
+            requests.push({ url, config })
+            return { data: [{ username: 'bob-account', displayName: '相同显示名称' }] }
+        },
+    }, { auth: { username: 'owner-account', displayName: '展示名称' } })
+    await flush()
+    assert.equal(f.state.projectOwnerLabel(row), '展示名称（owner-account）')
+    assert.equal(f.state.projectOwnerLabel({ ...row, ownerDisplayName: row.owner }), 'owner-account（owner-account）')
+    assert.equal(f.state.projectMemberLabel('alice-account'), '相同显示名称（alice-account）')
+    assert.equal(f.state.projectMemberLabel('bob-account'), '相同显示名称（bob-account）')
+    f.state.memberDisplayNames.value.same = 'same'
+    assert.equal(f.state.projectMemberLabel('same'), 'same（same）')
+    for (const username of ['toString', 'constructor', '__proto__']) assert.equal(f.state.projectMemberLabel(username), username)
+    f.state.filter.value = '展示名称'
+    assert.equal(f.state.filteredInstances.value.length, 1)
+    assert.equal(f.state.canManageProject({ ...row, canManage: undefined, owner: 'another-account', ownerDisplayName: 'owner-account' }), false)
+    await f.state.removeProjectMember('alice-account')
+    assert.equal(requests[0].url, '/Capacity/RemoveProjectMember')
+    assert.equal(requests[0].config.params.username, 'alice-account')
+    assert.equal(requests[0].config.params.instanceID, 'A')
+    assert.equal(requests[0].config.skipErrorMessage, true)
+    assert.deepEqual([...f.state.projectMembers.value], ['bob-account'])
+})
+
+test('Capacity header uses the display name but remembers the project under the login account', async t => {
+    const rows = [{ id: 'A', name: 'Project', isActive: 1 }]
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => ({ data: rows }) }, { auth: { username: 'login-account', displayName: '  页面名称  ' } })
+    await f.state.initializeProjects()
+    f.state.loadProject(rows[0])
+    assert.equal(f.state.userDisplayName.value, '页面名称')
+    assert.equal(f.storage.get('capacity:current-project:login-account'), 'A')
+    assert.equal(f.storage.has('capacity:current-project:页面名称'), false)
+})
+
+test('server project capabilities override account ownership and shared users cannot manage or delete projects', async t => {
+    const project = { id: 'A', name: 'Shared project', owner: 'test', isActive: 1, canManage: false, canDelete: false }
+    const writes = []
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: ['test', 'colleague'] }),
+        post: async (...args) => writes.push(args), put: async (...args) => writes.push(args), delete: async (...args) => writes.push(args),
+    }, { auth: { isAdmin: true } })
+    await flush()
+    assert.deepEqual([...f.state.projectMembers.value], ['test', 'colleague'])
+    assert.equal(f.state.canManageProject(project), false, 'explicit capabilities take precedence even for an admin account')
+    assert.equal(f.state.canDeleteProject(project), false)
+    f.state.openEdit(project)
+    await f.state.openOwnerInput()
+    assert.equal(f.state.ownerInputVisible.value, false)
+    f.state.ownerInputVisible.value = true
+    f.state.ownerInput.value = 'outsider'
+    await f.state.saveProjectOwner()
+    f.state.memberInput.value = 'outsider'
+    await f.state.addProjectMember()
+    await f.state.removeProjectMember('colleague')
+    f.state.confirmDelete(project)
+    await f.state.deleteInstance('A')
+    await flush()
+    assert.deepEqual(writes, [])
+    assert.deepEqual(f.events, [])
+    const regular = projectManagerFixture(t, [], {}, { auth: { isAdmin: false } })
+    assert.equal(regular.state.canManageProject({ ...project, canManage: undefined }), true, 'legacy owner response remains manageable')
+    assert.equal(regular.state.canDeleteProject({ ...project, owner: 'someone-else', canManage: undefined, canDelete: undefined }), false, 'missing capabilities never grant a shared user ownership')
+})
+
+test('project name and status edits never include owner changes, even for project managers', async t => {
+    for (const canManage of [false, true]) {
+    const project = { id: 'A', name: 'Shared project', owner: 'owner', isActive: 1, canManage, canDelete: canManage }
+    const writes = [], releases = []
+    const f = projectManagerFixture(t, [project], { get: async () => ({ data: ['test'] }), put: async (...args) => writes.push(args) })
+    f.props.beforeProjectUnavailable = async id => { releases.push(id); return false }
+    f.state.openEdit(project)
+    f.state.formData.name = 'Updated by collaborator'
+    f.state.formData.owner = 'other-owner'
+    await f.state.editInstance()
+    assert.equal(writes.length, 1)
+    assert.equal(writes[0][0], '/Capacity/EditInstance')
+    assert.equal(writes[0][1].name, 'Updated by collaborator')
+    assert.equal('owner' in writes[0][1], false, 'a forged owner form field is never sent by a shared user')
+    assert.deepEqual(releases, [], 'the original owner differing from the current user does not leave the project')
+    assert.equal(f.props.currentInstance.id, 'A')
+    f.state.formData.isActive = 0
+    await f.state.editInstance()
+    assert.equal(writes.length, 1)
+    assert.deepEqual(releases, ['A'], 'deactivating a loaded shared project still protects unsaved work')
+    }
+})
+
+test('inline sharing waits for saved server details and prevents overlapping adds or removals', async t => {
+    const project = { id: 'A', name: 'Owned project', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    const requests = [], pending = []
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: ['Existing'] }),
+        post: (url, body, config) => {
+            requests.push({ url, body, config })
+            return new Promise(resolve => pending.push(resolve))
+        },
+        delete: () => assert.fail('overlapping removal is blocked'),
+    })
+    await flush()
+    f.state.memberInput.value = '  Alice  '
+    const adding = f.state.addProjectMember()
+    await f.state.addProjectMember()
+    await f.state.removeProjectMember('Existing')
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].url, '/Capacity/AddProjectMember')
+    assert.equal(requests[0].body.instanceID, 'A')
+    assert.equal(requests[0].body.username, 'Alice')
+    assert.equal(requests[0].config.skipErrorMessage, true)
+    assert.deepEqual([...f.state.projectMembers.value], ['Existing'], 'pending users are not rendered as saved tags')
+    assert.equal(f.state.memberInput.value, '  Alice  ')
+    assert.equal(f.state.busy.value, true)
+    pending[0]({ data: [{ username: 'Existing', displayName: null }, { username: 'Alice', displayName: '爱丽丝' }] })
+    await adding
+    assert.deepEqual([...f.state.projectMembers.value], ['Existing', 'Alice'])
+    assert.equal(f.state.projectMemberLabel('Alice'), '爱丽丝（Alice）')
+    assert.equal(f.state.memberInput.value, '')
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [['instancesChanged']])
+})
+
+test('sharing preserves distinct usernames that differ only in case', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'Owner', isActive: 1, canManage: true }
+    const saved = []
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: [{ username: 'Alice', displayName: 'Same label' }] }),
+        post: async (_url, body) => {
+            saved.push(body)
+            return { data: [{ username: 'Alice', displayName: 'Same label' }, { username: 'alice', displayName: 'Same label' }] }
+        },
+        delete: async (_url, config) => { saved.push(config.params); return { data: [{ username: 'alice', displayName: 'Same label' }] } },
+    }, { auth: { username: 'owner' } })
+    await flush()
+    assert.equal(f.state.canManageProject(project), true, 'the server capability remains authoritative')
+    assert.equal(f.state.canManageProject({ ...project, canManage: undefined }), false, 'legacy fallback does not confuse Owner with owner')
+    f.state.memberInput.value = 'alice'
+    await f.state.addProjectMember()
+    assert.equal(saved[0].username, 'alice')
+    assert.deepEqual([...f.state.projectMembers.value], ['Alice', 'alice'])
+    await f.state.removeProjectMember('Alice')
+    assert.equal(saved[1].username, 'Alice')
+    assert.deepEqual([...f.state.projectMembers.value], ['alice'])
+})
+
+test('transferring ownership to a case-distinct account protects the loaded project draft', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'Owner', isActive: 1, canManage: true }
+    const releases = [], writes = []
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: [] }), put: async (...args) => writes.push(args),
+    }, { auth: { username: 'Owner', isAdmin: false } })
+    f.props.beforeProjectUnavailable = async id => { releases.push(id); return false }
+    await f.state.openOwnerInput()
+    f.state.ownerInput.value = 'owner'
+    await f.state.saveProjectOwner()
+    assert.deepEqual(releases, ['A'])
+    assert.deepEqual(writes, [])
+})
+
+test('owner editing focuses inline, preserves same-project input, and supports cancellation without submitting IME', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'test', isActive: 1, canManage: true }
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: [] }), put: () => assert.fail('composition and cancel must not submit'),
+    })
+    let focused = 0, prevented = 0, stopped = 0
+    f.state.ownerInputRef.value = { focus() { focused++ } }
+    await f.state.openOwnerInput()
+    assert.equal(f.state.ownerInputVisible.value, true)
+    assert.equal(focused, 1)
+    f.state.ownerInput.value = 'new-owner'
+    f.props.instances = [{ ...project, name: 'Refreshed' }]
+    await flush()
+    assert.equal(f.state.ownerInput.value, 'new-owner')
+    assert.equal(f.state.ownerInputVisible.value, true)
+    const event = { key: 'Enter', preventDefault() { prevented++ }, stopPropagation() { stopped++ } }
+    f.state.handleOwnerKeydown({ ...event, isComposing: true })
+    f.state.handleOwnerKeydown({ ...event, keyCode: 229 })
+    f.state.ownerInputComposing.value = true
+    f.state.handleOwnerKeydown(event)
+    f.state.handleOwnerKeydown({ ...event, key: 'Escape' })
+    assert.equal(f.state.ownerInputVisible.value, true)
+    assert.equal(prevented, 0)
+    f.state.ownerInputComposing.value = false
+    f.state.handleOwnerKeydown({ ...event, key: 'Escape' })
+    assert.equal(prevented, 1)
+    assert.equal(stopped, 1)
+    assert.equal(f.state.ownerInputVisible.value, false)
+    assert.equal(f.state.ownerInput.value, '')
+    await f.state.openOwnerInput()
+    f.state.ownerInput.value = 'new-owner'
+    f.state.cancelOwnerInput()
+    assert.equal(f.state.ownerInputVisible.value, false)
+})
+
+test('owner transfer validates one exact username, blocks overlapping writes, and publishes returned capabilities', async t => {
+    for (const isAdmin of [false, true]) {
+        const project = { id: 'A', name: 'Project', owner: 'Owner', isActive: 1, canManage: true, canDelete: true }
+        const result = { ...project, name: 'Latest project name', owner: 'owner', ownerDisplayName: '新所有者', canManage: isAdmin, canDelete: isAdmin }
+        const requests = [], guarded = []
+        let finish
+        const f = projectManagerFixture(t, [project], {
+            get: async () => ({ data: [] }),
+            put: (url, body, config) => { requests.push({ url, body, config }); return new Promise(resolve => { finish = resolve }) },
+            post: () => assert.fail('membership writes are blocked during owner transfer'),
+        }, { auth: { username: 'Owner', isAdmin } })
+        f.props.beforeProjectUnavailable = async id => { guarded.push(id); return true }
+        await f.state.openOwnerInput()
+        f.state.ownerInput.value = '  owner  '
+        f.state.handleOwnerKeydown({ key: 'Enter', preventDefault() {} })
+        await flush()
+        await f.state.saveProjectOwner()
+        f.state.memberInput.value = 'Another'
+        await f.state.addProjectMember()
+        f.state.cancelOwnerInput()
+        assert.equal(f.state.ownerInputVisible.value, true, 'the pending request cannot be canceled locally')
+        assert.equal(requests.length, 1)
+        assert.equal(requests[0].url, '/Capacity/SetProjectOwner')
+        assert.deepEqual({ ...requests[0].body }, { instanceID: 'A', username: 'owner' })
+        assert.equal(requests[0].config.skipErrorMessage, true)
+        assert.deepEqual(guarded, isAdmin ? [] : ['A'])
+        finish({ data: result })
+        await flush()
+        assert.equal(f.state.ownerInputVisible.value, false)
+        assert.equal(f.state.ownerInput.value, '')
+        assert.equal(f.state.busy.value, false)
+        assert.deepEqual(f.events, [['instancesChanged', isAdmin ? undefined : 'A', result]])
+    }
+})
+
+test('unchanged owner saves are idempotent and failed owner lookups retain inline input and current owner', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    let writes = 0
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: [] }),
+        put: async (_url, body) => {
+            writes++
+            if (body.username !== 'test') throw { response: { status: 404, data: { code: 'user_not_found' } } }
+            return { data: project }
+        },
+    })
+    f.props.beforeProjectUnavailable = () => assert.fail('the same owner does not release the loaded project')
+    await f.state.openOwnerInput()
+    f.state.ownerInput.value = 'test'
+    await f.state.saveProjectOwner()
+    assert.equal(writes, 1)
+    assert.deepEqual(f.events, [['instancesChanged', undefined, project]])
+    f.props.currentInstance = null
+    await f.state.openOwnerInput()
+    f.state.ownerInput.value = 'missing-owner'
+    await f.state.saveProjectOwner()
+    assert.equal(writes, 2)
+    assert.equal(f.state.ownerError.value, 'capacityProjects.sharing.userNotFound')
+    assert.equal(f.state.ownerInput.value, 'missing-owner')
+    assert.equal(f.state.ownerInputVisible.value, true)
+    assert.equal(f.state.selectedProject.value.owner, 'test')
+    f.props.instances = [{ ...project, canManage: false, canDelete: false }]
+    await flush()
+    assert.equal(f.state.ownerInputVisible.value, false)
+    await f.state.saveProjectOwner()
+    assert.equal(writes, 2)
+})
+
+test('owner transfer rechecks scope and permissions after the loaded-project draft confirmation', async t => {
+    for (const revoke of [false, true]) {
+        const projects = ['A', 'B'].map(id => ({ id, name: id, owner: 'test', isActive: 1, canManage: true }))
+        const f = projectManagerFixture(t, projects, {
+            get: async () => ({ data: [] }), put: () => assert.fail('the old project must not be transferred after its confirmation becomes stale'),
+        })
+        let confirm
+        f.props.beforeProjectUnavailable = id => { assert.equal(id, 'A'); return new Promise(resolve => { confirm = resolve }) }
+        await f.state.openOwnerInput()
+        f.state.ownerInput.value = 'new-owner'
+        const saving = f.state.saveProjectOwner()
+        if (revoke) f.props.instances = [{ ...projects[0], canManage: false }, projects[1]]
+        else f.state.selectRow(projects[1])
+        await flush()
+        confirm(true)
+        await saving
+        assert.equal(f.state.busy.value, false)
+        assert.deepEqual(f.events, [])
+    }
+})
+
+test('a late owner response cannot close another project input or display an old inline error', async t => {
+    for (const fails of [false, true]) {
+        const projects = ['A', 'B'].map(id => ({ id, name: id, owner: 'test', isActive: 1, canManage: true, canDelete: true }))
+        let finish, reject
+        const f = projectManagerFixture(t, projects, {
+            get: async () => ({ data: [] }),
+            put: () => new Promise((resolve, fail) => { finish = resolve; reject = fail }),
+        })
+        f.props.currentInstance = null
+        await f.state.openOwnerInput()
+        f.state.ownerInput.value = 'NewA'
+        const saving = f.state.saveProjectOwner()
+        f.state.selectRow(projects[1])
+        await flush()
+        f.state.ownerInputVisible.value = true
+        f.state.ownerInput.value = 'NewB'
+        if (fails) reject({ response: { data: { code: 'user_not_found' } } })
+        else finish({ data: { ...projects[0], owner: 'NewA', canManage: false, canDelete: false } })
+        await saving
+        assert.equal(f.state.ownerInputVisible.value, true)
+        assert.equal(f.state.ownerInput.value, 'NewB')
+        assert.equal(f.state.ownerError.value, '')
+        assert.equal(f.state.selectedProject.value.id, 'B')
+    }
+})
+
+test('owner response immediately removes lost access or applies retained admin capabilities even if the list refresh fails', async t => {
+    for (const isAdmin of [false, true]) {
+    const project = { id: 'A', name: 'Project', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    let fail = false
+    const f = fixture(t, './CapacityMain.vue', {}, { get: async () => {
+        if (fail) throw new Error('Refresh failed')
+        return { data: [project] }
+    } })
+    await f.state.loadInstances()
+    f.state.loadProject(f.state.instances.value[0])
+    assert.equal(f.state.selectedInstance.value, 'A')
+    fail = true
+    const changed = { ...project, owner: 'new-owner', ownerDisplayName: 'New Owner', canManage: isAdmin, canDelete: isAdmin }
+    f.state.handleInstancesChanged(isAdmin ? undefined : 'A', changed)
+    assert.equal(f.state.instances.value.length, isAdmin ? 1 : 0, 'lost-access details disappear before the network refresh')
+    assert.equal(f.state.selectedInstance.value, isAdmin ? 'A' : null, 'only the owner losing access unloads the confirmed project')
+    await flush()
+    assert.equal(f.state.instances.value.length, isAdmin ? 1 : 0)
+    assert.equal(f.state.selectedInstance.value, isAdmin ? 'A' : null)
+    if (isAdmin) {
+        assert.equal(f.state.instances.value[0].ownerDisplayName, 'New Owner')
+        assert.equal(f.state.instances.value[0].canManage, true)
+        assert.equal(f.state.instances.value[0].canDelete, true)
+    }
+    }
+})
+
+test('transferring ownership does not read members again after the current account loses access', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    let reads = 0
+    const f = projectManagerFixture(t, [project], {
+        get: async () => { reads++; return { data: ['colleague'] } },
+        put: async () => ({ data: { ...project, owner: 'new-owner', canManage: false, canDelete: false } }),
+    }, { emit: (name, _confirmedId, updated) => {
+        if (name === 'instancesChanged' && updated) f.props.instances = [updated]
+    } })
+    f.props.beforeProjectUnavailable = async () => true
+    await flush()
+    assert.equal(reads, 1)
+    await f.state.openOwnerInput()
+    f.state.ownerInput.value = 'new-owner'
+    await f.state.saveProjectOwner()
+    await flush()
+    assert.equal(reads, 1, 'an inaccessible member GET could otherwise cause a global authentication redirect')
+    assert.equal(f.state.selectedProject.value.canManage, false)
+    assert.equal(f.state.selectedProject.value.owner, 'new-owner')
+    assert.deepEqual([...f.state.projectMembers.value], [])
+})
+
+test('late member reads never replace another project membership and failed refreshes retain saved tags', async t => {
+    const projects = [{ id: 'A', name: 'Alpha', owner: 'test', isActive: 1, canManage: true }, { id: 'B', name: 'Beta', owner: 'test', isActive: 1, canManage: true }]
+    const pending = []
+    const f = projectManagerFixture(t, projects, { get: (_url, options) => new Promise((resolve, reject) => pending.push({ id: options.params.instanceID, resolve, reject })) })
+    assert.equal(pending[0].id, 'A')
+    f.state.selectRow(projects[1])
+    await flush()
+    pending[1].resolve({ data: ['BetaUser'] })
+    await flush()
+    pending[0].resolve({ data: ['AlphaUser'] })
+    await flush()
+    assert.deepEqual([...f.state.projectMembers.value], ['BetaUser'])
+    const refresh = f.state.loadProjectMembers('B')
+    pending[2].reject({ response: { data: 'No longer accessible.' } })
+    await refresh
+    assert.equal(f.state.membersLoadedFor.value, 'B')
+    assert.match(f.state.membersError.value, /No longer accessible/)
+    assert.deepEqual([...f.state.projectMembers.value], ['BetaUser'])
+})
+
+test('sharing errors stay inline, preserve saved users and input, and revoked capabilities prevent writes', async t => {
+    const project = { id: 'A', name: 'Owned project', owner: 'test', isActive: 1, canManage: true, canDelete: true }
+    let writes = 0
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: ['Existing'] }),
+        post: async () => { writes++; throw { response: { status: 404, data: { code: 'user_not_found' } } } },
+        delete: async () => { writes++; throw { response: { data: 'Network failure.' } } },
+    })
+    await flush()
+    f.state.memberInput.value = 'missing-user'
+    await f.state.addProjectMember()
+    assert.equal(writes, 1)
+    assert.deepEqual([...f.state.projectMembers.value], ['Existing'])
+    assert.equal(f.state.memberInput.value, 'missing-user')
+    assert.equal(f.state.sharingError.value, 'capacityProjects.sharing.userNotFound')
+    assert.equal(f.state.busy.value, false)
+    await f.state.removeProjectMember('Existing')
+    assert.equal(writes, 2)
+    assert.deepEqual([...f.state.projectMembers.value], ['Existing'])
+    assert.match(f.state.sharingError.value, /Network failure/)
+    f.props.instances = [{ ...project, canManage: false, canDelete: false }]
+    await flush()
+    await f.state.addProjectMember()
+    await f.state.removeProjectMember('Existing')
+    assert.equal(writes, 2)
+    assert.deepEqual([...f.state.projectMembers.value], ['Existing'])
+    assert.deepEqual(f.events, [])
+})
+
+test('inline membership accepts one username and Enter does not submit Chinese IME composition', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'test', isActive: 1, canManage: true }
+    const requests = []
+    const f = projectManagerFixture(t, [project], {
+        get: async () => ({ data: [] }),
+        post: async (_url, body) => {
+            requests.push(body)
+            throw { response: { status: 400, data: { code: body.username === 'test' ? 'project_owner' : 'user_not_found' } } }
+        },
+    })
+    await flush()
+    f.state.memberInput.value = 'Alice,Bob'
+    let prevented = 0
+    const enter = { key: 'Enter', preventDefault() { prevented++ } }
+    f.state.handleMemberKeydown({ ...enter, isComposing: true })
+    f.state.handleMemberKeydown({ ...enter, keyCode: 229 })
+    f.state.memberInputComposing.value = true
+    f.state.handleMemberKeydown(enter)
+    f.state.memberInputComposing.value = false
+    assert.equal(requests.length, 0)
+    assert.equal(prevented, 0)
+    f.state.handleMemberKeydown(enter)
+    await flush()
+    assert.equal(requests.length, 1)
+    assert.equal(requests[0].username, 'Alice,Bob', 'one input is one username, never a batch or user ID lookup')
+    assert.equal(prevented, 1)
+    assert.equal(f.state.memberInput.value, 'Alice,Bob')
+    assert.equal(f.state.sharingError.value, 'capacityProjects.sharing.userNotFound')
+    f.state.memberInput.value = 'test'
+    await f.state.addProjectMember()
+    assert.equal(f.state.sharingError.value, 'capacityProjects.sharing.projectOwner')
+    assert.deepEqual([...f.state.projectMembers.value], [])
+})
+
+test('project metadata refresh reloads same-project member display names and preserves unfinished input', async t => {
+    const project = { id: 'A', name: 'Project', owner: 'test', isActive: 1, canManage: true }
+    let members = [{ username: 'alice', displayName: 'Before' }], reads = 0, finish
+    const f = projectManagerFixture(t, [project], {
+        get: async () => { reads++; return { data: members } },
+        post: () => new Promise(resolve => { finish = resolve }),
+    })
+    await flush()
+    f.state.memberInput.value = 'unfinished'
+    members = [{ username: 'alice', displayName: 'After' }, { username: 'bob', displayName: null }]
+    f.props.instances = [{ ...project }]
+    await flush()
+    assert.equal(reads, 2)
+    assert.equal(f.state.projectMemberLabel('alice'), 'After（alice）')
+    assert.deepEqual([...f.state.projectMembers.value], ['alice', 'bob'])
+    assert.equal(f.state.memberInput.value, 'unfinished')
+    const adding = f.state.addProjectMember()
+    f.props.instances = [{ ...project, name: 'Updated' }]
+    await flush()
+    assert.equal(reads, 2, 'same-project refresh waits for a pending membership write')
+    members = [...members, { username: 'unfinished', displayName: null }]
+    finish({ data: members })
+    await adding
+    assert.equal(reads, 3)
+    assert.deepEqual([...f.state.projectMembers.value], ['alice', 'bob', 'unfinished'])
+})
+
+test('late membership writes cannot change another project tags, input or inline errors', async t => {
+    for (const fail of [false, true]) {
+        const projects = ['A', 'B'].map(id => ({ id, name: id, owner: 'test', isActive: 1, canManage: true }))
+        let finish, reject
+        const f = projectManagerFixture(t, projects, {
+            get: async (_url, config) => ({ data: [config.params.instanceID + 'User'] }),
+            post: () => new Promise((resolve, fail) => { finish = resolve; reject = fail }),
+        })
+        await flush()
+        f.state.memberInput.value = 'NewAlpha'
+        const adding = f.state.addProjectMember()
+        f.state.selectRow(projects[1])
+        await flush()
+        f.state.memberInput.value = 'BetaDraft'
+        if (fail) reject({ response: { data: { code: 'user_not_found' } } })
+        else finish({ data: ['AUser', 'NewAlpha'] })
+        await adding
+        assert.deepEqual([...f.state.projectMembers.value], ['BUser'])
+        assert.equal(f.state.memberInput.value, 'BetaDraft')
+        assert.equal(f.state.sharingError.value, '')
+        assert.equal(f.state.busy.value, false)
+    }
+})
+
+test('revisiting a project during a pending write refreshes its members after the write completes', async t => {
+    const projects = ['A', 'B'].map(id => ({ id, name: id, owner: 'test', isActive: 1, canManage: true }))
+    let saved = ['AUser'], finish, reads = 0
+    const f = projectManagerFixture(t, projects, {
+        get: async (_url, config) => { reads++; return { data: config.params.instanceID === 'A' ? saved : ['BUser'] } },
+        post: () => new Promise(resolve => { finish = resolve }),
+    })
+    await flush()
+    f.state.memberInput.value = 'NewAlpha'
+    const adding = f.state.addProjectMember()
+    f.state.selectRow(projects[1])
+    await flush()
+    f.state.selectRow(projects[0])
+    await flush()
+    f.state.memberInput.value = 'NewDraft'
+    assert.equal(reads, 3)
+    saved = ['AUser', 'NewAlpha']
+    finish({ data: saved })
+    await adding
+    assert.equal(reads, 4)
+    assert.deepEqual([...f.state.projectMembers.value], saved)
+    assert.equal(f.state.memberInput.value, 'NewDraft', 'the completed old request must not clear a new input')
+})
+
+test('archive import uploads multipart data, reports progress, and selects the new project without loading it', async t => {
+    const current = { id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }
+    let request, finish
+    const f = projectManagerFixture(t, [current], {
+        post: (url, data, config) => {
+            request = { url, data, config }
+            return new Promise(resolve => { finish = resolve })
+        },
+    })
+    f.state.openImport()
+    f.state.importFormRef.value = { validate: async () => true }
+    f.state.importForm.name = '  Migrated project  '
+    const input = { files: [new File(['{}'], 'project.capacity')], value: 'selected-file' }
+    f.state.selectArchiveFile({ target: input })
+    assert.equal(input.value, '', 'the same file can be selected again')
+    const pending = f.state.importProject()
+    const duplicate = f.state.importProject()
+    await flush()
+    assert.equal(request.url, '/Capacity/ImportProject')
+    assert.ok(request.data instanceof FormData)
+    assert.equal(request.data.get('file').name, 'project.capacity')
+    assert.equal(request.data.get('name'), 'Migrated project')
+    assert.equal(request.config.headers['Content-Type'], 'multipart/form-data')
+    assert.equal(request.config.timeout, 0)
+    assert.equal(f.state.busy.value, true)
+    await duplicate
+    request.config.onUploadProgress({ loaded: 4, total: 4 })
+    assert.equal(f.state.importProgress.value, 100)
+    f.state.loadProject(current)
+    assert.equal(f.events.length, 0, 'loading is blocked until the import finishes')
+    finish({ data: { id: 'B', name: 'Migrated project', owner: 'test', isActive: 1 } })
+    await pending
+    assert.equal(f.state.busy.value, false)
+    assert.equal(f.state.selectedId.value, 'B')
+    assert.equal(f.props.currentInstance.id, 'A')
+    assert.deepEqual(f.events, [['instancesChanged']])
+    assert.equal(f.state.importDialogVisible.value, false)
+    assert.equal(f.state.archiveFile.value, null)
+})
+
+test('invalid archive files cannot be submitted and failed imports retain the file for retry', async t => {
+    let writes = 0
+    const f = projectManagerFixture(t, [], { post: async (_url, data) => {
+        writes++
+        assert.equal(data.has('name'), false, 'empty name preserves the archived name')
+        throw { response: { status: 400, data: 'Unsupported archive version.' } }
+    } })
+    f.state.openImport()
+    f.state.importFormRef.value = { validate: async () => true }
+    for (const file of [{ name: 'wrong.txt', size: 4 }, { name: 'empty.capacity', size: 0 }, { name: 'large.capacity', size: 100 * 1024 * 1024 + 1 }]) {
+        f.state.selectArchiveFile({ target: { files: [file], value: '' } })
+        assert.equal(f.state.archiveFile.value, null)
+        assert.ok(f.state.importError.value)
+        await f.state.importProject()
+    }
+    assert.equal(writes, 0)
+    const file = new File(['{}'], 'project.capacity')
+    f.state.selectArchiveFile({ target: { files: [file], value: '' } })
+    await f.state.importProject()
+    assert.equal(writes, 1)
+    assert.match(f.state.importError.value, /Unsupported archive version/)
+    assert.equal(f.state.importDialogVisible.value, true)
+    assert.equal(f.state.archiveFile.value, file)
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [])
+})
+
+test('project export downloads one archive, sanitizes its filename, and releases the URL', async t => {
+    const project = { id: 'A', name: 'Invalid/name:?', owner: 'test', isActive: 1 }
+    const blob = new Blob(['{}'], { type: 'application/zip' })
+    let request, clicked = false, removed = false, revoked, cleanup
+    const link = { click() { clicked = true }, remove() { removed = true } }
+    const f = projectManagerFixture(t, [project], { get: async (...args) => { request = args; return { data: blob } } }, {
+        globals: {
+            URL: { createObjectURL: value => { assert.equal(value, blob); return 'blob:archive' }, revokeObjectURL: url => { revoked = url } },
+            document: { createElement: name => { assert.equal(name, 'a'); return link }, body: { append: value => { assert.equal(value, link) } } },
+            window: { setTimeout: fn => { cleanup = fn } },
+        },
+    })
+    await f.state.exportProject(project)
+    assert.equal(request[0], '/Capacity/ExportProject')
+    assert.equal(request[1].params.instanceID, 'A')
+    assert.equal(request[1].responseType, 'blob')
+    assert.equal(request[1].timeout, 0)
+    assert.equal(link.download, 'Invalid_name___A.capacity')
+    assert.equal(clicked && removed, true)
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [])
+    cleanup()
+    assert.equal(revoked, 'blob:archive')
+})
+
+test('export errors decode the blob response and release the busy state', async t => {
+    const project = { id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }
+    const f = projectManagerFixture(t, [project], { get: async () => { throw { response: { status: 400, data: new Blob(['Snapshot changed.']) } } } })
+    assert.equal(await f.state.archiveErrorMessage({ response: { status: 400, data: new Blob(['Snapshot changed.']) } }, 'failed'), 'failed: Snapshot changed.')
+    await f.state.exportProject(project)
+    assert.equal(f.state.busy.value, false)
+    assert.deepEqual(f.events, [])
+})
 
 test('canceling the layout prompt blocks project deletion, deactivation or transfer before the server request', async t => {
     const rows = [{ id: 'A', name: 'Alpha', owner: 'test', isActive: 1 }]
@@ -244,9 +868,9 @@ test('canceling the layout prompt blocks project deletion, deactivation or trans
     f.state.openEdit(rows[0])
     f.state.formData.isActive = 0
     await f.state.editInstance()
-    f.state.formData.isActive = 1
-    f.state.formData.owner = 'another-user'
-    await f.state.editInstance()
+    await f.state.openOwnerInput()
+    f.state.ownerInput.value = 'another-user'
+    await f.state.saveProjectOwner()
     await f.state.deleteInstance('A')
     assert.deepEqual(checked, ['A', 'A', 'A'])
     assert.deepEqual(writes, [])

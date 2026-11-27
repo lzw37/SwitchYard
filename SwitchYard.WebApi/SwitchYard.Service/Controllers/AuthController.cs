@@ -79,6 +79,7 @@ namespace SwitchYard.Service.Controllers
                     RefreshToken = refreshToken.Token,
                     RefreshTokenExpiresIn = _refreshTokenService.GetExpirationSeconds(),
                     Name = user.Name,
+                    DisplayName = user.DisplayName,
                     UserID = user.Id,
                     Role = user.Role,
                     MustChangePassword = user.MustChangePassword == 1
@@ -144,7 +145,12 @@ namespace SwitchYard.Service.Controllers
                     tokenType = "Bearer",
                     expiresIn = _jwtTokenService.GetExpirationSeconds(),
                     refreshToken = newRefreshToken.Token,
-                    refreshTokenExpiresIn = _refreshTokenService.GetExpirationSeconds()
+                    refreshTokenExpiresIn = _refreshTokenService.GetExpirationSeconds(),
+                    userID = user.Id,
+                    name = user.Name,
+                    displayName = user.DisplayName,
+                    role = user.Role,
+                    mustChangePassword = user.MustChangePassword == 1
                 });
             }
             catch (Exception ex)
@@ -200,6 +206,8 @@ namespace SwitchYard.Service.Controllers
                 }
 
                 var username = request.Username.Trim();
+                if (!UserService.TryNormalizeDisplayName(request.DisplayName, out var displayName))
+                    return BadRequest(new { message = "姓名不能超过100个字符" });
                 var normalizedRole = NormalizeRole(request.Role);
                 if (normalizedRole == null)
                 {
@@ -223,7 +231,8 @@ namespace SwitchYard.Service.Controllers
                     request.Password.Trim(),
                     string.IsNullOrWhiteSpace(request.Email) ? null : request.Email.Trim(),
                     normalizedRole,
-                    isActive);
+                    isActive,
+                    displayName: displayName);
 
                 if (newUser == null)
                 {
@@ -266,6 +275,7 @@ namespace SwitchYard.Service.Controllers
                 {
                     Id = newUser.Id,
                     Name = newUser.Name,
+                    DisplayName = newUser.DisplayName,
                     Email = newUser.Email,
                     Role = newUser.Role,
                     CreatedAt = newUser.CreateAt,
@@ -313,6 +323,7 @@ namespace SwitchYard.Service.Controllers
                 {
                     id = user.Id,
                     username = user.Name,
+                    displayName = user.DisplayName,
                     email = user.Email,
                     role = user.Role,
                     createdAt = user.CreateAt,
@@ -340,6 +351,9 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest(new { message = "请求参数无效", errors = ModelState });
                 }
 
+                if (!UserService.TryNormalizeDisplayName(request.DisplayName, out var displayName))
+                    return BadRequest(new { message = "姓名不能超过100个字符" });
+
                 var userId = GetCurrentUserId();
                 if (string.IsNullOrWhiteSpace(userId))
                 {
@@ -356,13 +370,17 @@ namespace SwitchYard.Service.Controllers
                     ? null
                     : request.Email.Trim();
 
-                var updated = _userService.UpdateUserEmail(userId, normalizedEmail);
+                var updated = _userService.UpdateUserProfile(userId, normalizedEmail, request.DisplayName);
                 if (!updated)
                 {
                     return StatusCode(500, new { message = "更新用户信息失败" });
                 }
 
-                return Ok(new { message = "用户信息更新成功" });
+                return Ok(new
+                {
+                    message = "用户信息更新成功",
+                    displayName = request.DisplayName is null ? user.DisplayName : displayName
+                });
             }
             catch (Exception ex)
             {

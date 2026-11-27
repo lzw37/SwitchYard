@@ -72,7 +72,7 @@ function componentFixture(filename, overrides = {}, componentProps = {}, { usern
         'vue-i18n': { useI18n: () => ({ t: key => key, locale: vue.ref('en') }) },
         'element-plus': { ElMessage: messages, ElMessageBox: { confirm: async (...args) => { confirmations.push(args); return confirm(...args) } } },
         '@/stores/capacity': { useCapacityStore: () => capacity },
-        '@/stores/auth': { useAuthStore: () => ({ isAdmin: false, username }) },
+        '@/stores/auth': { useAuthStore: () => ({ isAdmin: false, username, ...backend.auth }) },
     }
     function load(file) {
         if (modules.has(file)) return modules.get(file).exports
@@ -518,6 +518,27 @@ test('agent table clicks respect connection, access, availability and locked tas
     click(f.state.agents.value[1])
     assert.equal(f.state.selectedAgentId.value, 'a')
     assert.equal(f.state.selectedModelId.value, 'm')
+})
+
+test('retrying another user task requires the selected Agent permission even for administrators', async t => {
+    const f = componentFixture('./ModelSolving.vue', {
+        auth: { isAdmin: true, username: 'admin' },
+        agents: [{ agentId: 'a', name: 'Private Agent', isConnected: true, canUse: false, isAvailable: true,
+            models: [{ id: 'm', name: 'Model', version: '1' }] }],
+        job: { jobId: 'j', instanceId: 'i', stationSchemeId: 's', sourceOperationPlanId: 'p', status: 'completed',
+            requestedBy: 'another-user', name: 'Shared task', revision: 1, agentId: 'a', modelId: 'm', settings: {} },
+    })
+    t.after(f.stop); await settle()
+    await f.state.selectJob('j'); await f.state.loadAgents(true); await settle()
+    assert.equal(f.state.canSubmit.value, false)
+    await f.state.submitJob()
+    assert.equal(f.requests.some(request => request.url.endsWith('/jobs/j/start')), false, 'inaccessible Agent cannot be submitted through the handler')
+    f.backend.agents[0].canUse = true
+    await f.state.loadAgents(true); await settle()
+    assert.equal(f.state.canSubmit.value, true, 'the server may explicitly grant Agent access to the administrator')
+    f.backend.agents[0].isAvailable = false
+    await f.state.loadAgents(true); await settle()
+    assert.equal(f.state.canSubmit.value, false, 'Agent availability still applies')
 })
 
 test('an analysis queue save failure keeps dirty analysis settings from being replaced on return', async t => {

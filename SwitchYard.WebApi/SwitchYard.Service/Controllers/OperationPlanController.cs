@@ -1376,24 +1376,19 @@ namespace SwitchYard.Service.Controllers
                 return NotFound("Instance not found.");
             }
 
-            if (IsCurrentUserAdmin())
-            {
-                return null;
-            }
-
             var username = User.Identity?.Name;
             if (string.IsNullOrWhiteSpace(username))
             {
                 return Unauthorized("Invalid user context.");
             }
 
-            if (!string.Equals(instance.Owner, username, StringComparison.Ordinal))
+            if (!CapacityProjectAccess.CanReadWrite(dbConnector, instanceID, username, IsCurrentUserAdmin()))
             {
                 _logger.LogWarning(
-                    "User {Username} is not the owner of capacity instance {InstanceID}.",
+                    "User {Username} cannot access capacity instance {InstanceID}.",
                     username,
                     instanceID);
-                return Unauthorized("Instance not owned by user.");
+                return StatusCode(403, "Project access denied.");
             }
 
             return null;

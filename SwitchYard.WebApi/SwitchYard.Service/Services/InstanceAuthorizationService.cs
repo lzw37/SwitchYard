@@ -15,6 +15,31 @@ namespace SwitchYard.Service.Services
             _logger = logger;
         }
 
+        /// <summary>Validate project read/write or management access without changing the ownership-only helpers.</summary>
+        public InstanceAuthorizationResult ValidateInstanceAccess(string instanceID, string? username, bool isAdmin = false, bool requireManage = false)
+        {
+            if (string.IsNullOrWhiteSpace(username)) return InstanceAuthorizationResult.Unauthorized("User not authenticated.");
+            if (string.IsNullOrWhiteSpace(instanceID)) return InstanceAuthorizationResult.NotFound("Instance ID is required.");
+            try
+            {
+                var db = DBConnector.GetDBConnector();
+                var instance = db.Query<HumpInstance>("SELECT * FROM humpinstance WHERE ID=@instanceID", new { instanceID })?.SingleOrDefault();
+                if (instance is null) return InstanceAuthorizationResult.NotFound("Instance not found.");
+                var allowed = requireManage
+                    ? HumpProjectAccess.CanManage(db, instanceID, username, isAdmin)
+                    : HumpProjectAccess.CanReadWrite(db, instanceID, username, isAdmin);
+                return allowed ? InstanceAuthorizationResult.Success(instance)
+                    : InstanceAuthorizationResult.Forbidden(requireManage
+                        ? "Only the project owner or an administrator can manage sharing or delete the project."
+                        : "Project access is not granted to this user.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error validating Hump project access for instance {InstanceID}.", instanceID);
+                return InstanceAuthorizationResult.Error("Internal error while validating project access.");
+            }
+        }
+
         /// <summary>
         /// 验证用户是否为指定实例的所有者
         /// </summary>
@@ -109,6 +134,8 @@ namespace SwitchYard.Service.Services
         /// </summary>
         public bool IsError { get; private set; }
 
+        public bool IsForbidden { get; private set; }
+
         /// <summary>
         /// 错误消息
         /// </summary>
@@ -143,6 +170,11 @@ namespace SwitchYard.Service.Services
                 IsAuthorized = false,
                 ErrorMessage = message
             };
+        }
+
+        public static InstanceAuthorizationResult Forbidden(string message)
+        {
+            return new InstanceAuthorizationResult { IsAuthorized = false, IsForbidden = true, ErrorMessage = message };
         }
 
         /// <summary>

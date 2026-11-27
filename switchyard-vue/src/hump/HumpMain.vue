@@ -65,7 +65,7 @@
                     <h2>{{ t('humpMain.dialogs.instanceManagerTitle') }}</h2>
                     <el-button :disabled="!hasSelectedInstance" @click="closeInstanceManager">{{ t('humpMain.instances.back') }}</el-button>
                 </div>
-                <HumpInstanceManager :instances="lines" :current-instance="currentInstance" :parent-loading="loadingInstances" :unavailable="!!unavailableInstance"
+                <HumpInstanceManager :instances="lines" :current-instance="currentInstance" :parent-loading="loadingInstances" :unavailable="!!unavailableInstance" :before-project-unavailable="beforeProjectUnavailable"
                     @refresh="loadInstances" @load="loadInstance" @unload="unloadInstance" @instances-changed="handleInstancesChanged" @deleted="handleInstanceDeleted" />
             </section>
             <el-tabs v-show="!showInstanceManager" v-model="activeTab" class="hump-main-tabs">
@@ -117,7 +117,7 @@ import { ref, onMounted, computed, defineAsyncComponent, nextTick, onBeforeUnmou
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import axios from '@/utils/axios'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import { ArrowDown, ArrowRight, FolderOpened, User } from '@element-plus/icons-vue'
 import WorkspaceBrand from '@/components/ui/WorkspaceBrand.vue'
@@ -141,6 +141,9 @@ interface HumpInstance {
     id: string
     name: string
     owner: string
+    ownerDisplayName?: string | null
+    canManage?: boolean
+    canDelete?: boolean
     createdDate: string
     isActive: number
 }
@@ -204,7 +207,22 @@ function openWorkspaceTab(name: string) {
     activeTab.value = name
     showInstanceManager.value = false
 }
-function handleInstancesChanged() { void loadInstances({ preserveSelection: false }) }
+async function beforeProjectUnavailable(id: string) {
+    if (selectedLine.value !== id) return true
+    try {
+        await ElMessageBox.confirm(t('projectAccess.leaveConfirm'), t('projectAccess.leaveTitle'), {
+            type: 'warning', confirmButtonText: t('common.confirm'), cancelButtonText: t('common.cancel'),
+        })
+        return selectedLine.value === id
+    } catch { return false }
+}
+function handleInstancesChanged(confirmedProjectId?: string, updatedProject?: HumpInstance) {
+    if (updatedProject) lines.value = updatedProject.canManage === false
+        ? lines.value.filter(project => project.id !== updatedProject.id)
+        : lines.value.map(project => project.id === updatedProject.id ? updatedProject : project)
+    if (updatedProject?.canManage === false && updatedProject.id === confirmedProjectId && selectedLine.value === confirmedProjectId) unloadInstance()
+    void loadInstances({ preserveSelection: false })
+}
 function handleInstanceDeleted(id: string) { if (selectedLine.value === id) unloadInstance() }
 const mainTabs = computed(() => [
     { name: 'plan', label: t('humpMain.tabs.plan') },
@@ -215,7 +233,7 @@ const mainTabs = computed(() => [
     { name: 'simulation3d', label: t('humpMain.tabs.simulation3d') },
 ])
 const activeTabLabel = computed(() => getTabLabel(activeTab.value))
-const userDisplayName = computed(() => authStore.username.trim() || t('common.userMenu.guest'))
+const userDisplayName = computed(() => authStore.displayName?.trim() || authStore.username.trim() || t('common.userMenu.guest'))
 const userDisplayRole = computed(() => {
     const role = authStore.role.trim()
     if (!role) return t('createUser.roles.user')

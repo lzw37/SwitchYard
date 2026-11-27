@@ -2,14 +2,14 @@
 
 [Documentation index](README.md) · [简体中文](../zh-CN/03-hump.md)
 
-This guide covers the current `/hump` features, checked against the repository on 2026-10-11.
+This guide covers the current `/hump` features, including instance ownership and sharing.
 Start with the data relationships, then follow the complete workflow; see the [user guide](02-user-guide.md) for accounts and shared UI behavior.
 The calculation section describes the implementation. Drawings and results do not imply that all engineering-code checks have been implemented.
 
 ## 1. Instances and dependencies
 
 On the hump page, select an enabled instance at the top left.
-Ordinary users access their own instances; administrators can manage a wider set of instances and their owners.
+Ordinary users access their own instances and instances shared with them; administrators can manage all instances.
 Disabled instances are omitted from the workspace selector.
 Changing instance changes the plan, wagons, operating conditions, profiles, calculation cases and checking schemes together.
 
@@ -31,6 +31,14 @@ The workspace's instance manager supports creation, copying, renaming, enabling/
 Supply a new name when copying; the system generates the ID. Copying preserves the original for comparison.
 A new empty instance does not automatically contain all required design objects.
 “Instance management page” in the user menu opens the administrator page `/hump/instancemanagement`, a different entry from the workspace dialog.
+
+Select an instance in the workspace manager to see its owner and shared users in the details panel. On the administrator page, expand the instance row. People appear as **display name (username)**, or just the username when no display name is set.
+
+Owners and administrators can choose Change beside the owner, enter the new owner's exact login username, and confirm in place. Use Add beside shared users to add one username, or close a user's tag to remove that user. Enter confirms and Esc cancels an open input. The input reports an unknown username without changing other members; user IDs and display names are not accepted in these fields.
+
+Shared users can open, edit, calculate, copy, and delete child data within an instance. Only the owner or an administrator can delete the **whole instance**, transfer ownership, or change its shared users. Removing a user withdraws that user's access. Transferring ownership preserves the design data and other shared users, removes the new owner's redundant shared entry, and does not automatically retain access for the previous owner.
+
+Copies have independent IDs and do not inherit the source instance's shared users. Add users to the copy separately when needed. API details are in the [API and data reference](10-api-data-reference.md#hump-and-sketchlayout-ownership-and-sharing).
 
 ## 2. Complete workflow and outputs
 

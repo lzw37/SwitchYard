@@ -10,6 +10,8 @@ namespace SwitchYard.Service.Models
         /// </summary>
         public string Username { get; set; } = string.Empty;
 
+        public string? DisplayName { get; set; }
+
         /// <summary>
         /// 密码（前端SHA-256后字符串）
         /// </summary>

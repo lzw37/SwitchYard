@@ -8,6 +8,7 @@ import ts from "typescript";
 import * as vue from "vue";
 import { createClientId } from '../utils/clientId.ts';
 import { commitNumber } from '../utils/numberInput.ts';
+import * as projectAccess from '../components/projects/projectAccess.ts';
 
 function evaluate(
   source,
@@ -110,6 +111,7 @@ function component(file, props, extra = {}, storage) {
       if (extra[name]) return extra[name];
       if (name === '@/utils/clientId') return { createClientId };
       if (name === '@/utils/numberInput') return { commitNumber };
+      if (name === '@/components/projects/projectAccess') return projectAccess;
       if (name === "vue")
         return { ...vue, onMounted() {}, onBeforeUnmount() {} };
       if (name === "vue-i18n")
@@ -361,6 +363,9 @@ test('header language button and account menu use the current locale and enforce
   headerControl(s, 'language-switch').props.onClick();
   assert.equal(s.locale.value, 'zh');
   assert.equal(s.userDisplayName.value, 'test');
+  auth.displayName = '  页面名称  ';
+  assert.equal(s.userDisplayName.value, '页面名称');
+  assert.equal(auth.username, 'test');
   assert.equal(s.userDisplayRole.value, 'createUser.roles.user');
   const menu = headerControl(s, 'user-dropdown');
   await menu.props.onCommand('userinfo');
@@ -601,10 +606,72 @@ test('refresh ignores obsolete responses and preserves an unavailable loaded dra
   assert.equal(s.loadingSchemes.value, false);
 });
 
+test('shared scheme users can edit and copy but cannot delete the complete scheme', async () => {
+  const row = { id: 'shared', name: 'Shared', description: '', ownerId: 'owner-id', ownerName: 'owner', ownerDisplayName: '展示名称', canManage: false, canDelete: false, revision: 2 };
+  const s = main({ get: async () => ({ data: { ...row, document: doc() } }), delete: () => assert.fail('shared users cannot delete the scheme') });
+  s.schemes.value = [row];
+  s.selectedSchemeId.value = row.id;
+  assert.equal(s.selectedAccess.value.canManage, false);
+  assert.equal(s.selectedAccess.value.owner, 'owner', 'the account name, never ownerId, is sent to sharing APIs');
+  s.search.value = '展示名称';
+  assert.equal(s.filtered.value.length, 1);
+  await s.removeScheme(row);
+  await s.editScheme(row);
+  assert.equal(s.editingScheme.value.id, 'shared');
+  s.cancelSchemeEdit();
+  s.openCopyScheme(row);
+  assert.equal(s.copySource.value.id, 'shared');
+});
+
+test('scheme ownership loss confirms dirty changes and clears inaccessible details even if listing fails', async () => {
+  let allow = false, prompts = 0;
+  const row = { id: 'current', name: 'Saved', ownerId: 'owner-id', ownerName: 'test', revision: 7, canManage: true, canDelete: true };
+  const s = main({ get: async () => { throw new Error('offline'); } }, {
+    'element-plus': { ElMessage: { success() {} }, ElMessageBox: { confirm: async () => { prompts++; if (!allow) throw new Error('cancel'); } } },
+  });
+  s.schemes.value = [row];
+  s.accept({ ...row, document: doc() });
+  s.doc.value.description = 'Unsaved';
+  assert.equal(await s.beforeOwnerChange('current', 'other'), false);
+  assert.equal(s.dirty.value, true);
+  assert.equal(s.detail.value.id, 'current');
+  allow = true;
+  assert.equal(await s.beforeOwnerChange('current', 'other'), true);
+  assert.equal(prompts, 2);
+  const changed = { ...row, ownerId: 'other-id', ownerName: 'other', canManage: false, canDelete: false };
+  await s.handleOwnerChanged({ project: { id: 'current', owner: 'other', canManage: false, canDelete: false }, data: changed });
+  assert.equal(s.detail.value, undefined);
+  assert.equal(s.doc.value, undefined);
+  assert.equal(s.schemes.value.length, 0);
+  assert.equal(s.manager.value, true);
+});
+
+test('admin scheme owner updates retain unsaved documents and never advance their saved revision', async () => {
+  const row = { id: 'current', name: 'Saved', ownerId: 'owner-id', ownerName: 'test', revision: 7, canManage: true, canDelete: true };
+  const s = main({ get: async () => { throw new Error('offline'); } }, {
+    '@/stores/auth': { useAuthStore: () => ({ hydrateFromStorage() {}, username: 'admin', role: 'Admin', isAdmin: true }) },
+    'element-plus': { ElMessage: { success() {} }, ElMessageBox: { confirm: () => assert.fail('admin retains access') } },
+  });
+  s.schemes.value = [row];
+  s.accept({ ...row, document: doc() });
+  s.doc.value.description = 'Unsaved';
+  s.record();
+  const history = [...s.past.value];
+  assert.equal(await s.beforeOwnerChange('current', 'other'), true);
+  const changed = { ...row, ownerId: 'other-id', ownerName: 'other', ownerDisplayName: 'New Owner', revision: 9 };
+  await s.handleOwnerChanged({ project: { id: 'current', owner: 'other', canManage: true, canDelete: true }, data: changed });
+  assert.equal(s.detail.value.ownerName, 'other');
+  assert.equal(s.detail.value.ownerDisplayName, 'New Owner');
+  assert.equal(s.detail.value.revision, 7);
+  assert.equal(s.doc.value.description, 'Unsaved');
+  assert.equal(s.dirty.value, true);
+  assert.deepEqual([...s.past.value], history);
+});
+
 test('deletion respects cancellation and revision conflicts, and unloads only a successfully deleted current scheme', async () => {
   let confirm = false, conflict = true;
   const deletes = [];
-  const row = { id: 'current', name: 'Saved', revision: 7 };
+  const row = { id: 'current', name: 'Saved', revision: 7, ownerName: 'test', canManage: true, canDelete: true };
   const s = main({
     delete: async (path, options) => { deletes.push({ path, revision: options.params.revision }); if (conflict) throw new Error('conflict'); },
     get: async () => ({ data: [{ id: 'other', name: 'Other' }] }),

@@ -28,7 +28,7 @@ const sourceUrl = 'https://github.com/lzw37/switchyard'
 const mirrorUrl = 'https://gitee.com/lzw37/switchyard'
 const licenseUrl = `${sourceUrl}/blob/master/LICENSE`
 const docsUrl = computed(() => `${sourceUrl}/blob/master/docs/${locale.value === 'zh' ? 'zh-CN' : 'en'}/README.md`)
-const userDisplayName = computed(() => authStore.username.trim() || t('common.userMenu.guest'))
+const userDisplayName = computed(() => authStore.displayName?.trim() || authStore.username.trim() || t('common.userMenu.guest'))
 const userDisplayRole = computed(() => {
     const role = authStore.role.trim()
     if (!role || role.toLowerCase() === 'user') return t('createUser.roles.user')

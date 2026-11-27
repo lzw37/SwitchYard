@@ -138,8 +138,21 @@ public sealed class SchemeWriteRequest
     public int Revision { get; set; }
     public SketchLayoutScheme Document { get; set; } = new();
 }
-public sealed record SchemeSummary(string Id, string OwnerId, string OwnerName, string Name, string Description, int Revision, string CreatedAt, string UpdatedAt);
-public sealed record SchemeDetail(string Id, string OwnerId, string OwnerName, int Revision, string CreatedAt, string UpdatedAt, SketchLayoutScheme Document);
+public sealed class SchemeMemberRequest { public string Username { get; set; } = ""; }
+public sealed class SchemeOwnerRequest { public string Username { get; set; } = ""; }
+public sealed record SchemeMember(string Username, string? DisplayName);
+public sealed record SchemeSummary(string Id, string OwnerId, string OwnerName, string Name, string Description, int Revision, string CreatedAt, string UpdatedAt)
+{
+    public string? OwnerDisplayName { get; init; }
+    public bool CanManage { get; init; }
+    public bool CanDelete { get; init; }
+}
+public sealed record SchemeDetail(string Id, string OwnerId, string OwnerName, int Revision, string CreatedAt, string UpdatedAt, SketchLayoutScheme Document)
+{
+    public string? OwnerDisplayName { get; init; }
+    public bool CanManage { get; init; }
+    public bool CanDelete { get; init; }
+}
 public sealed record FlowRelation(string FromId, string ToId, long Forward, long Reverse, long Total, double Intensity, string Grade);
 public sealed record ConflictResource(string Kind, string FirstId, string SecondId, string Name);
 public sealed record ProcessConflict(string FirstPlanId, string FirstChainId, string SecondPlanId, string SecondChainId, double PairProbability, long JobPairs, double ExpectedConflictingPairs, List<ConflictResource> Resources);

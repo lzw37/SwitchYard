@@ -2,7 +2,7 @@
 
 [Documentation index](README.md) · [中文](../zh-CN/06-sketch-layout.md)
 
-Sketch Layout Planning draws facilities and logistics links, defines operations, and analyzes flow relationships, occupation conflicts, and crossing queues within one time range. Its schemes are independent of railway capacity Nodes, Cells, StationRoutes, and solver Agents; there is no automatic exchange between these models. This chapter describes the implementation as of 2026-10-11.
+Sketch Layout Planning draws facilities and logistics links, defines operations, and analyzes flow relationships, occupation conflicts, and crossing queues within one time range. Its schemes are independent of railway capacity Nodes, Cells, StationRoutes, and solver Agents; there is no automatic exchange between these models.
 
 ## Complete workflow
 
@@ -14,7 +14,17 @@ Sketch Layout Planning draws facilities and logistics links, defines operations,
 6. In Layout analysis, set the layout-wide departure horizon, SLP thresholds, crossing probability model, and occupation durations, then Save and analyze.
 7. Read operation-pair conflicts, crossing probabilities, queue metrics, and flow relationships separately; they are not one interchangeable probability.
 
-Regular users manage their own schemes; administrators can view and manage all schemes. Scheme management supports searching by name, description, or creator, and creating, opening, editing details, and deleting schemes.
+Regular users can view and edit their own schemes and schemes shared with them; administrators can manage all schemes. Scheme management supports searching by name, description, owner username or display name, and creating, opening, copying, and editing schemes.
+
+### Ownership and shared users
+
+Select a scheme to see its details, owner, and shared users. User labels show **display name (username)**, falling back to the username. Owners and administrators can change the owner in place by entering an exact login username. Add shared users one at a time with Add, and remove a user by closing that user's tag. Enter confirms, Esc cancels, and an unknown username is reported beside the input. User IDs and display names cannot substitute for usernames.
+
+Shared users can save drawings and process edits, run analysis, and copy schemes. Only the owner or an administrator can delete the **whole scheme**, change its owner, or manage shared users. Revocation denies subsequent reads, saves, and analysis; the server checks the active account and current role on every request.
+
+An ownership change preserves the drawing, its revision, and other shared users. It removes the new owner's redundant member entry and does not automatically keep the former owner as a member. Save edits you want to keep before transferring a scheme away: changing ownership does not save an unsaved drawing.
+
+Copy uses the saved drawing, process plans, and analysis settings to create a separate scheme owned by the copying user. The copy does not inherit shared users. See the [API and data reference](10-api-data-reference.md#hump-and-sketchlayout-ownership-and-sharing) for these operations.
 
 ## Drawing and editing
 
@@ -179,6 +189,8 @@ Missing data is gray rather than zero-load color. A known load still colors a ma
 A scheme is one JSON document stored atomically in `sketchlayoutscheme`. Root collections include `facilities`, `links`, `crossings`, `plans`, and `analysisSettings`. Process hierarchy is `plans[] → chains[] → steps[]`; every plan has `executionMode="parallel"` and one `quantity`.
 
 PUT sends `{ revision, document }`; DELETE uses `?revision=N`. A stale revision returns 409. Reload and merge edits rather than overwriting another window's changes. Development defaults to a separate SQLite `sketchlayout.db`; production defaults to a separate MySQL `sketchlayout` database. Deployments must configure it in addition to the capacity database.
+
+Ownership and sharing are separate from `DocumentJson`. The scheme stores `OwnerId`; `sketchlayoutschememember` stores scheme/user ID pairs. Changing a display name does not change access. Startup creates the sharing table idempotently without rewriting existing drawings or revisions. A dedicated owner change updates only `OwnerId` and `OwnerName`; document saves continue to use their existing revision checks.
 
 For older documents without root analysis settings, identical old per-plan settings are retained; otherwise defaults are used. Missing plan quantity takes the first old operation's quantity, or 1 for an empty plan. Missing direction means both; missing execution mode means parallel. Saving persists these normalized values without adding business tables.
 

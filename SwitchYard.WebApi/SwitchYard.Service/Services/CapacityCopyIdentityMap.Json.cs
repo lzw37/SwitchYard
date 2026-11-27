@@ -112,7 +112,8 @@ internal sealed partial class CapacityCopyIdentityMap
         var scheme = new[] { original.Job.StationSchemeId, original.SaturatedPlanContext?.StationSchemeId, JString(input, "stationSchemeId") }.FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)) ?? "";
         var plan = new[] { original.Job.SourceOperationPlanId, original.SaturatedPlanContext?.SourceOperationPlanId, JString(input, "operationPlanId") }.FirstOrDefault(id => !string.IsNullOrWhiteSpace(id)) ?? "";
         var scope = new Scope(scheme, plan);
-        var document = JsonSerializer.SerializeToNode(original, TrainProcessSnapshotStore.JsonOptions)!;
+        // Model property lookup is case-insensitive, but dictionary keys are scoped IDs and may differ only by case.
+        var document = JsonNode.Parse(JsonSerializer.Serialize(original, TrainProcessSnapshotStore.JsonOptions))!;
         var rewritten = RewriteJson(document, scope)!;
         if (Get(rewritten, "saturatedPlanContext") is JsonObject context)
         {

@@ -6,6 +6,7 @@ const STORAGE_KEY_TOKEN_EXPIRES_AT = "tokenExpiresAt";
 const STORAGE_KEY_REFRESH_TOKEN = "refreshToken";
 const STORAGE_KEY_REFRESH_TOKEN_EXPIRES_AT = "refreshTokenExpiresAt";
 const STORAGE_KEY_USERNAME = "username";
+const STORAGE_KEY_DISPLAY_NAME = "displayName";
 const STORAGE_KEY_ROLE = "role";
 const STORAGE_KEY_MUST_CHANGE_PASSWORD = "mustChangePassword";
 
@@ -16,6 +17,7 @@ export interface AuthPayload {
     refreshToken?: string;
     refreshTokenExpiresIn?: number;
     username: string;
+    displayName?: string | null;
     role: string;
     mustChangePassword?: boolean;
 }
@@ -27,6 +29,7 @@ interface AuthState {
     refreshToken: string;
     refreshTokenExpiresAt: number;
     username: string;
+    displayName: string;
     role: string;
     mustChangePassword: boolean;
 }
@@ -39,6 +42,7 @@ export const useAuthStore = defineStore("auth", {
         refreshToken: "",
         refreshTokenExpiresAt: 0,
         username: "",
+        displayName: "",
         role: "",
         mustChangePassword: false,
     }),
@@ -47,6 +51,7 @@ export const useAuthStore = defineStore("auth", {
         isAdmin: (state) => state.role.trim().toLowerCase() === "admin",
         needsPasswordChange: (state) => state.mustChangePassword,
         hasRefreshToken: (state) => !!state.refreshToken,
+        displayLabel: (state) => state.displayName.trim() || state.username.trim(),
     },
     actions: {
         hydrateFromStorage() {
@@ -62,6 +67,7 @@ export const useAuthStore = defineStore("auth", {
                 localStorage.getItem(STORAGE_KEY_REFRESH_TOKEN_EXPIRES_AT) || "0",
             );
             this.username = localStorage.getItem(STORAGE_KEY_USERNAME) || "";
+            this.displayName = (localStorage.getItem(STORAGE_KEY_DISPLAY_NAME) || "").trim();
             this.role = localStorage.getItem(STORAGE_KEY_ROLE) || "";
             this.mustChangePassword =
                 localStorage.getItem(STORAGE_KEY_MUST_CHANGE_PASSWORD) === "1";
@@ -82,6 +88,7 @@ export const useAuthStore = defineStore("auth", {
                     ? now + payload.refreshTokenExpiresIn
                     : 0;
             this.username = payload.username;
+            this.displayName = payload.displayName?.trim() || "";
             this.role = payload.role;
             this.mustChangePassword = payload.mustChangePassword === true;
 
@@ -97,6 +104,7 @@ export const useAuthStore = defineStore("auth", {
                 String(this.refreshTokenExpiresAt),
             );
             localStorage.setItem(STORAGE_KEY_USERNAME, this.username);
+            localStorage.setItem(STORAGE_KEY_DISPLAY_NAME, this.displayName);
             localStorage.setItem(STORAGE_KEY_ROLE, this.role);
             localStorage.setItem(
                 STORAGE_KEY_MUST_CHANGE_PASSWORD,
@@ -126,10 +134,15 @@ export const useAuthStore = defineStore("auth", {
                 required ? "1" : "0",
             );
         },
-        updateProfile(profile: { username?: string; role?: string }) {
+        updateProfile(profile: { username?: string; displayName?: string | null; role?: string }) {
             if (typeof profile.username === "string") {
                 this.username = profile.username;
                 localStorage.setItem(STORAGE_KEY_USERNAME, this.username);
+            }
+
+            if (profile.displayName !== undefined) {
+                this.displayName = profile.displayName?.trim() || "";
+                localStorage.setItem(STORAGE_KEY_DISPLAY_NAME, this.displayName);
             }
 
             if (typeof profile.role === "string") {
@@ -144,6 +157,7 @@ export const useAuthStore = defineStore("auth", {
             this.refreshToken = "";
             this.refreshTokenExpiresAt = 0;
             this.username = "";
+            this.displayName = "";
             this.role = "";
             this.mustChangePassword = false;
 
@@ -153,6 +167,7 @@ export const useAuthStore = defineStore("auth", {
             localStorage.removeItem(STORAGE_KEY_REFRESH_TOKEN);
             localStorage.removeItem(STORAGE_KEY_REFRESH_TOKEN_EXPIRES_AT);
             localStorage.removeItem(STORAGE_KEY_USERNAME);
+            localStorage.removeItem(STORAGE_KEY_DISPLAY_NAME);
             localStorage.removeItem(STORAGE_KEY_ROLE);
             localStorage.removeItem(STORAGE_KEY_MUST_CHANGE_PASSWORD);
         },

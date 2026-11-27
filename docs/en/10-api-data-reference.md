@@ -2,7 +2,7 @@
 
 [Documentation](README.md) · [中文](../zh-CN/10-api-data-reference.md)
 
-Use this chapter when integrating a client, maintaining data, or diagnosing API failures. The main service currently contains 175 controller HTTP operations; the [API inventory](appendix-api-routes.md) lists every method and path. Request fields are defined by the linked DTOs and controller signatures. In Development, `/swagger` exposes the running service's OpenAPI description. Swagger is not enabled by default in Production.
+Use this chapter when integrating a client, maintaining data, or diagnosing API failures. The [API inventory](appendix-api-routes.md) provides a route index; current request fields and methods are defined by the linked DTOs and controller signatures. In Development, `/swagger` exposes the running service's OpenAPI description. Swagger is not enabled by default in Production.
 
 ## Addresses and protocols
 
@@ -45,9 +45,9 @@ Login, refresh, and agent authentication use the `auth` policy, allowing five re
 | `/api/Auth/login`, `refresh`, `logout`, `createuser` | No existing JWT required; credentials, tokens, or registration data are still validated |
 | `/api/Auth/userinfo`, `changepassword` | JWT required |
 | `/api/Admin/...` | `Admin` role required |
-| `/Hump/...` | JWT and action-specific instance owner or administrator checks |
+| `/Hump/...` | JWT; owners, shared users and administrators can read/write instance data; only owners/admins can delete whole instances, transfer ownership or manage sharing |
 | `/Capacity/...`, `/StationLayout/...`, `/OperationPlan/...`, `/OperationProcess/...` | JWT and instance/scheme scope validation; identifiers cannot be combined across scopes |
-| `/SketchLayout/schemes...` | Each request checks the active user and current role in HumpDatabase; ordinary users access their own schemes, administrators all schemes |
+| `/SketchLayout/schemes...` | Each request checks the active user and current role in HumpDatabase; owners, shared users and admins can read/write/analyze; whole-scheme deletion, ownership and sharing changes require owner/admin access |
 | `/Course/...`, `/api/System/version` | Anonymous access allowed |
 | `/api/capacity-agents/...` | Authentication validates an account; other endpoints require JWT and apply agent access rules or job ownership checks |
 | `/hubs/capacity-agent` | Dedicated `CapacityAgent` authorization policy; a browser login token is not an agent token |
@@ -69,6 +69,33 @@ Authorization is not identical across modules. Sketch checks current account sta
 | Course | Resource manifests and file streaming with range support | [CourseController](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/CourseController.cs) |
 
 Paged endpoints accept `pageNumber` and `pageSize`, defaulting to 1 and 10; the maximum page size is 100. User pagination also accepts `keyword`. Read totals from the paged responses of `GetInstancePage` or `/api/Admin/users/paged`; ordinary list endpoints do not implicitly paginate.
+
+Profile, login and administrator user responses include nullable `displayName`. Registration, administrator creation/update and profile update accept it: up to 100 characters after trimming. On update, omission or `null` preserves the existing value; an empty string clears it. Display falls back to `name` / `username`; login and JWT names remain usernames. Hump and Capacity ownership/sharing store usernames, while SketchLayout stores user IDs and accepts usernames at its API boundary. Project lists return `ownerDisplayName`. `GET /Capacity/GetProjectMemberDetails?instanceID=...` returns `{ username, displayName }[]` and requires access to that project.
+
+Project owners and administrators can add one user with `POST /Capacity/AddProjectMember` and `{ instanceID, username }`, or remove one with `DELETE /Capacity/RemoveProjectMember?instanceID=...&username=...`. Both return the current `{ username, displayName }[]` on success. Repeated operations do not duplicate entries or alter other members. Add accepts usernames only: an unknown account returns 404 with `code: "user_not_found"`; adding the project owner returns 400 with `code: "project_owner"`, since the owner already has access.
+
+Use `PUT /Capacity/SetProjectOwner` with `{ instanceID, username }` to change ownership; only the current owner or an administrator may call it. The endpoint accepts exact usernames and returns 404 with `code: "user_not_found"` for an unknown account. Success returns the updated project including `ownerDisplayName`, `canManage` and `canDelete`. It changes only ownership and removes the new owner’s redundant membership; other project data and members are preserved. Submitting the current owner is idempotent.
+
+### Hump and SketchLayout ownership and sharing
+
+Members can read the shared-user list. Adding/removing members or transferring ownership requires the current owner or an administrator. User-facing labels use **display name (username)**; requests use the exact login username, with leading/trailing whitespace trimmed. User IDs and display names are not accepted as substitutes.
+
+| Method and path | Input | Successful response |
+| --- | --- | --- |
+| `GET /Hump/GetProjectMemberDetails` | Query `instanceID` | Current `{ username, displayName }[]` |
+| `POST /Hump/AddProjectMember` | `{ instanceID, username }` | Current `{ username, displayName }[]` |
+| `DELETE /Hump/RemoveProjectMember` | Query `instanceID`, `username` | Current `{ username, displayName }[]` |
+| `PUT /Hump/SetProjectOwner` | `{ instanceID, username }` | Updated instance with `owner`, `ownerDisplayName`, `canManage`, `canDelete` |
+| `GET /SketchLayout/schemes/{id}/members` | Scheme ID in path | Current `{ username, displayName }[]` |
+| `POST /SketchLayout/schemes/{id}/members` | `{ username }` | Current `{ username, displayName }[]` |
+| `DELETE /SketchLayout/schemes/{id}/members` | Query `username` | Current `{ username, displayName }[]` |
+| `PUT /SketchLayout/schemes/{id}/owner` | `{ username }` | Updated scheme summary with `ownerId`, `ownerName`, `ownerDisplayName`, `canManage`, `canDelete` |
+
+Adding an unknown username or transferring to one returns 404 with `code: "user_not_found"`; adding the current owner returns 400 with `code: "project_owner"`. Adding an existing member and removing an already absent membership are idempotent and preserve other members. Hump removal can also clear a stale username after account deletion. SketchLayout removal resolves the username to a user ID, so an unknown account returns 404 with `code: "user_not_found"`.
+
+Hump list responses and SketchLayout summaries/details expose `canManage` and `canDelete` for the current caller. Shared users can edit project data, run calculations/analysis and copy, but cannot delete the entire instance/scheme or change ownership/sharing. Revocation is checked by the server on subsequent operations; hiding controls alone is insufficient.
+
+Owner changes preserve other project data and members, remove the new owner's redundant membership, and do not automatically retain the old owner as a member. Setting the current owner again is idempotent. The SketchLayout owner endpoint changes only `OwnerId` and `OwnerName`: it does not save `DocumentJson`, increment `revision`, or overwrite pending drawing edits. Both Hump and SketchLayout copies start without inherited shared users.
 
 ## Common request examples
 
@@ -208,7 +235,7 @@ Other shared types are grouped by feature: `SwitchYard.Capacity/StationLayout` c
 2. Submit `{ "revision": <current-revision>, "document": { ...complete scheme... } }` to `PUT /SketchLayout/schemes/{id}`.
 3. Update the client with the returned revision after a successful save.
 4. Call `POST /SketchLayout/schemes/{id}/analysis` to analyze the server's saved document. It does not read unsaved browser edits.
-5. Delete using `DELETE /SketchLayout/schemes/{id}?revision=<current-revision>`.
+5. Only the owner or an administrator can delete using `DELETE /SketchLayout/schemes/{id}?revision=<current-revision>`.
 
 The Sketch controller request limit is 8 MiB; DWG import allows up to 20 MiB. A reverse proxy must also permit the corresponding request size; both limits apply.
 
@@ -293,9 +320,9 @@ Not every GET is free of side effects. A legacy operation-plan list read can cre
 
 | Configuration section | Main objects | Relationships and identity |
 | --- | --- | --- |
-| `HumpDatabase` | `user`, `refreshtoken`, `humpinstance`, `slopeline`, planar/vertical geometry, wagons, conditions, calculations, and headway results | Account source for all modules; instance Owner mainly stores the username |
+| `HumpDatabase` | `user`, `refreshtoken`, `humpinstance`, `humpprojectmember`, `slopeline`, planar/vertical geometry, wagons, conditions, calculations, and headway results | Account source for all modules; instance Owner and shared memberships use usernames |
 | `CapacityDatabase` | `capacityinstance`, `stationscheme`, Node/Link/Cell layout, `stationroute`, `stationroutetime`, plans, trains, movements, processes, charts, and analysis | Instance → station scheme → operation plan → train → movement |
-| `SketchLayoutDatabase` | `sketchlayoutscheme` | Ownership by `OwnerId`; `DocumentJson` stores the scheme, alongside name, description, and revision |
+| `SketchLayoutDatabase` | `sketchlayoutscheme`, `sketchlayoutschememember` | Ownership by `OwnerId`; sharing by `(SchemeID, UserID)`; `DocumentJson` stores the scheme, alongside name, description, and revision |
 
 Capacity operation process templates belong to the **station scheme's shared library**. The compatibility schema still includes `OperationPlanID`, but the shared key is `''`. Deleting an operation plan does not delete the scheme's shared templates.
 
@@ -307,6 +334,8 @@ Through routes use `stationroute.Type="Through"` and process activity `type="Thr
 
 Base schemas are in [Database](../../SwitchYard.WebApi/SwitchYard.Service/Database). Further schema and legacy data changes are handled by [OperationPlanSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationPlanSchemaMigration.cs), [StationLayoutSchemaMigration](../../SwitchYard.WebApi/SwitchYard.Service/StationLayout/StationLayoutSchemaMigration.cs), and [OperationProcessRouteMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessRouteMigration.cs). Running only the base SQL does not complete every upgrade. See [deployment and operations](08-deployment-operations.md) for migration and rollback.
 
+Sharing tables are initialized idempotently at startup by [HumpProjectAccess](../../SwitchYard.WebApi/SwitchYard.Service/Services/HumpProjectAccess.cs) and [SketchLayoutAccessMigration](../../SwitchYard.WebApi/SwitchYard.Service/Services/SketchLayoutAccessMigration.cs). Existing project data and SketchLayout document revisions are preserved; no initial shared users are inferred.
+
 ## Deletion and related data
 
 The application primarily maintains relationships using transactions and scoped conditions, rather than a single cross-database foreign-key cascade. Maintenance scripts must not delete by display name or an isolated local identifier alone.
@@ -314,12 +343,13 @@ The application primarily maintains relationships using transactions and scoped 
 | Operation | Current effects |
 | --- | --- |
 | Delete a capacity instance | Removes its schemes, layouts, routes, timing, templates, plans, trains, movements, snapshots, charts, and analysis before deleting the instance |
+| Delete a hump instance | Owner/admin only; removes its design/calculation data and shared memberships in the deletion transaction |
 | Delete a station scheme | Removes its layout, routes, shared templates, and all plan-related data |
 | Delete an operation plan | Removes its trains, movements, snapshots, chart settings, and analysis; retains scheme-shared templates |
 | Delete a train | Removes its movements and snapshot and invalidates associated plan analysis |
 | Delete a route | Checks references from actual movements, process templates, and snapshots; refuses while referenced, then removes timing and related analysis once references are resolved |
 | Change hump geometry | May clear affected calculation curves, retarder states, and related headway results while retaining editable calculation settings for recalculation |
-| Delete a sketch scheme | Removes the scheme and facilities, routes, workflows, and settings within its JSON; requires the matching revision |
+| Delete a sketch scheme | Owner/admin only; removes the scheme, shared memberships and facilities, routes, workflows, and settings within its JSON; requires the matching revision |
 | Delete a user | The current user deletion service deletes the user record; it is not a cascade across business data in all three databases |
 
 Capacity instance copy uses `CapacityInstanceCopyService` to duplicate all project data in one transaction, including layouts, templates, plans, analysis, traction, solve records, and logs. Object IDs are reassigned by entity type and ownership scope; relational references, JSON dictionary keys and values, and composite segment references are remapped together, preventing collisions between reused legacy short IDs. Active solve jobs become drafts and appear in the job list immediately after commit; account-level solver preset references are retained. Any failure rolls back the entire copy, leaving no empty project or partial child data.

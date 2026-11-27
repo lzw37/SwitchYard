@@ -12,7 +12,9 @@ New capacity objects receive server-generated Snowflake IDs, transmitted as stri
 
 Copy instance duplicates the complete project: all station schemes and drawings, routes and calculation parameters, templates, operation plans and process snapshots, chart settings, analysis results, traction parameters and saved results, and solve jobs with their inputs, results, and logs. The copy receives new project and object IDs, with all associated references remapped; editing it does not affect the source. The copy runs in one transaction and rolls back completely on failure. Active solve jobs become drafts in the copy and do not start automatically; account-level solver preset references are retained.
 
-When editing an instance, its current owner or an administrator can enter a new owner's username or user ID. The account must exist; its canonical username is saved as the project owner. The project ID and child data remain unchanged. After saving, the project appears in the new owner's list, and the former owner loses permission to edit, copy, or delete it unless they are an administrator.
+In Project management, the owner or an administrator can click Add in the Access users section of project details to reveal the inline input, enter a username, then press Enter or click Confirm. The input closes after success or when Cancel is clicked. An existing account is saved immediately and appears as a “Display name (username)” tag, falling back to the username when no display name is set. An unknown account produces an inline message and keeps the input available for correction. Use the close button on a tag to remove access. Shared projects appear in each collaborator's project list. Collaborators can read and edit station layouts, routes, parameters, templates, plans, charts, traction data, and solve jobs; they can also rename, activate, copy, and export the project. They cannot delete the entire project, transfer ownership, or manage access users. Revocation applies to subsequent requests, including access to jobs that the collaborator previously created. Project sharing does not grant access to personal Agents or account-level solver presets.
+
+Project details show the owner as a display-name/username tag. The current owner or an administrator can click Change beside it to enter the new owner's username inline, then press Enter or click Confirm. An unknown account produces an inline message and keeps the input; Cancel closes the input. Only ownership changes: the project name, status, ID and child data remain unchanged. After saving, the project appears in the new owner's list; the former owner retains access only if they are still a collaborator or administrator.
 
 Select an enabled instance that you can access, then select the station scheme on each page. Template editing does not require an operation plan. Train editing, solving, and simulation require a target plan. Check the selected names after changing scope.
 
@@ -27,6 +29,16 @@ Select an enabled instance that you can access, then select the station scheme o
 | Results analysis | Count trains and route uses, inspect station utilization and time-bucket bottlenecks, and compare plans |
 
 Hover over or keyboard-focus circular buttons to read their labels. Shared splitters support dragging, arrow keys, larger steps with Shift, Home/End, and Enter/double-click to reset. EN/中 changes interface language; business names are not translated.
+
+## Export and import an entire project
+
+In Capacity's Project management, select a project and click Export project to download a ZIP package with the `.capacity` extension. It contains all saved project data: station schemes and drawings, routes and calculation parameters, process templates, operation plans and snapshots, chart settings, analysis results, traction parameters and results, and solve jobs with inputs, results, and logs. Save edits on each page before exporting.
+
+On the destination SwitchYard installation, click Import project in Project management and select the file. Optionally enter a new name; leave it blank to retain the original name. Import creates a new project owned by the signed-in user, assigns new object IDs, and updates references. The source and existing destination projects are preserved. Copied and imported projects do not inherit access users; the new owner grants access explicitly. Select and load the imported project from the list when ready.
+
+Packages can be up to 100 MiB, with at most 512 MiB of uncompressed JSON. Import validates the format, version, and destination schema, and rejects data it cannot preserve completely. All project data is written in one transaction and rolled back on failure. Active solve jobs become drafts without starting automatically; select an Agent on the destination system before running them. Accounts, Agent registrations, and account-level solver presets are outside the project archive; saved job settings are retained.
+
+Inside the package, `project.json` holds project metadata, each table has a separate JSON file under `tables/`, `jobs.json` holds solve jobs with inputs and results, and `job-logs.json` holds job logs. `manifest.json` records the format version, file list, sizes, and SHA-256 checksums to detect missing or damaged files.
 
 ## Prepare the station and routes
 

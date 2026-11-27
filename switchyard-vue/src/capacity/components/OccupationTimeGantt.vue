@@ -117,6 +117,7 @@ const { t } = useI18n()
 const validDuration = computed(() => props.operationTimeS !== null && Number.isFinite(props.operationTimeS) && props.operationTimeS >= 0 ? props.operationTimeS : null)
 const minTimelineWidth = 520
 const ganttRef = ref<InstanceType<typeof TrackOccupancyGantt> | null>(null)
+defineExpose({ fitToViewport: () => ganttRef.value?.fitToViewport() })
 const scrollRef = computed(() => ganttRef.value?.viewport || null)
 const dragging = ref(false)
 const dragDomain = ref<{ start: number; end: number } | null>(null)

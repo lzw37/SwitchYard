@@ -15,6 +15,9 @@ namespace SwitchYard.Service.Models
         /// </summary>
         public string Name { get; set; } = string.Empty;
 
+        /// <summary>Optional display label; Name remains the login and authorization identity.</summary>
+        public string? DisplayName { get; set; }
+
         /// <summary>
         /// 密码哈希
         /// </summary>

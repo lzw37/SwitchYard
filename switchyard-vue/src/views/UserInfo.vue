@@ -28,6 +28,11 @@
                         <el-input v-model="profileForm.username" disabled />
                     </el-form-item>
 
+                    <el-form-item :label="t('common.userIdentity.displayName')" prop="displayName">
+                        <el-input v-model="profileForm.displayName" :disabled="isForcedPasswordChange" :placeholder="t('common.userIdentity.displayNamePlaceholder')" maxlength="100" show-word-limit clearable />
+                        <div class="identity-hint">{{ t('common.userIdentity.displayNameHint') }}</div>
+                    </el-form-item>
+
                     <el-form-item :label="t('userInfo.labels.email')" prop="email">
                         <el-input
                             v-model="profileForm.email"
@@ -120,6 +125,7 @@ import CryptoJS from 'crypto-js'
 interface ProfileFormModel {
     id: string
     username: string
+    displayName: string
     email: string
     role: string
     createdAt: string
@@ -146,6 +152,7 @@ const changingPassword = ref(false)
 const profileForm = reactive<ProfileFormModel>({
     id: '',
     username: '',
+    displayName: '',
     email: '',
     role: '',
     createdAt: ''
@@ -166,6 +173,7 @@ const isEmailValid = (value: string): boolean => {
 }
 
 const profileRules = reactive<FormRules<ProfileFormModel>>({
+    displayName: [{ max: 100, message: t('common.userIdentity.displayNameLength'), trigger: 'blur' }],
     email: [
         {
             validator: (_rule, value, callback) => {
@@ -274,6 +282,7 @@ const loadUserInfo = async () => {
 
         profileForm.id = data.id || ''
         profileForm.username = data.username || ''
+        profileForm.displayName = typeof data.displayName === 'string' ? data.displayName.trim() : ''
         profileForm.email = data.email || ''
         profileForm.role = data.role || ''
         profileForm.createdAt = data.createdAt || ''
@@ -281,6 +290,7 @@ const loadUserInfo = async () => {
 
         authStore.updateProfile({
             username: profileForm.username,
+            displayName: profileForm.displayName,
             role: profileForm.role
         })
     } catch (error: any) {
@@ -307,9 +317,12 @@ const saveProfile = async () => {
 
     savingProfile.value = true
     try {
-        await axios.put('/api/Auth/userinfo', {
-            email: profileForm.email.trim() || null
+        const displayName = profileForm.displayName.trim()
+        const response = await axios.put('/api/Auth/userinfo', {
+            email: profileForm.email.trim() || null,
+            displayName,
         })
+        authStore.updateProfile({ displayName: response.data?.displayName === undefined ? displayName : response.data.displayName })
 
         ElMessage.success(t('userInfo.messages.saveSuccess') as string)
         await loadUserInfo()
@@ -366,6 +379,7 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.identity-hint { margin-top:4px; color:var(--el-text-color-secondary); font-size:12px; line-height:1.5; }
 .user-info-page {
     max-width: 1100px;
     margin: 24px auto;

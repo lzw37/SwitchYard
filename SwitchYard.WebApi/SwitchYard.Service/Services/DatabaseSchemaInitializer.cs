@@ -30,11 +30,14 @@ namespace SwitchYard.Service.Services
                 DBConnector.HumpDatabaseSectionName,
                 "sqlite-schema.sql",
                 "mysql-schema.sql");
+            UserDisplayNameMigration.Apply(DBConnector.GetDBConnector(DBConnector.HumpDatabaseSectionName));
+            HumpProjectAccess.EnsureSchema(DBConnector.GetDBConnector(DBConnector.HumpDatabaseSectionName));
 
             if (HasDatabaseConfiguration(DBConnector.SketchLayoutDatabaseSectionName))
             {
                 EnsureSchemaCreatedFor(DBConnector.SketchLayoutDatabaseSectionName,
                     "sketchlayout-sqlite-schema.sql", "sketchlayout-mysql-schema.sql");
+                SketchLayoutAccessMigration.EnsureSchema(DBConnector.GetDBConnector(DBConnector.SketchLayoutDatabaseSectionName));
             }
 
             if (HasDatabaseConfiguration(DBConnector.CapacityDatabaseSectionName))
@@ -43,6 +46,7 @@ namespace SwitchYard.Service.Services
                     DBConnector.CapacityDatabaseSectionName,
                     "capacity-sqlite-schema.sql",
                     "capacity-mysql-schema.sql");
+                CapacityProjectAccess.EnsureSchema(DBConnector.GetDBConnector(DBConnector.CapacityDatabaseSectionName));
 
                 if (DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName))
                 {

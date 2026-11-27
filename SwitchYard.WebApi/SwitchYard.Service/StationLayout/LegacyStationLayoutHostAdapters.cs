@@ -2,13 +2,14 @@ using System.Security.Claims;
 using System.Text;
 using System.Text.Json;
 using SwitchYard.Capacity;
+using SwitchYard.Service.Services;
 using SwitchYard.Service.Utils;
 using SwitchYard.StationLayout;
 
 namespace SwitchYard.Service.StationLayout;
 
 /// <summary>
-/// Allows instance-scoped operations for administrators or the instance owner.
+/// Allows instance-scoped operations for administrators, project owners and shared members.
 /// Database access intentionally lives in the SwitchYard host, never in the shared module.
 /// </summary>
 public sealed class LegacyStationLayoutAuthorization : IStationLayoutAuthorization
@@ -38,16 +39,13 @@ public sealed class LegacyStationLayoutAuthorization : IStationLayoutAuthorizati
                 StationLayoutAccessDecision.Missing("Instance not found."));
         }
 
-        if (isAdmin || string.Equals(instance.Owner, user.Identity.Name, StringComparison.Ordinal))
+        if (CapacityProjectAccess.CanReadWrite(database, scopeId, user.Identity.Name, isAdmin))
         {
             return ValueTask.FromResult(StationLayoutAccessDecision.Allow());
         }
 
-        // The legacy controller returned Unauthorized (401), rather than Forbid
-        // (403), for an authenticated non-owner. Preserve that wire contract until
-        // the old endpoints are retired.
         return ValueTask.FromResult(
-            StationLayoutAccessDecision.Unauthenticated("Instance not owned by user."));
+            StationLayoutAccessDecision.Forbid("Project access denied."));
     }
 
     public ValueTask<StationLayoutAccessDecision> AuthorizeGlobalAsync(

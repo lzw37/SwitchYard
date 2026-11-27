@@ -27,6 +27,13 @@ server {
     # ASP.NET Core accepts case-insensitive routes; existing clients also use
     # /hump/getflatlayout. Preserve action paths and query strings for every case.
     location ~* ^/(api|hubs|Course|Capacity|Hump|StationLayout|OperationPlan|OperationProcess|SketchLayout)(/|$) {
+        # Whole-project archives allow 100 MiB plus multipart overhead; other
+        # endpoints retain the server-wide upload limit and proxy settings.
+        location ~* ^/Capacity/ImportProject/?$ {
+            client_max_body_size 101m;
+            set $switchyard_backend "${SWITCHYARD_BACKEND_URL}";
+            proxy_pass $switchyard_backend$request_uri;
+        }
         # Resolve again after API container replacement instead of retaining its old IP.
         resolver 127.0.0.11 valid=30s ipv6=off;
         set $switchyard_backend "${SWITCHYARD_BACKEND_URL}";

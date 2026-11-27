@@ -9,6 +9,11 @@
                         clearable />
                 </el-form-item>
 
+                <el-form-item :label="t('common.userIdentity.displayName')" prop="displayName">
+                    <el-input v-model="createUserForm.displayName" :placeholder="t('common.userIdentity.displayNamePlaceholder')" maxlength="100" show-word-limit clearable />
+                    <div class="identity-hint">{{ t('common.userIdentity.displayNameHint') }}</div>
+                </el-form-item>
+
                 <el-form-item :label="t('createUser.password')" prop="password">
                     <el-input v-model="createUserForm.password" type="password"
                         :placeholder="t('createUser.placeholder.password')" show-password clearable />
@@ -62,6 +67,7 @@ import CryptoJS from 'crypto-js'
 // 定义创建用户请求接口
 interface CreateUserRequest {
     username: string
+    displayName?: string | null
     password: string
     email?: string
     role: string
@@ -71,6 +77,7 @@ interface CreateUserRequest {
 interface CreateUserResponse {
     id: string
     name: string
+    displayName?: string | null
     email?: string
     role: string
     createdAt: string
@@ -87,6 +94,7 @@ const loading = ref(false)
 // 创建用户表单数据
 const createUserForm = reactive({
     username: '',
+    displayName: '',
     password: '',
     confirmPassword: '',
     email: '',
@@ -106,6 +114,7 @@ const validateConfirmPassword = (rule: any, value: any, callback: any) => {
 
 // 表单验证规则
 const rules = reactive<FormRules>({
+    displayName: [{ max: 100, message: t('common.userIdentity.displayNameLength'), trigger: 'blur' }],
     username: [
         { required: true, message: t('createUser.validation.usernameRequired'), trigger: 'blur' },
         { min: 3, max: 50, message: t('createUser.validation.usernameLength'), trigger: 'blur' }
@@ -144,6 +153,7 @@ const handleCreateUser = async () => {
 
                 const requestData: CreateUserRequest = {
                     username: createUserForm.username,
+                    displayName: createUserForm.displayName.trim(),
                     password: hashedPassword,
                     role: createUserForm.role
                 }
@@ -236,4 +246,5 @@ const handleCancel = () => {
     margin-bottom: 20px;
 }
 .form-actions { display:flex; align-items:center; gap:8px; }
+.identity-hint { margin-top:4px; color:var(--el-text-color-secondary); font-size:12px; line-height:1.5; }
 </style>

@@ -1,4 +1,4 @@
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.Logging;
@@ -247,33 +247,30 @@ namespace SwitchYard.Service.Controllers
         }
 
         /// <summary>
-        /// 验证实例所有权并返回相应的ActionResult
+        /// 验证项目访问权限；管理操作另外要求所有者或管理员。
         /// </summary>
-        private IActionResult? ValidateInstanceOwnershipOrFail(string instanceID)
+        private IActionResult? ValidateInstanceAccessOrFail(string instanceID, bool requireManage = false)
         {
             SetLogInstanceId(instanceID);
-            if (IsCurrentUserAdmin())
-            {
-                return null;
-            }
-
+            if (string.IsNullOrWhiteSpace(instanceID)) return BadRequest("Instance ID is required.");
             var username = User.Identity?.Name;
-            var result = _authService.ValidateInstanceOwnership(instanceID, username);
+            var result = _authService.ValidateInstanceAccess(instanceID, username, IsCurrentUserAdmin(), requireManage);
 
             if (!result.IsAuthorized)
             {
                 if (result.IsNotFound)
                 {
-                    _logger.LogWarning("Instance ownership validation failed: {ErrorMessage}", result.ErrorMessage);
+                    _logger.LogWarning("Instance access validation failed: {ErrorMessage}", result.ErrorMessage);
                     return NotFound(result.ErrorMessage);
                 }
                 if (result.IsError)
                 {
-                    _logger.LogWarning("Instance ownership validation encountered an internal error: {ErrorMessage}", result.ErrorMessage);
+                    _logger.LogWarning("Instance access validation encountered an internal error: {ErrorMessage}", result.ErrorMessage);
                     return StatusCode(500, result.ErrorMessage);
                 }
-                _logger.LogWarning("Instance ownership validation failed: {ErrorMessage}", result.ErrorMessage);
-                return Unauthorized(result.ErrorMessage ?? "Instance not found or not owned by user.");
+                _logger.LogWarning("Instance access validation failed: {ErrorMessage}", result.ErrorMessage);
+                return result.IsForbidden ? StatusCode(StatusCodes.Status403Forbidden, result.ErrorMessage)
+                    : Unauthorized(result.ErrorMessage ?? "User not authenticated.");
             }
 
             return null; // 验证通过
@@ -284,15 +281,15 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var username = User.Identity.Name;
+                var username = User.Identity?.Name;
                 var isAdmin = IsCurrentUserAdmin();
+                if (string.IsNullOrWhiteSpace(username)) return Unauthorized("Invalid user context.");
 
                 DBConnector dbConnector = DBConnector.GetDBConnector();
-                var instanceList = isAdmin
-                    ? dbConnector.Query<HumpInstance>("SELECT * FROM humpinstance ORDER BY CreatedDate DESC, ID DESC")
-                    : dbConnector.Query<HumpInstance>("SELECT * FROM humpinstance WHERE Owner = @username ORDER BY CreatedDate DESC, ID DESC", new { username });
+                var instanceList = dbConnector.Query<HumpInstance>(
+                    $"SELECT i.* FROM humpinstance i {(isAdmin ? "" : AccessibleInstancesWhere())} ORDER BY i.CreatedDate DESC, i.ID DESC", new { username });
                 LogInformationWithContext("Retrieved {InstanceCount} HumpInstances.", instanceList?.Count ?? 0);
-                return Ok(instanceList);
+                return Ok(WithCapabilities(instanceList ?? [], username, isAdmin));
             }
             catch (Exception ex)
             {
@@ -308,33 +305,33 @@ namespace SwitchYard.Service.Controllers
             {
                 var username = User.Identity?.Name;
                 var isAdmin = IsCurrentUserAdmin();
-                if (!isAdmin && string.IsNullOrWhiteSpace(username))
+                if (string.IsNullOrWhiteSpace(username))
                 {
                     return Unauthorized("Invalid user context.");
                 }
 
                 DBConnector dbConnector = DBConnector.GetDBConnector();
-                var whereSql = isAdmin ? string.Empty : "WHERE Owner = @username";
+                var whereSql = isAdmin ? string.Empty : AccessibleInstancesWhere();
                 object? baseParameters = isAdmin
                     ? null
                     : new { username };
 
                 var totalCount = (dbConnector.Query<int>(
-                    $"SELECT COUNT(1) FROM humpinstance {whereSql}",
+                    $"SELECT COUNT(1) FROM humpinstance i {whereSql}",
                     baseParameters) ?? new List<int> { 0 }).FirstOrDefault();
 
                 var items = dbConnector.Query<HumpInstance>(
-                    $@"SELECT * FROM humpinstance
+                    $@"SELECT i.* FROM humpinstance i
                        {whereSql}
-                       ORDER BY CreatedDate DESC, ID DESC
+                       ORDER BY i.CreatedDate DESC, i.ID DESC
                        LIMIT @pageSize OFFSET @offset",
                     isAdmin
                         ? new { pageSize = query.PageSize, offset = query.Offset }
                         : new { username, pageSize = query.PageSize, offset = query.Offset }) ?? new List<HumpInstance>();
 
-                var result = new PagedResult<HumpInstance>
+                var result = new PagedResult<HumpInstanceResponse>
                 {
-                    Items = items,
+                    Items = WithCapabilities(items, username, isAdmin),
                     PageNumber = query.PageNumber,
                     PageSize = query.PageSize,
                     TotalCount = totalCount
@@ -351,6 +348,227 @@ namespace SwitchYard.Service.Controllers
             {
                 LogErrorWithContext(ex, "Error getting paged HumpInstance.");
                 return StatusCode(500, "Internal server error while getting paged HumpInstance.");
+            }
+        }
+
+        public sealed class HumpInstanceResponse : HumpInstance
+        {
+            public string? OwnerDisplayName { get; set; }
+            public bool CanManage { get; set; }
+            public bool CanDelete { get; set; }
+        }
+
+        public sealed class ProjectMemberResponse
+        {
+            public string Username { get; set; } = string.Empty;
+            public string? DisplayName { get; set; }
+        }
+
+        public sealed class AddProjectMemberRequest
+        {
+            public string InstanceID { get; set; } = string.Empty;
+            public string Username { get; set; } = string.Empty;
+        }
+
+        public sealed class SetProjectOwnerRequest
+        {
+            public string InstanceID { get; set; } = string.Empty;
+            public string Username { get; set; } = string.Empty;
+        }
+
+        private List<ProjectMemberResponse> ReadProjectMemberDetails(DBConnector db, string instanceID)
+        {
+            var usernames = db.Query<string>(
+                "SELECT Username FROM humpprojectmember WHERE InstanceID=@instanceID ORDER BY Username", new { instanceID }) ?? [];
+            var displayNames = _userService.GetDisplayNames(usernames);
+            return usernames.Select(username => new ProjectMemberResponse
+            {
+                Username = username, DisplayName = displayNames.GetValueOrDefault(username)
+            }).ToList();
+        }
+
+        private List<HumpInstanceResponse> WithCapabilities(List<HumpInstance> instances, string username, bool isAdmin)
+        {
+            var displayNames = _userService.GetDisplayNames(instances.Select(instance => instance.Owner));
+            return instances.Select(instance => new HumpInstanceResponse
+            {
+                ID = instance.ID, Name = instance.Name, Owner = instance.Owner,
+                OwnerDisplayName = displayNames.GetValueOrDefault(instance.Owner),
+                CreatedDate = instance.CreatedDate, IsActive = instance.IsActive,
+                CanManage = isAdmin || string.Equals(instance.Owner, username, StringComparison.Ordinal),
+                CanDelete = isAdmin || string.Equals(instance.Owner, username, StringComparison.Ordinal)
+            }).ToList();
+        }
+
+        private static string AccessibleInstancesWhere()
+        {
+            var owner = DBConnector.IsMySql(DBConnector.HumpDatabaseSectionName)
+                ? "BINARY i.Owner = BINARY @username" : "i.Owner = @username COLLATE BINARY";
+            return $"WHERE ({owner} OR EXISTS (SELECT 1 FROM humpprojectmember m WHERE m.InstanceID=i.ID AND m.Username=@username))";
+        }
+
+        private static HumpInstance? LockProject(DBConnector db, string instanceID)
+        {
+            var suffix = DBConnector.IsMySql(DBConnector.HumpDatabaseSectionName) ? " FOR UPDATE" : "";
+            return db.Query<HumpInstance>($"SELECT * FROM humpinstance WHERE ID=@instanceID{suffix}", new { instanceID })?.SingleOrDefault();
+        }
+
+        [HttpGet]
+        public IActionResult GetProjectMemberDetails([FromQuery] string instanceID)
+        {
+            try
+            {
+                instanceID = instanceID?.Trim() ?? string.Empty;
+                var access = ValidateInstanceAccessOrFail(instanceID);
+                if (access is not null) return access;
+                return Ok(ReadProjectMemberDetails(DBConnector.GetDBConnector(), instanceID));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Error reading shared user names of Hump project {InstanceID}.", instanceID);
+                return StatusCode(500, "Unable to read project shared users.");
+            }
+        }
+
+        [HttpPost]
+        public IActionResult AddProjectMember([FromBody] AddProjectMemberRequest request)
+        {
+            if (request is null) return BadRequest("Project ID and username are required.");
+            return ChangeProjectMember(request.InstanceID, request.Username, add: true);
+        }
+
+        [HttpDelete]
+        public IActionResult RemoveProjectMember([FromQuery] string instanceID, [FromQuery] string username)
+        {
+            return ChangeProjectMember(instanceID, username, add: false);
+        }
+
+        private IActionResult ChangeProjectMember(string instanceID, string memberUsername, bool add)
+        {
+            DBConnector? db = null;
+            try
+            {
+                if (string.IsNullOrWhiteSpace(instanceID) || string.IsNullOrWhiteSpace(memberUsername))
+                    return BadRequest("Project ID and username are required.");
+                instanceID = instanceID.Trim();
+                memberUsername = memberUsername.Trim();
+                var access = ValidateInstanceAccessOrFail(instanceID, requireManage: true);
+                if (access is not null) return access;
+
+                db = DBConnector.GetDBConnector();
+                db.BeginTransaction();
+                var project = LockProject(db, instanceID);
+                if (project is null)
+                {
+                    db.Rollback();
+                    return NotFound("Instance not found.");
+                }
+                var username = User.Identity?.Name;
+                if (string.IsNullOrWhiteSpace(username) || (!IsCurrentUserAdmin() && !string.Equals(project.Owner, username, StringComparison.Ordinal)))
+                {
+                    db.Rollback();
+                    return StatusCode(StatusCodes.Status403Forbidden, "Only the project owner or an administrator can change shared users.");
+                }
+
+                if (add)
+                {
+                    if (string.Equals(project.Owner, memberUsername, StringComparison.Ordinal))
+                    {
+                        db.Rollback();
+                        return BadRequest(new { code = "project_owner", message = "The project owner already has access." });
+                    }
+                    // The lookup keeps exact identity keys even under MySQL's case-insensitive user collation.
+                    // It accepts usernames only and does not load passwords or other account details.
+                    if (!_userService.GetDisplayNames([memberUsername]).ContainsKey(memberUsername))
+                    {
+                        db.Rollback();
+                        return NotFound(new { code = "user_not_found", message = "User does not exist." });
+                    }
+                    var exists = (db.Query<long>(
+                        "SELECT COUNT(*) FROM humpprojectmember WHERE InstanceID=@instanceID AND Username=@memberUsername",
+                        new { instanceID, memberUsername })?.SingleOrDefault() ?? 0) > 0;
+                    if (!exists && db.ExecuteNonQuery(
+                        "INSERT INTO humpprojectmember(InstanceID,Username) VALUES(@instanceID,@memberUsername)",
+                        new { instanceID, memberUsername }) != 1)
+                        throw new InvalidOperationException("Failed to add the project shared user.");
+                }
+                else
+                {
+                    // Removing a stale or already removed membership is also successful.
+                    db.ExecuteNonQuery("DELETE FROM humpprojectmember WHERE InstanceID=@instanceID AND Username=@memberUsername",
+                        new { instanceID, memberUsername });
+                }
+
+                var members = ReadProjectMemberDetails(db, instanceID);
+                db.Commit();
+                return Ok(members);
+            }
+            catch (Exception ex)
+            {
+                db?.Rollback();
+                _logger.LogError(ex, "Error changing a shared user of Hump project {InstanceID}.", instanceID);
+                return StatusCode(500, "Unable to update project shared users. No changes were saved.");
+            }
+        }
+
+        [HttpPut]
+        public IActionResult SetProjectOwner([FromBody] SetProjectOwnerRequest request)
+        {
+            DBConnector? db = null;
+            try
+            {
+                if (request is null || string.IsNullOrWhiteSpace(request.InstanceID) || string.IsNullOrWhiteSpace(request.Username))
+                    return BadRequest("Project ID and username are required.");
+                var instanceID = request.InstanceID.Trim();
+                var owner = request.Username.Trim();
+                var access = ValidateInstanceAccessOrFail(instanceID, requireManage: true);
+                if (access is not null) return access;
+
+                db = DBConnector.GetDBConnector();
+                db.BeginTransaction();
+                var project = LockProject(db, instanceID);
+                if (project is null)
+                {
+                    db.Rollback();
+                    return NotFound("Instance not found.");
+                }
+                var username = User.Identity?.Name;
+                var isAdmin = IsCurrentUserAdmin();
+                if (string.IsNullOrWhiteSpace(username) || (!isAdmin && !string.Equals(project.Owner, username, StringComparison.Ordinal)))
+                {
+                    db.Rollback();
+                    return StatusCode(StatusCodes.Status403Forbidden, "Only the project owner or an administrator can transfer ownership.");
+                }
+
+                var displayNames = _userService.GetDisplayNames([owner]);
+                if (!displayNames.ContainsKey(owner))
+                {
+                    db.Rollback();
+                    return NotFound(new { code = "user_not_found", message = "User does not exist." });
+                }
+                if (!string.Equals(project.Owner, owner, StringComparison.Ordinal))
+                {
+                    if (db.ExecuteNonQuery("UPDATE humpinstance SET Owner=@owner WHERE ID=@instanceID", new { owner, instanceID }) != 1)
+                        throw new InvalidOperationException("Failed to update the project owner.");
+                    project.Owner = owner;
+                }
+                db.ExecuteNonQuery("DELETE FROM humpprojectmember WHERE InstanceID=@instanceID AND Username=@owner", new { instanceID, owner });
+
+                var canManage = isAdmin || string.Equals(owner, username, StringComparison.Ordinal);
+                var response = new HumpInstanceResponse
+                {
+                    ID = project.ID, Name = project.Name, Owner = project.Owner,
+                    OwnerDisplayName = displayNames[owner], CreatedDate = project.CreatedDate,
+                    IsActive = project.IsActive, CanManage = canManage, CanDelete = canManage
+                };
+                db.Commit();
+                return Ok(response);
+            }
+            catch (Exception ex)
+            {
+                db?.Rollback();
+                _logger.LogError(ex, "Error updating a Hump project owner.");
+                return StatusCode(500, "Unable to update the project owner. No changes were saved.");
             }
         }
 
@@ -486,13 +704,17 @@ namespace SwitchYard.Service.Controllers
             }
             else
             {
-                var authResult = ValidateInstanceOwnershipOrFail(sourceInstanceID);
+                var authResult = ValidateInstanceAccessOrFail(sourceInstanceID);
                 if (authResult != null) return authResult;
 
                 normalizedOwner = username;
             }
 
-            var copyResult = _humpInstanceCopyService.CopyInstance(sourceInstanceID, newInstanceName, normalizedOwner);
+            var copyResult = _humpInstanceCopyService.CopyInstance(sourceInstanceID, newInstanceName, normalizedOwner, db =>
+            {
+                if (!HumpProjectAccess.CanReadWrite(db, sourceInstanceID, username, IsCurrentUserAdmin()))
+                    throw new UnauthorizedAccessException("Project access changed.");
+            });
             if (copyResult.Success && copyResult.CopiedInstance != null)
             {
                 SetLogInstanceId(copyResult.CopiedInstance.ID);
@@ -509,8 +731,9 @@ namespace SwitchYard.Service.Controllers
         }
 
         [HttpPut(Name = "EditInstance")]
-        public IActionResult EditInstance(HumpInstance instance)
+        public IActionResult EditInstance([FromBody] HumpInstance instance)
         {
+            DBConnector? dbConnector = null;
             try
             {
                 if (instance == null || string.IsNullOrWhiteSpace(instance.ID) || string.IsNullOrWhiteSpace(instance.Name))
@@ -518,53 +741,74 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("Invalid instance payload or missing ID/name.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(instance.ID);
-                if (authResult != null) return authResult;
+                var authResult = ValidateInstanceAccessOrFail(instance.ID);
+                if (authResult != null)
+                {
+                    return authResult;
+                }
 
                 var username = User.Identity?.Name;
                 var isAdmin = IsCurrentUserAdmin();
-                if (!isAdmin && string.IsNullOrWhiteSpace(username))
+                if (string.IsNullOrWhiteSpace(username))
                 {
                     return Unauthorized("Invalid user context.");
                 }
 
-                var normalizedIsActive = instance.IsActive == 0 ? 0 : 1;
-                DBConnector dbConnector = DBConnector.GetDBConnector();
+                dbConnector = DBConnector.GetDBConnector();
                 var trimmedName = instance.Name.Trim();
-
-                int result;
-                if (isAdmin)
+                if (trimmedName.Length > 100) return BadRequest("Project name cannot exceed 100 characters.");
+                var normalizedIsActive = (instance.IsActive == 0 ? 0 : 1);
+                dbConnector.BeginTransaction();
+                var current = LockProject(dbConnector, instance.ID);
+                if (current is null)
                 {
-                    if (!TryNormalizeOwnerForPersistence(instance.Owner, out var normalizedOwner, out var ownerError))
+                    dbConnector.Rollback();
+                    return NotFound("Instance not found.");
+                }
+                if (!HumpProjectAccess.CanReadWrite(dbConnector, instance.ID, username, isAdmin))
+                {
+                    dbConnector.Rollback();
+                    return StatusCode(StatusCodes.Status403Forbidden, "Project access changed. Reload before editing.");
+                }
+                var canManage = isAdmin || string.Equals(current.Owner, username, StringComparison.Ordinal);
+                // Omitting Owner means retain the current owner, including for shared users and legacy clients.
+                var normalizedOwner = current.Owner;
+                var ownerInput = instance.Owner?.Trim();
+                if (!string.IsNullOrEmpty(ownerInput) && !string.Equals(ownerInput, current.Owner, StringComparison.Ordinal))
+                {
+                    if (!canManage)
                     {
+                        dbConnector.Rollback();
+                        return StatusCode(StatusCodes.Status403Forbidden, "Only the project owner or an administrator can transfer ownership.");
+                    }
+                    if (!TryNormalizeOwnerForPersistence(ownerInput, out normalizedOwner, out var ownerError))
+                    {
+                        dbConnector.Rollback();
                         return BadRequest(ownerError);
                     }
-
-                    result = dbConnector.ExecuteNonQuery(
-                        "UPDATE humpinstance SET Name = @Name, Owner = @Owner, IsActive = @IsActive WHERE ID = @ID",
-                        new { Name = trimmedName, Owner = normalizedOwner, IsActive = normalizedIsActive, ID = instance.ID });
                 }
-                else
-                {
-                    result = dbConnector.ExecuteNonQuery(
-                        "UPDATE humpinstance SET Name = @Name, IsActive = @IsActive WHERE ID = @ID AND Owner = @Owner",
-                        new { Name = trimmedName, IsActive = normalizedIsActive, ID = instance.ID, Owner = username });
-                }
+                var result = dbConnector.ExecuteNonQuery(
+                    "UPDATE humpinstance SET Name = @Name, Owner = @Owner, IsActive = @IsActive WHERE ID = @ID",
+                    new { Name = trimmedName, Owner = normalizedOwner, IsActive = normalizedIsActive, ID = instance.ID });
 
                 if (result > 0)
                 {
-                    LogInformationWithContext("Updated HumpInstance with ID {InstanceID}.", instance.ID);
+                    // Ownership itself grants access; avoid retaining a redundant member entry after a transfer.
+                    if (!string.Equals(current.Owner, normalizedOwner, StringComparison.Ordinal))
+                        dbConnector.ExecuteNonQuery("DELETE FROM humpprojectmember WHERE InstanceID=@ID AND Username=@Owner", new { ID = instance.ID, Owner = normalizedOwner });
+                    dbConnector.Commit();
+                    _logger.LogInformation("Updated HumpInstance with ID {InstanceID}.", instance.ID);
                     return Ok("Instance updated successfully.");
                 }
-                else
-                {
-                    _logger.LogWarning("Failed to update HumpInstance.");
-                    return StatusCode(500, "Failed to update instance.");
-                }
+
+                dbConnector.Rollback();
+                _logger.LogWarning("Failed to update HumpInstance with ID {InstanceID}.", instance.ID);
+                return Conflict("Instance changed. Reload before editing.");
             }
             catch (Exception ex)
             {
-                LogErrorWithContext(ex, "Error updating HumpInstance.");
+                dbConnector?.Rollback();
+                _logger.LogError(ex, "Error updating HumpInstance.");
                 return StatusCode(500, "Internal server error while updating HumpInstance.");
             }
         }
@@ -575,22 +819,25 @@ namespace SwitchYard.Service.Controllers
             DBConnector? dbConnector = null;
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(id);
+                var authResult = ValidateInstanceAccessOrFail(id, requireManage: true);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
                 var isAdmin = IsCurrentUserAdmin();
                 dbConnector = DBConnector.GetDBConnector();
-                var existingInstance = (dbConnector.Query<HumpInstance>(
-                    "SELECT * FROM humpinstance WHERE ID = @id",
-                    new { id }) ?? new List<HumpInstance>()).FirstOrDefault();
+                dbConnector.BeginTransaction();
+                var existingInstance = LockProject(dbConnector, id);
                 if (existingInstance == null)
                 {
+                    dbConnector.Rollback();
                     return NotFound("Instance not found.");
                 }
-
-                dbConnector.BeginTransaction();
-                DeleteInstanceDependencies(dbConnector, id);
+                if (string.IsNullOrWhiteSpace(username) || (!isAdmin && !string.Equals(existingInstance.Owner, username, StringComparison.Ordinal)))
+                {
+                    dbConnector.Rollback();
+                    return StatusCode(StatusCodes.Status403Forbidden, "Only the project owner or an administrator can delete the project.");
+                }
+                HumpDataLifecycle.DeleteInstanceChildren(dbConnector, id);
                 var result = isAdmin
                     ? dbConnector.ExecuteNonQuery("DELETE FROM humpinstance WHERE ID = @id", new { id })
                     : dbConnector.ExecuteNonQuery("DELETE FROM humpinstance WHERE ID = @id AND Owner = @username", new { id, username });
@@ -621,7 +868,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -642,7 +889,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(slopeLine.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(slopeLine.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -681,7 +928,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("SlopeLine not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(existing.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(existing.InstanceID);
                 if (authResult != null) return authResult;
 
                 var result = dbConnector.ExecuteNonQuery("UPDATE slopeline SET Name = @Name WHERE ID = @ID",
@@ -717,7 +964,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("SlopeLine not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(slopeLine.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(slopeLine.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -775,7 +1022,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("SlopeLine not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(source.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(source.InstanceID);
                 if (authResult != null) return authResult;
 
                 var newName = string.IsNullOrWhiteSpace(request.NewName)
@@ -1271,7 +1518,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var slopeLine = LoadSlopeLine(instanceID, slopeLineID);
@@ -1370,7 +1617,7 @@ namespace SwitchYard.Service.Controllers
 
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(flatLayout.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(flatLayout.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -1450,7 +1697,7 @@ namespace SwitchYard.Service.Controllers
             DBConnector dbConnector = DBConnector.GetDBConnector();
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(flatLayout.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(flatLayout.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -1483,7 +1730,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var wagonConceptList = LoadWagonConcept(instanceID);
@@ -1515,7 +1762,7 @@ namespace SwitchYard.Service.Controllers
                 wagonConcept.InstanceID = wagonConcept.InstanceID.Trim();
                 wagonConcept.TypeName = wagonConcept.TypeName.Trim();
 
-                var authResult = ValidateInstanceOwnershipOrFail(wagonConcept.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(wagonConcept.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -1581,7 +1828,7 @@ namespace SwitchYard.Service.Controllers
                 wagonConcept.InstanceID = wagonConcept.InstanceID.Trim();
                 wagonConcept.TypeName = wagonConcept.TypeName.Trim();
 
-                var authResult = ValidateInstanceOwnershipOrFail(wagonConcept.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(wagonConcept.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -1646,7 +1893,7 @@ namespace SwitchYard.Service.Controllers
                 instanceID = instanceID.Trim();
                 typeName = typeName.Trim();
 
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -1718,7 +1965,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 DBConnector dbConnector = DBConnector.GetDBConnector();
@@ -1754,7 +2001,7 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("Invalid OperationCondition or missing InstanceID.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(condition.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(condition.InstanceID);
                 if (authResult != null) return authResult;
 
                 DBConnector dbConnector = DBConnector.GetDBConnector();
@@ -1818,7 +2065,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("OperationCondition not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(existing.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(existing.InstanceID);
                 if (authResult != null) return authResult;
 
                 var result = dbConnector.ExecuteNonQuery(
@@ -1870,7 +2117,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("OperationCondition not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(existing.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(existing.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -1913,7 +2160,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var humpScheme = LoadHumpScheme(instanceID, humpSchemeID);
@@ -1993,7 +2240,7 @@ namespace SwitchYard.Service.Controllers
 
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -2060,7 +2307,7 @@ namespace SwitchYard.Service.Controllers
 
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -2129,7 +2376,7 @@ namespace SwitchYard.Service.Controllers
             DBConnector dbConnector = DBConnector.GetDBConnector();
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -2163,7 +2410,7 @@ namespace SwitchYard.Service.Controllers
             try
             {
                 // 身份验证
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 // 载入所有计算参数
@@ -2266,7 +2513,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadEnergyCalculationDependencies(parameters, out var dependencyContext, out var dependencyErrorResult))
@@ -2347,7 +2594,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadEnergyCalculationDependencies(parameters, out var dependencyContext, out var dependencyErrorResult))
@@ -2396,7 +2643,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadEnergyCalculationDependencies(parameters, out var dependencyContext, out var dependencyErrorResult))
@@ -2429,7 +2676,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadEnergyCalculationDependencies(parameters, out var dependencyContext, out var dependencyErrorResult))
@@ -2527,7 +2774,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadEnergyCalculationDependencies(parameters, out var dependencyContext, out var dependencyErrorResult))
@@ -2551,7 +2798,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(parameters.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(parameters.InstanceID);
                 if (authResult != null) return authResult;
 
                 var timeList = new List<object>();
@@ -2610,7 +2857,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -2641,7 +2888,7 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("Invalid HumpScheme or missing InstanceID.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(humpScheme.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(humpScheme.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -2769,7 +3016,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HumpScheme not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(existing.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(existing.InstanceID);
                 if (authResult != null) return authResult;
 
                 var result = dbConnector.ExecuteNonQuery("UPDATE humpscheme SET Name = @Name WHERE ID = @ID",
@@ -2809,7 +3056,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HumpScheme not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(humpScheme.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(humpScheme.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -2865,7 +3112,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HumpScheme not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(source.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(source.InstanceID);
                 if (authResult != null) return authResult;
 
                 var newName = string.IsNullOrWhiteSpace(request.NewName)
@@ -2932,7 +3179,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -2981,7 +3228,7 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("Invalid HumpCalculation or missing InstanceID.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(humpCalculation.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(humpCalculation.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -3043,7 +3290,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HumpCalculation not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(existing.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(existing.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -3096,7 +3343,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HumpCalculation not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(humpCalculation.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(humpCalculation.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -3140,7 +3387,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
                 var humpCalculation = GetHumpCalculation(instanceID, humpSchemeID, id);
                 LogInformationWithContext("Retrieved HumpCalculation with ID {HumpCalculationID}.", id);
@@ -3231,69 +3478,6 @@ namespace SwitchYard.Service.Controllers
         /// <summary>
         /// 获取追踪间隔检算方案列表
         /// </summary>
-        private void DeleteInstanceDependencies(DBConnector dbConnector, string instanceID)
-        {
-            var parameters = new { instanceID };
-
-            // Delete the most dependent records first so the order remains safe
-            // even if database-level foreign keys are added later.
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM headwaycheckdata WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM headwaycheckresult WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM headwaycheckwagon WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM headwaycheckscheme WHERE InstanceID = @instanceID",
-                parameters);
-
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM retarderstatus WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM humpcalculationdata WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM humpcalculation WHERE InstanceID = @instanceID",
-                parameters);
-
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM vpositionsegment WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM vposition WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM humpscheme WHERE InstanceID = @instanceID",
-                parameters);
-
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM retarder WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM switch WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM positionsegment WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM position WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM slopeline WHERE InstanceID = @instanceID",
-                parameters);
-
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM wagonconcept WHERE InstanceID = @instanceID",
-                parameters);
-            dbConnector.ExecuteNonQuery(
-                "DELETE FROM operationcondition WHERE InstanceID = @instanceID",
-                parameters);
-        }
-
         private void DeleteHumpSchemeDependencies(DBConnector dbConnector, string instanceID, string humpSchemeID)
         {
             var headwayCheckIds = (dbConnector.Query<HeadwayCheckScheme>(
@@ -3440,7 +3624,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -3470,7 +3654,7 @@ namespace SwitchYard.Service.Controllers
                     return BadRequest("Invalid HeadwayCheckScheme or missing InstanceID.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(scheme.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(scheme.InstanceID);
                 if (authResult != null) return authResult;
 
                 var username = User.Identity?.Name;
@@ -3546,7 +3730,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HeadwayCheckScheme not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(existing.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(existing.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -3616,7 +3800,7 @@ namespace SwitchYard.Service.Controllers
                     return NotFound("HeadwayCheckScheme not found.");
                 }
 
-                var authResult = ValidateInstanceOwnershipOrFail(scheme.InstanceID);
+                var authResult = ValidateInstanceAccessOrFail(scheme.InstanceID);
                 if (authResult != null) return authResult;
 
                 dbConnector.BeginTransaction();
@@ -3675,7 +3859,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 var scheme = LoadHeadwayCheckScheme(instanceID, id);
@@ -3705,7 +3889,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadHeadwayCheckDependencies(instanceID, headwayCheckSchemeID, out var dependencyContext, out var dependencyErrorResult))
@@ -3766,7 +3950,7 @@ namespace SwitchYard.Service.Controllers
         {
             try
             {
-                var authResult = ValidateInstanceOwnershipOrFail(instanceID);
+                var authResult = ValidateInstanceAccessOrFail(instanceID);
                 if (authResult != null) return authResult;
 
                 if (!TryLoadHeadwayCheckDependencies(instanceID, headwayCheckSchemeID, out var dependencyContext, out var dependencyErrorResult))

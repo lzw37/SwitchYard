@@ -129,6 +129,20 @@
     user-select: none;
 }
 
+.binding-failure {
+    animation: binding-failure-fade 200ms ease-out 2s both;
+}
+
+.binding-failure rect {
+    fill: #45231d;
+    stroke: #e39780;
+}
+
+@keyframes binding-failure-fade {
+    from { opacity: 1; }
+    to { opacity: 0; }
+}
+
 .track {
     stroke-width: 2px;
     stroke: #fefded;

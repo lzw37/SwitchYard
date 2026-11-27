@@ -242,7 +242,7 @@
     },
     "login": {
         "title": "用户登录",
-        "usernamePlaceholder": "请输入用户名",
+        "usernamePlaceholder": "请输入登录用户名",
         "passwordPlaceholder": "请输入密码",
         "login": "登录",
         "registerPrompt": "还没有账号？",
@@ -259,7 +259,7 @@
     },
     "createUser": {
         "title": "创建新用户",
-        "username": "用户名",
+        "username": "登录用户名",
         "password": "密码",
         "confirmPassword": "确认密码",
         "email": "邮箱",
@@ -296,10 +296,10 @@
         "networkError": "网络错误，请稍后重试"
     },
     "userManager": {
-        "searchPlaceholder": "搜索 ID、用户名、邮箱或角色",
+        "searchPlaceholder": "搜索 ID、登录用户名、显示名称、邮箱或角色",
         "refresh": "刷新",
         "columns": {
-            "username": "用户名",
+            "username": "登录用户名",
             "email": "邮箱",
             "role": "角色",
             "active": "激活状态",
@@ -365,7 +365,7 @@
     "userInfo": {
         "title": "用户信息",
         "labels": {
-            "username": "用户名",
+            "username": "登录用户名",
             "email": "邮箱",
             "role": "角色"
         },
@@ -389,6 +389,12 @@
         }
     },
     "common": {
+        "userIdentity": {
+            "displayName": "显示名称",
+            "displayNamePlaceholder": "可选，留空使用登录用户名",
+            "displayNameHint": "用于页面展示，不改变登录用户名或访问权限。",
+            "displayNameLength": "显示名称不能超过 100 个字符"
+        },
         "confirm": "确定",
         "cancel": "取消",
         "titles": {
@@ -1438,7 +1444,7 @@
             "source": "原项目",
             "newName": "新项目名称",
             "defaultName": "{name}副本",
-            "generatedIdHint": "完整复制项目及全部子数据，自动生成新编号并更新关联。运行中的求解任务将复制为草稿。"
+            "generatedIdHint": "完整复制项目及全部子数据，自动生成新编号并更新关联。运行中的求解任务将复制为草稿。新项目不继承原项目的共享访问用户。"
         },
         "placeholder": {
             "newName": "请输入新项目名称",
@@ -1449,7 +1455,64 @@
             "copyError": "项目复制失败"
         }
     },
+    "projectAccess": {
+        "leaveTitle": "离开当前项目",
+        "leaveConfirm": "继续后将离开当前项目，未保存的修改不会保留。是否继续？",
+        "owner": "所有者",
+        "members": "访问用户",
+        "change": "修改",
+        "add": "添加",
+        "refresh": "刷新",
+        "ownerPlaceholder": "输入新所有者的用户名",
+        "memberPlaceholder": "输入要添加的用户名",
+        "loading": "正在加载访问用户…",
+        "empty": "尚未添加共享用户",
+        "loadError": "加载访问用户失败",
+        "ownerError": "修改项目所有者失败，请重试",
+        "addError": "添加访问用户失败，请重试",
+        "removeError": "移除访问用户失败，请重试",
+        "userNotFound": "该用户名不存在，请检查后重试",
+        "alreadyOwner": "该用户已是项目所有者，无需添加"
+    },
     "capacityProjects": {
+        "ownership": {
+            "change": "修改",
+            "username": "新所有者用户名",
+            "placeholder": "输入新所有者的用户名",
+            "saveError": "修改项目所有者失败，请重试"
+        },
+        "sharing": {
+            "users": "访问用户",
+            "loading": "正在加载访问用户…",
+            "empty": "尚未添加共享用户",
+            "addUsers": "添加访问用户",
+            "placeholder": "输入要添加的用户名",
+            "add": "添加",
+            "loadError": "加载访问用户失败",
+            "addError": "添加访问用户失败，请重试",
+            "removeError": "移除访问用户失败，请重试",
+            "userNotFound": "该用户名不存在，请检查后重试",
+            "projectOwner": "该用户已是项目所有者，无需添加"
+        },
+        "archive": {
+            "export": "导出项目",
+            "import": "导入项目",
+            "importTitle": "导入完整项目",
+            "file": "项目文件",
+            "chooseFile": "选择文件",
+            "noFile": "请选择 .capacity 文件（最大 100 MiB）",
+            "name": "新项目名称",
+            "namePlaceholder": "留空则使用文件中的项目名称",
+            "importHint": "将全部数据导入为当前账号的新项目，自动生成新编号并保留数据关联。已有项目不会被覆盖，运行中的求解任务将转为草稿。新项目不继承原项目的共享访问用户，导入后可在列表中加载项目。",
+            "uploading": "正在上传项目文件…",
+            "restoring": "正在校验并导入项目，请稍候…",
+            "invalidFile": "请选择有效且非空的 .capacity 文件",
+            "fileTooLarge": "项目文件超过大小限制（最大 100 MiB）",
+            "exportSuccess": "项目文件已导出",
+            "exportError": "导出项目失败",
+            "importSuccess": "项目导入成功，新项目编号：{id}",
+            "importError": "导入项目失败"
+        },
         "title": "项目管理",
         "current": "当前项目",
         "select": "选择项目",

@@ -8,6 +8,9 @@ import { ArrowDown, ArrowRight, FolderOpened, User } from "@element-plus/icons-v
 import axios from "@/utils/axios";
 import { useAuthStore } from "@/stores/auth";
 import ActionButton from "@/components/ui/ActionButton.vue";
+import ProjectAccessEditor from '@/components/projects/ProjectAccessEditor.vue';
+import { accessTarget, createProjectAccessApi, userLabel } from '@/components/projects/projectAccess';
+import type { ProjectOwnerUpdate } from '@/components/projects/projectAccess';
 import PaneDivider from "@/components/ui/PaneDivider.vue";
 import { useViewportSize } from "@/components/ui/useViewportSize";
 import { DEFAULT_PAGE_SIZES } from "@/types/pagination";
@@ -32,7 +35,7 @@ const router = useRouter(),
   auth = useAuthStore();
 auth.hydrateFromStorage();
 const showUserManagement = ref(false);
-const userDisplayName = computed(() => auth.username.trim() || t("common.userMenu.guest"));
+const userDisplayName = computed(() => auth.displayName?.trim() || auth.username.trim() || t("common.userMenu.guest"));
 const userDisplayRole = computed(() => {
   const role = auth.role.trim();
   if (role.toLowerCase() === "admin") return t("createUser.roles.admin");
@@ -45,8 +48,9 @@ const base = "/SketchLayout/schemes",
   schemes = ref<SchemeSummary[]>([]),
   detail = ref<SchemeDetail>(),
   doc = ref<SchemeDocument>();
+const operationBusy = ref(false), accessBusy = ref(false);
 const saved = ref(""),
-  busy = ref(false),
+  busy = computed({ get: () => operationBusy.value || accessBusy.value, set: value => { operationBusy.value = value; } }),
   manager = ref(false),
   search = ref(""),
   tab = ref("layout"),
@@ -108,12 +112,32 @@ const plan = computed(() =>
   );
 const filtered = computed(() =>
   schemes.value.filter((s) =>
-    [s.id, s.name, s.description, s.ownerName].join(" ")
+    [s.id, s.name, s.description, s.ownerName, s.ownerDisplayName].join(" ")
       .toLowerCase()
       .includes(search.value.trim().toLowerCase()),
   ),
 );
 const selectedScheme = computed(() => schemes.value.find(s => s.id === selectedSchemeId.value));
+const selectedAccess = computed(() => accessTarget(selectedScheme.value, auth));
+const accessApi = createProjectAccessApi(axios, 'SketchLayout');
+function canDeleteScheme(scheme?: SchemeSummary) { return accessTarget(scheme, auth)?.canDelete === true; }
+async function beforeOwnerChange(id: string, username: string) {
+  return detail.value?.id !== id || auth.isAdmin || username === detail.value.ownerName || await confirmDiscard();
+}
+async function handleOwnerChanged(update: ProjectOwnerUpdate) {
+  const changed = update.data as SchemeSummary;
+  if (!update.project.canManage) {
+    schemes.value = schemes.value.filter(scheme => scheme.id !== changed.id);
+    if (detail.value?.id === changed.id) { clearWorkspace(); manager.value = true; }
+  } else {
+    schemes.value = schemes.value.map(scheme => scheme.id === changed.id ? changed : scheme);
+    if (detail.value?.id === changed.id) {
+      // Ownership metadata must never advance the revision of an unsaved drawing.
+      Object.assign(detail.value, { ownerId: changed.ownerId, ownerName: changed.ownerName, ownerDisplayName: changed.ownerDisplayName, canManage: changed.canManage, canDelete: changed.canDelete });
+    }
+  }
+  try { await list(); } catch { /* The API client reports list errors; apply access changes immediately above. */ }
+}
 const pagedSchemes = computed(() => filtered.value.slice(
   (pagination.pageNumber - 1) * pagination.pageSize, pagination.pageNumber * pagination.pageSize,
 ));
@@ -485,7 +509,7 @@ async function copyScheme() {
   }
 }
 async function removeScheme(s: SchemeSummary) {
-  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value) return;
+  if (busy.value || loadingSchemes.value || editingMetadata.value || copySource.value || !canDeleteScheme(schemes.value.find(scheme => scheme.id === s.id))) return;
   busy.value = true;
   try {
     await ElMessageBox.confirm(
@@ -501,6 +525,7 @@ async function removeScheme(s: SchemeSummary) {
     return;
   }
   try {
+    if (!canDeleteScheme(schemes.value.find(scheme => scheme.id === s.id))) return;
     await axios.delete(`${base}/${s.id}`, { params: { revision: s.revision } });
     if (detail.value?.id === s.id) clearWorkspace();
     schemes.value = schemes.value.filter(item => item.id !== s.id);
@@ -1466,7 +1491,9 @@ async function handleUserMenuCommand(command: string) {
               highlight-current-row row-key="id" :current-row-key="selectedSchemeId" @row-click="selectScheme">
               <el-table-column prop="id" label="ID" width="180" show-overflow-tooltip />
               <el-table-column prop="name" :label="tr('名称', 'Name')" min-width="140" show-overflow-tooltip />
-              <el-table-column prop="ownerName" :label="tr('创建者', 'Owner')" min-width="110" show-overflow-tooltip />
+              <el-table-column prop="ownerName" :label="tr('所有者', 'Owner')" min-width="140" show-overflow-tooltip>
+                <template #default="{ row }">{{ userLabel(row.ownerName, row.ownerDisplayName) }}</template>
+              </el-table-column>
               <el-table-column :label="tr('更新时间', 'Updated')" width="170">
                 <template #default="{ row }">{{ formatSchemeDate(row.updatedAt) }}</template>
               </el-table-column>
@@ -1494,7 +1521,7 @@ async function handleUserMenuCommand(command: string) {
                   :disabled="busy || loadingSchemes" :label="tr('复制', 'Copy')" @click="openCopyScheme(selectedScheme)" />
                 <ActionButton variant="icon-text" :icon="actionIcons.edit"
                   :disabled="busy || loadingSchemes" :label="tr('编辑', 'Edit')" @click="editScheme(selectedScheme)" />
-                <ActionButton variant="icon-text" type="danger" :icon="actionIcons.delete"
+                <ActionButton v-if="canDeleteScheme(selectedScheme)" variant="icon-text" type="danger" :icon="actionIcons.delete"
                   :disabled="busy || loadingSchemes" :label="tr('删除', 'Delete')" @click="removeScheme(selectedScheme)" />
               </div>
             </div>
@@ -1502,10 +1529,10 @@ async function handleUserMenuCommand(command: string) {
               <el-descriptions-item label="ID">{{ selectedScheme.id }}</el-descriptions-item>
               <el-descriptions-item :label="tr('名称', 'Name')">{{ selectedScheme.name }}</el-descriptions-item>
               <el-descriptions-item :label="tr('说明', 'Description')"><span class="scheme-description">{{ selectedScheme.description || '—' }}</span></el-descriptions-item>
-              <el-descriptions-item :label="tr('创建者', 'Owner')">{{ selectedScheme.ownerName }}</el-descriptions-item>
               <el-descriptions-item :label="tr('创建时间', 'Created')">{{ formatSchemeDate(selectedScheme.createdAt) }}</el-descriptions-item>
               <el-descriptions-item :label="tr('更新时间', 'Updated')">{{ formatSchemeDate(selectedScheme.updatedAt) }}</el-descriptions-item>
             </el-descriptions>
+            <ProjectAccessEditor v-if="selectedScheme" :project="selectedAccess" :api="accessApi" :disabled="operationBusy || loadingSchemes || editingMetadata || !!copySource" :before-owner-change="beforeOwnerChange" @busy="accessBusy = $event" @owner-changed="handleOwnerChanged" />
             <el-empty v-else :description="tr('选择一项方案查看详情', 'Select a scheme to view its details')" />
           </section>
         </div>

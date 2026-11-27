@@ -6,6 +6,8 @@ namespace SwitchYard.Service.Models
 
         public string Name { get; init; } = string.Empty;
 
+        public string? DisplayName { get; init; }
+
         public string Role { get; init; } = "User";
 
         public string? Email { get; init; }
