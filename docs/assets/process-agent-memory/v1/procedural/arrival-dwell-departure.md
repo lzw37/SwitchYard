@@ -2,11 +2,11 @@
 schema: switchyard.process-memory/v1
 id: proc.arrival-dwell-departure
 kind: procedural
-revision: 9
+revision: 10
 status: active
 scope: {level: global}
-summary: 按本站布置图识别左右咽喉，匹配接停发进路，并将两条直接衔接的次序设为严格等于。
-keywords: ["接车", "接入", "停留", "发车", "接停发", "股道", "停留锚", "左端", "右端", "左咽喉", "右咽喉"]
+summary: 按站外区间辨认车站端别，按停车股道判读道岔接入侧，接停发的两条直接衔接采用严格等于。
+keywords: ["接车", "接入", "停留", "发车", "接停发", "股道", "停留锚", "左端", "右端", "左咽喉", "右咽喉", "道岔", "停车段", "停车位置"]
 related: ["sem.event-intervals"]
 sources:
   - "docs/assets/process-agent-memory/v1/sources/high-speed-station-conventions-2026-11-26.md"
@@ -14,7 +14,7 @@ sources:
   - "SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessDwellingAnchors.cs"
   - "docs/zh-CN/10-api-data-reference.md"
   - "tools/ProcessAgentChecks/Program.cs"
-updated: '2026-11-26'
+updated: '2026-11-28'
 ---
 
 # 编排一列车的接车、停留和发车
@@ -23,7 +23,7 @@ updated: '2026-11-26'
 
 ## 判读图上的端别
 
-接车、发车、通过均按本站布置图称“左端”“右端”，咽喉相应称“左咽喉”“右咽喉”。先沿候选进路辨认所接股道、咽喉与站外端点，再比较对应端点在图上的横坐标 `layout.nodes[].x`，较小的一侧在左。接车核对进站起端，发车核对出站终端，通过核对两端和行进顺序。局部一段线路的走向、经纬度、里程或实测横坐标 `actualX` 都不能单独确定图面端别。
+判列车从本站哪端接发，查接车进路的站外起端、发车进路的站外终端；通过进路查两端及先后。判机车位于哪端，以本次停车股道为参照。用停留进路定位实际停车段，由两端节点的图面横坐标 `layout.nodes[].x` 标记左、右，再沿有序进路追踪道岔分支接入、离开该段的侧别。每条候选停车段分别判读；全站图形中点和道岔自身坐标都不能代替停车段的端点。
 
 行别由本站线路或进路标识另行核对。“左端上行接入”同时要求图面左端和上行接车进路。只有用户明确给出东、西等地理方位，且本站资料能确认对应端点时，才按该方位匹配。同侧多条进路符合要求时保留实际候选。图面证据不足或要求冲突时，草稿用诊断说明未绑定的端点。
 

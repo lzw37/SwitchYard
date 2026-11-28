@@ -10,7 +10,7 @@ public static partial class NamedStopoverProcess
     private static partial Regex StopoverPhrase();
 
     // Do not consume an instruction embedded in an apparent place name.
-    [GeneratedRegex(@"上行|下行|左端|右端|咽喉|停留|停站|股道|分钟|小时|指定|至少|最多|编排|安排|生成|设计|高铁站|不要|不是|不想|不用|请勿|排除|取消|假如|如果|[0-9０-９一二三四五六七八九十IVXLCDM]+号?道", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"上行|下行|左端|右端|咽喉|停留|停站|股道|分钟|小时|指定|至少|最多|编排|安排|生成|设计|高铁站|区段站|不要|不是|不想|不用|请勿|排除|取消|假如|如果|[0-9０-９一二三四五六七八九十IVXLCDM]+号?道", RegexOptions.CultureInvariant)]
     private static partial Regex Qualifier();
 
     [GeneratedRegex(@"\A(?:自(?<from>.+?)往(?<to>.+?)的(?:接车|发车)进路|Route from (?<from>.+?) to (?<to>.+?) for .+)\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]

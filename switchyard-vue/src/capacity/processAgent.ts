@@ -3,7 +3,7 @@ import type { CalculationParameterSet } from './calculationParameterSets'
 import type { ActivityType, ProcessCatalog, ProcessFeasibilityResult, ProcessScope, ProcessTemplate } from './operationProcess'
 
 export const processAgentSchemaVersion = '1' as const
-export type ProcessAgentStationType = 'high-speed' | 'other'
+export type ProcessAgentStationType = 'high-speed' | 'district' | 'other'
 export interface ProcessAgentMemoryUse {
     id: string
     revision: number
@@ -35,6 +35,7 @@ export interface ProcessAgentIntent {
 }
 
 export interface ProcessAgentContext extends ProcessScope {
+    instanceName?: string
     schemaVersion: '1'
     contextVersion: string
     stationSchemeName: string
@@ -50,7 +51,7 @@ export interface ProcessAgentContext extends ProcessScope {
         cells: { id: string; name: string | null; linkIDs: string[] }[]
         signals: { id: string; name: string | null; type: string | null; direction: string | null; bindingNodeID: string | null }[]
         routeEnds: { id: string; bindingNodeID: string | null; type: string | null; segmentTag: string | null; sidingTag: string | null }[]
-        routePaths: { routeID: string; nodeIDs: string[]; linkIDs: string[]; cellIDs: string[]; signalIDs: string[] }[]
+        routePaths: { routeID: string; nodeIDs: string[]; linkIDs: string[]; cellIDs: string[]; signalIDs: string[]; trainTypes?: string[] }[]
     }
     routeTimings: Record<string, {
         operationTimeSeconds: number | null

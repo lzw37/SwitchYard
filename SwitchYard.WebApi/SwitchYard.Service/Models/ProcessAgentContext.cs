@@ -9,6 +9,8 @@ public sealed class ProcessAgentContext
     public string SchemaVersion => CurrentVersion;
     public string ContextVersion { get; set; } = "";
     public string InstanceID { get; init; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InstanceName { get; init; }
     public string StationSchemeID { get; init; } = "";
     public string StationSchemeName { get; init; } = "";
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -47,7 +49,8 @@ public sealed record ProcessAgentLink(string Id, string? Name, string FromNodeID
 public sealed record ProcessAgentCell(string Id, string? Name, List<string> LinkIDs);
 public sealed record ProcessAgentSignal(string Id, string? Name, string? Type, string? Direction, string? BindingNodeID);
 public sealed record ProcessAgentRouteEnd(string Id, string? BindingNodeID, string? Type, string? SegmentTag, string? SidingTag);
-public sealed record ProcessAgentRoutePath(string RouteID, List<string> NodeIDs, List<string> LinkIDs, List<string> CellIDs, List<string> SignalIDs);
+public sealed record ProcessAgentRoutePath(string RouteID, List<string> NodeIDs, List<string> LinkIDs, List<string> CellIDs, List<string> SignalIDs,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? TrainTypes = null);
 
 public abstract class ProcessAgentDraftRequest : ProcessScope
 {

@@ -14,7 +14,7 @@
 
 以车站类型尚未确定的任务为例，用户说“由左端接入Ⅰ道，接车结束立即停留，至少停 8 分钟，再由右端发车”。
 
-1. 宿主读取已授权的站场上下文，匹配到 `proc.arrival-dwell-departure@9` 与 `sem.event-intervals@2`，把两篇正文交给提供方。
+1. 宿主读取已授权的站场上下文，匹配到 `proc.arrival-dwell-departure@10` 与 `sem.event-intervals@2`，把两篇正文交给提供方。
 2. 程序记忆建议拆为接、停、发三个活动，语义记忆规定两处直接衔接均为“严格等于”。本例两处间隔均为 0 分钟。用户给出的停留下限是 8 分钟，通用停站上限是 30 分钟，因此草稿采用 8–30 分钟。接发车时间读取当前参数集。在这个例子中，若接发进路都缺少作业时间，接发时长留空，停留仍为 8–30 分钟。按布置图上的左右咽喉和Ⅰ道核对接发路径。有歧义时列出候选。
 3. 模型完成意图后，预览展示该意图中的时间和资源。活动与次序的 `sourceText` 仍须引用**本次描述或答复**；另行记录命中的记忆 ID 与版本。
 4. 若需复现库里的演示，可单独打开 Episodic 卡片查看当时的请求及结果。本次生成仅检索 Procedural 和 Semantic。
@@ -71,7 +71,7 @@ cat docs/assets/process-agent-memory/v1/procedural/arrival-dwell-departure.md
 
 ## 生成接口与后续扩展
 
-`GenerateDraft` 在授权和站场版本检查通过后检索。可选字段 `stationType` 支持 `high-speed` 或 `other`，显式选择优先。省略时，宿主参考用户对本站的明确说明及当前方案布局的 `metadata.stationType`。内置 DeepSeek 对“A到B方向停站列车”这类请求另支持部署预设 `OperationProcessAgent:NamedStopoverStationType`。命名方向停站请求在站型和预设均省略时按 `high-speed` 规则生成，回执注明该假设。
+`GenerateDraft` 在授权和站场版本检查通过后检索。可选字段 `stationType` 支持 `high-speed`、`district`（区段站）或 `other`，显式选择优先。省略时，宿主参考用户对本站的明确说明及当前方案布局的 `metadata.stationType`。内置 DeepSeek 对“A到B方向停站列车”这类请求另支持部署预设 `OperationProcessAgent:NamedStopoverStationType`。命名方向停站请求在站型和预设均省略时按 `high-speed` 规则生成，回执注明该假设。
 
 所有注册的 .NET 提供方均可读取 `ProcessAgentContext.Memories` 中的 `{id, revision, kind, body}`；带有停站与折返规则的语义记忆另含 `stopoverDefaults`。DeepSeek 在每次生成时接收这些条目、本站进路和经用户勾选的参考模板。一批作业共享一次模型生成请求。
 
@@ -89,6 +89,8 @@ cat docs/assets/process-agent-memory/v1/procedural/arrival-dwell-departure.md
 在经历写回设计中，编译、采用与保存之间应传递独立的 `episodeID`。草稿对象 ID 会在复编时重新分配，适合作为单个草稿内的引用。
 
 ## 验收
+
+区段站使用[图 3-5-2 的来源记录](sources/district-station-figure-3-5-2.md)。运行 `dotnet run --project tools/ProcessAgentChecks -- --district` 验证区段站记忆检索和模型请求；将参数换为 `--district-live` 可使用配置好的 DeepSeek 在合成站场中实际生成。合成站场额外提供通过进路，以覆盖旅客不停站情形。
 
 在仓库根目录运行 `dotnet run --project tools/ProcessAgentChecks` 可离线回归。配置好服务端 DeepSeek 后，运行 `dotnet run --project tools/ProcessAgentChecks -- --five-live` 可用同一合成站场和真实模型复核。五种情形均检查活动间的结束到开始约束、停留上下限、进路候选、记忆版本和求解器实际选用的进路。夹具提供了同端不同行别、同向不同股道及独立动车段进出口。[验证用例](../../../../tools/ProcessAgentChecks/HighSpeedMemoryChecks.cs)
 

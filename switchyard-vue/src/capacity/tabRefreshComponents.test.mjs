@@ -1051,6 +1051,8 @@ test('the station type selection is restored for the same user and scheme, and A
     assert.equal(preview.value, 'auto')
     preview.value = 'other'
     assert.equal(open().value, 'high-speed')
+    open().value = 'district'
+    assert.equal(open().value, 'district')
     open().value = 'auto'
     assert.equal(open().value, 'auto')
     assert.deepEqual([...items.values()], ['other'])
@@ -1063,6 +1065,7 @@ test('station type scopes generation and saving keeps the previewed defaults and
     const f = componentFixture(filename, {}, { scope })
     t.after(f.stop)
     const memoryUses = [{ id: 'sem.high-speed-station-conventions', revision: 2, kind: 'semantic' }]
+    const districtUses = [{ id: 'proc.district-station-process', revision: 1, kind: 'procedural' }]
     const scopedUses = [{ id: 'proc.arrival-dwell-departure', revision: 4, kind: 'procedural' }]
     const defaults = ['Dwell: 2–30 minutes']
     const complete = { schemaVersion: '1', diagnostics: [], questions: [],
@@ -1074,6 +1077,7 @@ test('station type scopes generation and saving keeps the previewed defaults and
             agents: ['deepseek'], defaultAgentID: 'deepseek', calculationParameterSetID: 'day', catalog: f.backend.catalog } })
         if (url.endsWith('/GenerateDraft')) {
             if (input.stationType === 'high-speed') return Promise.resolve({ data: { ...complete, memoryUses } })
+            if (input.stationType === 'district') return Promise.resolve({ data: { ...complete, memoryUses: districtUses } })
             if (input.stationType === 'other') return Promise.resolve({ data: { ...complete, assumptions: defaults, memoryUses: scopedUses } })
             return Promise.resolve({ data: { schemaVersion: '1', diagnostics: [], questions: ['Which direction?'] } })
         }
@@ -1097,6 +1101,16 @@ test('station type scopes generation and saving keeps the previewed defaults and
         return typeof node === 'string' ? node : node?.children ? renderedText(node.children) : ''
     }
     assert.match(renderedText(memoryDetail()), /Semantic · sem.high-speed-station-conventions@2/)
+    const districtOption = select().children.default().find(option => option.props?.value === 'district')
+    assert.equal(districtOption?.props.label, 'District station')
+    select().props['onUpdate:modelValue'](districtOption.props.value)
+    assert.equal(f.state.result.value, null)
+    await f.state.generate()
+    const districtRequest = f.requests.at(-1)
+    assert.match(districtRequest.url, /\/GenerateDraft$/)
+    assert.equal(districtRequest.config.stationType, 'district')
+    assert.equal(districtRequest.config.schemaVersion, '1')
+    assert.match(renderedText(memoryDetail()), /Procedural · proc.district-station-process@1/)
     select().props['onUpdate:modelValue']('other')
     assert.equal(f.state.result.value, null)
     assert.equal(f.state.canAdopt.value, false)

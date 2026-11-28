@@ -2,12 +2,12 @@
 schema: switchyard.process-memory-index/v1
 entries:
 - id: proc.arrival-dwell-departure
-  revision: 9
+  revision: 10
   kind: procedural
   status: active
   scope:
     level: global
-  summary: 按本站布置图识别左右咽喉，匹配接停发进路，并将两条直接衔接的次序设为严格等于。
+  summary: 按站外区间辨认车站端别，按停车股道判读道岔接入侧，接停发的两条直接衔接采用严格等于。
   keywords:
   - 接车
   - 接入
@@ -20,6 +20,9 @@ entries:
   - 右端
   - 左咽喉
   - 右咽喉
+  - 道岔
+  - 停车段
+  - 停车位置
   path: procedural/arrival-dwell-departure.md
 - id: proc.high-speed-train-process
   revision: 12
@@ -115,6 +118,32 @@ entries:
   - 左咽喉
   - 右咽喉
   path: semantic/high-speed-station-conventions.md
+- id: proc.district-station-process
+  revision: 3
+  kind: procedural
+  status: active
+  scope: {level: global}
+  appliesTo: {stationType: district}
+  summary: 按停车股道的实际接入、离开侧编排区段站车列、本务机和调机作业。
+  keywords: ["区段站", "四类", "四种", "五种", "各类", "全部作业", "通过", "通过旅客", "旅客列车", "客车", "停站", "停留", "不停站", "不停车", "无改编", "中转", "货物列车", "货车", "自编", "始发", "到达解体", "调机", "本务机", "机务段", "机待线", "牵出线", "调车线", "折角", "换端", "入段", "出段", "左端", "右端", "接车", "发车", "道岔", "停车段", "停车位置"]
+  path: procedural/district-station-process.md
+- id: sem.district-station-conventions
+  revision: 3
+  kind: semantic
+  status: active
+  scope: {level: global}
+  appliesTo: {stationType: district}
+  summary: 以停车股道为参照判定车头和道岔连接侧，匹配折角换机、待线折返及客货进路。
+  keywords: ["区段站", "四类", "四种", "五种", "各类", "全部作业", "通过", "通过旅客", "旅客列车", "客车", "停站", "停留", "不停站", "不停车", "无改编", "中转", "货物列车", "货车", "自编", "始发", "到达解体", "调机", "本务机", "机务段", "机待线", "牵出线", "调车线", "折角", "换端", "入段", "出段", "左端", "右端", "接车", "发车", "道岔", "停车段", "停车位置"]
+  path: semantic/district-station-conventions.md
+- id: ep.district-head-end-regression
+  revision: 1
+  kind: episodic
+  status: recorded
+  scope: {level: fixture, fixtureID: process-agent-checks}
+  summary: 区段站端别记忆修订后，DeepSeek 在同一合成站场一次生成六份编排，三份既有失败与其余三份均通过原测试。
+  keywords: ["区段站", "无改编中转", "折角", "到达解体", "车头"]
+  path: episodic/district-head-end-regression.md
 - id: ep.compile-regression
   revision: 1
   kind: episodic
@@ -142,6 +171,9 @@ entries:
 | [事件间隔语义](semantic/event-intervals.md) | 判断“立即”“至少”“恰好”或“可并行”的含义。 |
 | [高铁站列车编排](procedural/high-speed-train-process.md) | 高铁站选择停站通过、不停站通过、立即折返、出入段始发或出入段终到的活动与端点。 |
 | [高铁站停留和进路惯例](semantic/high-speed-station-conventions.md) | 按列车类别查默认停留区间，依股道命名、行别与段口核对候选。 |
+| [区段站列车编排方法](procedural/district-station-process.md) | 编排通过旅客列车和三类货物列车。 |
+| [区段站端别与换机惯例](semantic/district-station-conventions.md) | 分别定位车列、原新本务机和调机，判别折角和机车换向。 |
+| [区段站车头端别在线回归](episodic/district-head-end-regression.md) | 核对右端中转、折角换端、左端到达解体的模型生成结果。 |
 | [一次格式修订的回放](episodic/compile-regression.md) | 查阅 2026-11-25 合成夹具的历史生成、修订和保存事件。 |
 
 ## 离线检索示例
@@ -173,6 +205,6 @@ for kind, limit in (("procedural", 2), ("semantic", 3)):
         print(f"{memory_id}@{entry['revision']}", root / entry["path"])
 ```
 
-这条描述会命中 `proc.arrival-dwell-departure@9` 和 `sem.event-intervals@2`。要复核一次经历，可直接按 `ep.compile-regression@1` 从索引定位并阅读其复跑命令。
+这条描述会命中 `proc.arrival-dwell-departure@10` 和 `sem.event-intervals@2`。要复核一次经历，可直接按 `ep.compile-regression@1` 从索引定位并阅读其复跑命令。
 
 将 `station_type` 设为 `"high-speed"`、`query` 设为“保定到邯郸方向停站列车”，即可检索到高铁专用方法和默认值。宿主如何确定本次任务的站型，见[生成接口与预设](README.md#生成接口与后续扩展)。

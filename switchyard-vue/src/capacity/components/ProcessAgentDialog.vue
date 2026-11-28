@@ -33,7 +33,7 @@ const selectedStationType = ref<ProcessAgentStationType | 'auto'>('auto')
 watch(stationPreferenceKey, key => {
     let stored: string | null = null
     try { if (key) stored = localStorage.getItem(key) } catch { /* Storage is optional. */ }
-    selectedStationType.value = stored === 'high-speed' || stored === 'other' ? stored : 'auto'
+    selectedStationType.value = stored === 'high-speed' || stored === 'district' || stored === 'other' ? stored : 'auto'
 }, { immediate: true, flush: 'sync' })
 if (retained) selectedStationType.value = retained.stationType
 const stationType = computed({
@@ -571,6 +571,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
                         <el-select v-model="stationType">
                             <el-option value="auto" :label="ui('自动（描述、站场或预设）', 'Automatic (description, station or preset)')" />
                             <el-option value="high-speed" :label="ui('高铁站', 'High-speed station')" />
+                            <el-option value="district" :label="ui('区段站', 'District station')" />
                             <el-option value="other" :label="ui('普通站或其他车站', 'Conventional or other station')" />
                         </el-select>
                     </el-form-item>

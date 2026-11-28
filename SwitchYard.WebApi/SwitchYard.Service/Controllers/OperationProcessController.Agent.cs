@@ -118,8 +118,8 @@ public sealed partial class OperationProcessController
             return BadRequest(new { message = "作业描述必须为 1 至 4000 个字符。" });
         if (request.Answers is null || request.Answers.Count > 20 || request.Answers.Any(answer => string.IsNullOrWhiteSpace(answer) || answer.Length > 1000))
             return BadRequest(new { message = "最多可提交 20 条补充说明，每条需填写 1 至 1000 个字符。" });
-        if (request.StationType is not (null or "high-speed" or "other"))
-            return BadRequest(new { message = "stationType 可省略，或填写 high-speed 或 other。" });
+        if (request.StationType != null && !ProcessAgentStationType.IsSupported(request.StationType))
+            return BadRequest(new { message = "stationType 可省略，或填写 high-speed、district、other。" });
 
         var read = ReadProviderContext(request, request.CalculationParameterSetID, agents, configuration);
         if (read is not OkObjectResult { Value: ProcessAgentContext context }) return read;
@@ -156,7 +156,10 @@ public sealed partial class OperationProcessController
             if (highSpeedSet) context.StationType ??= "high-speed";
             var useStopoverPreset = namedStopover && context.StationType == null;
             if (useStopoverPreset)
-                context.StationType = configuration["OperationProcessAgent:NamedStopoverStationType"] == "other" ? "other" : "high-speed";
+            {
+                var preset = configuration["OperationProcessAgent:NamedStopoverStationType"];
+                context.StationType = ProcessAgentStationType.IsSupported(preset) ? preset : "high-speed";
+            }
             try
             {
                 context.Memories = (memoryLibrary ?? new ProcessAgentMemoryLibrary()).Retrieve(request.Description, request.Answers, context.StationType);
@@ -168,8 +171,11 @@ public sealed partial class OperationProcessController
             }
             var memoryUses = context.Memories.Select(memory => new ProcessAgentMemoryUse(memory.Id, memory.Revision, memory.Kind)).ToArray();
             await Report(new("memory", MemoryCount: memoryUses.Length));
-            var assumptions = useStopoverPreset ? new[] { context.StationType == "high-speed"
-                ? "命名方向停站列车按高铁停站预设检索记忆。" : "命名方向停站列车按普通站预设检索记忆。" } : [];
+            var assumptions = useStopoverPreset ? new[] { context.StationType switch {
+                "district" => "命名方向停站列车按区段站预设检索记忆。",
+                "other" => "命名方向停站列车按普通站预设检索记忆。",
+                _ => "命名方向停站列车按高铁停站预设检索记忆。"
+            } } : [];
             var description = request.Description.Trim();
             cancellation.ThrowIfCancellationRequested();
             var step = new ProcessAgentProgress("request", Attempt: 1, RequestNumber: 1,
@@ -312,10 +318,14 @@ public sealed partial class OperationProcessController
         {
             const string filter = "WHERE InstanceID = @InstanceID AND StationSchemeID = @StationSchemeID";
             // Older schemes can lack optional layout metadata. Only map the fields needed by this read port.
-            var scheme = db.Query<AgentSchemeRow>("SELECT * FROM stationscheme WHERE InstanceID=@InstanceID AND ID=@StationSchemeID", scope)?.FirstOrDefault()
+            var scheme = db.Query<AgentSchemeRow>("""
+                SELECT s.*, i.Name AS InstanceName FROM stationscheme s
+                JOIN capacityinstance i ON i.ID=s.InstanceID
+                WHERE s.InstanceID=@InstanceID AND s.ID=@StationSchemeID
+                """, scope)?.FirstOrDefault()
                 ?? throw new ProcessRequestException(404, "当前实例下不存在此站场方案。");
             var nodes = db.Query<AgentNodeRow>($"SELECT ID, X, Y, ActualX, ExtraProperties FROM node {filter} ORDER BY ID", scope) ?? [];
-            var routes = db.Query<StationRouteRow>($"SELECT ID, `Type`, Description, StartNodeID, EndNodeID, NodeList, LinkList, CellList, SignalList FROM stationroute {filter} ORDER BY ID", scope) ?? [];
+            var routes = db.Query<StationRouteRow>($"SELECT ID, `Type`, TrainTypes, Description, StartNodeID, EndNodeID, NodeList, LinkList, CellList, SignalList FROM stationroute {filter} ORDER BY ID", scope) ?? [];
             var links = db.Query<StationLinkRow>($"SELECT ID, Name, FromNodeID, ToNodeID FROM link {filter} ORDER BY ID", scope) ?? [];
             var cells = db.Query<StationCellRow>($"SELECT ID, Name, LinkIDList FROM cell {filter} ORDER BY ID", scope) ?? [];
             var ends = db.Query<StationRouteEndRow>($"SELECT ID, BindingNodeID, `Type`, SegmentTag, SidingTag FROM stationrouteend {filter} ORDER BY ID", scope) ?? [];
@@ -338,14 +348,14 @@ public sealed partial class OperationProcessController
                     new ProcessAgentRouteEnd(x.ID!, x.BindingNodeID, x.Type, x.SegmentTag, x.SidingTag)).ToList(),
                 RoutePaths = routes.Where(x => !string.IsNullOrWhiteSpace(x.ID)).Select(x =>
                     new ProcessAgentRoutePath(x.ID!, ParseIDs(x.NodeList, preservePath: true), ParseIDs(x.LinkList, preservePath: true),
-                        ParseIDs(x.CellList), ParseIDs(x.SignalList))).ToList()
+                        ParseIDs(x.CellList), ParseIDs(x.SignalList), string.IsNullOrWhiteSpace(x.TrainTypes) ? null : ParseIDs(x.TrainTypes))).ToList()
             };
             var timings = set is null ? new Dictionary<string, ProcessRouteTiming>() : OperationProcessFeasibilityParameters.Load(db, scope, set.ID);
             foreach (var timing in timings.Values)
                 if (timing.OperationTimeSeconds is double seconds && !double.IsFinite(seconds)) timing.OperationTimeSeconds = null;
             var catalog = BuildCatalog(layout.Nodes.Select(x => new ProcessCatalogNode { Id = x.Id, Name = x.Name }), routes);
             var context = new ProcessAgentContext {
-                InstanceID = scope.InstanceID, StationSchemeID = scope.StationSchemeID, StationSchemeName = scheme.Name ?? scope.StationSchemeID,
+                InstanceID = scope.InstanceID, InstanceName = scheme.InstanceName, StationSchemeID = scope.StationSchemeID, StationSchemeName = scheme.Name ?? scope.StationSchemeID,
                 SchemeStationType = ReadSchemeStationType(scheme.LayoutMetadata),
                 Layout = layout, Catalog = catalog, References = ProcessAgentReferences.Load(db, scope, catalog),
                 ParameterSets = sets.Select(x => new ProcessAgentParameterSet(x.ID, x.Name, x.IsDefault)).ToList(),
@@ -359,6 +369,7 @@ public sealed partial class OperationProcessController
 
     private sealed class AgentSchemeRow
     {
+        public string? InstanceName { get; set; }
         public string? Name { get; set; }
         public string? LayoutMetadata { get; set; }
     }
@@ -373,7 +384,7 @@ public sealed partial class OperationProcessController
                 document.RootElement.TryGetProperty("stationType", out var value) && value.ValueKind == JsonValueKind.String)
             {
                 var type = value.GetString();
-                return type is "high-speed" or "other" ? type : null;
+                return ProcessAgentStationType.IsSupported(type) ? type : null;
             }
         }
         catch (JsonException) { /* Historical layouts can have unstructured metadata. */ }
