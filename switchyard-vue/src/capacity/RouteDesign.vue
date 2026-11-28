@@ -87,7 +87,7 @@
                         :zoom-viewport="layoutViewportRef"
                         :display-styles="layoutDisplayStyles"
                         :show-grid="showLayoutGrid"
-                        :show-nodes="showLayoutNodes"
+                        :show-nodes="showLayoutNodes || (routeSearchDialogVisible && routeSearchPickingNodes)"
                         :show-curve-arc="showLayoutCurveArc"
                         :grid-spacing="layoutGridSpacing"
                         :cells="layoutCells"
@@ -104,100 +104,139 @@
                     />
                 </div>
                 <el-empty v-else class="route-design-layout-empty" :description="t('stationLayout.placeholders.createStationScheme')" />
-                <section
-                    v-if="routeSearchDialogVisible"
-                    class="route-search-result-popover"
-                    v-loading="routeSearchLoading"
-                >
-                    <header class="route-search-result-header">
-                        <div>
-                            <h3>{{ t('routeDesign.stationRoute.searchDialog.title') }}</h3>
-                            <span>{{ routeSearchDialogSubtitle }}</span>
+            </div>
+            <section
+                v-if="routeSearchDialogVisible"
+                ref="routeSearchPopoverRef"
+                class="route-search-result-popover"
+                :class="{ 'is-dragging': routeSearchPopoverDragging }"
+                :style="routeSearchPopoverStyle"
+                v-loading="routeSearchLoading"
+            >
+                <header class="route-search-result-header"
+                    :title="t('routeDesign.stationRoute.searchDialog.dragHint')"
+                    @pointerdown="startRouteSearchPopoverDrag"
+                    @pointermove="moveRouteSearchPopoverDrag"
+                    @pointerup="stopRouteSearchPopoverDrag"
+                    @pointercancel="stopRouteSearchPopoverDrag"
+                    @lostpointercapture="stopRouteSearchPopoverDrag">
+                    <div>
+                        <h3>{{ t('routeDesign.stationRoute.searchDialog.title') }}</h3>
+                        <span>{{ routeSearchDialogSubtitle }}</span>
+                    </div>
+                    <ActionButton
+                        :label="t('common.actions.close')"
+                        :icon="Close"
+                        @click="closeRouteSearchDialog"
+                    />
+                </header>
+                <div class="route-search-node-filter">
+                    <label id="route-search-filter-label">{{ t('routeDesign.stationRoute.searchDialog.filterNodes') }}</label>
+                    <div class="station-route-node-control">
+                        <div class="route-search-node-selection" role="group" aria-labelledby="route-search-filter-label">
+                            <span v-if="!routeSearchFilterNodeIds.length" class="route-search-node-placeholder">
+                                {{ t('routeDesign.stationRoute.searchDialog.emptyNodes') }}
+                            </span>
+                            <el-tag v-for="nodeId in routeSearchFilterNodeIds" :key="nodeId" closable size="small"
+                                @close="removeRouteSearchFilterNode(nodeId)">
+                                {{ t('routeDesign.stationRoute.searchDialog.node', { nodeId }) }}
+                            </el-tag>
                         </div>
                         <ActionButton
-                            :label="t('common.actions.close')"
-                            :icon="Close"
-                            @click="closeRouteSearchDialog"
-                        />
-                    </header>
-                    <el-table
-                        :data="routeSearchCandidates"
-                        size="small"
-                        height="220"
-                        row-key="index"
-                        highlight-current-row
-                        :current-row-key="selectedRouteCandidateIndex"
-                        :empty-text="t('routeDesign.stationRoute.searchDialog.empty')"
-                        @row-click="selectRouteSearchCandidate"
-                    >
-                        <el-table-column label="#" width="46">
-                            <template #default="{ row }">
-                                {{ row.index + 1 }}
-                            </template>
-                        </el-table-column>
-                        <el-table-column :label="t('routeDesign.stationRoute.searchDialog.direction')" width="76">
-                            <template #default="{ row }">
-                                {{ getRouteDirectionLabel(row.direction) }}
-                            </template>
-                        </el-table-column>
-                        <el-table-column :label="t('routeDesign.stationRoute.searchDialog.cellCount')" width="112">
-                            <template #default="{ row }">
-                                <el-tooltip
-                                    :content="getRouteIdsTooltip(row.cellIds)"
-                                    placement="top"
-                                    :disabled="row.cellIds.length === 0"
-                                >
-                                    <span class="route-search-count">
-                                        {{ t('routeDesign.stationRoute.searchDialog.cellSummary', { count: row.cellIds.length }) }}
-                                    </span>
-                                </el-tooltip>
-                            </template>
-                        </el-table-column>
-                        <el-table-column :label="t('routeDesign.stationRoute.searchDialog.linkCount')" width="112">
-                            <template #default="{ row }">
-                                <el-tooltip
-                                    :content="getRouteIdsTooltip(row.linkIds)"
-                                    placement="top"
-                                    :disabled="row.linkIds.length === 0"
-                                >
-                                    <span class="route-search-count">
-                                        {{ t('routeDesign.stationRoute.searchDialog.linkSummary', { count: row.linkIds.length }) }}
-                                    </span>
-                                </el-tooltip>
-                            </template>
-                        </el-table-column>
-                        <el-table-column :label="t('routeDesign.stationRoute.searchDialog.signalCount')" width="112">
-                            <template #default="{ row }">
-                                <el-tooltip
-                                    :content="getRouteIdsTooltip(row.signalIds)"
-                                    placement="top"
-                                    :disabled="row.signalIds.length === 0"
-                                >
-                                    <span class="route-search-count">
-                                        {{ t('routeDesign.stationRoute.searchDialog.signalSummary', { count: row.signalIds.length }) }}
-                                    </span>
-                                </el-tooltip>
-                            </template>
-                        </el-table-column>
-                    </el-table>
-                    <footer class="route-search-result-actions">
-                        <ActionButton
-                            variant="text"
-                            :label="t('routeDesign.stationRoute.actions.cancel')"
-                            @click="closeRouteSearchDialog"
-                            :icon="Close"
+                            :label="t('routeDesign.stationRoute.searchDialog.pickNodes')"
+                            :icon="Aim"
+                            :active="routeSearchPickingNodes"
+                            :type="routeSearchPickingNodes ? 'primary' : 'default'"
+                            :disabled="routeSearchCandidates.length === 0"
+                            @click="toggleRouteSearchNodePicking"
                         />
                         <ActionButton
-                            variant="text"
-                            :label="t('routeDesign.stationRoute.searchDialog.useRoute')"
-                            type="primary"
-                            :disabled="!selectedRouteCandidate"
-                            @click="applySelectedRouteCandidate"
-                            :icon="Check"
+                            :label="t('routeDesign.stationRoute.searchDialog.clearNodes')"
+                            :icon="Delete"
+                            :disabled="routeSearchFilterNodeIds.length === 0"
+                            @click="clearRouteSearchNodeFilters"
                         />
-                    </footer>
-                </section>
-            </div>
+                    </div>
+                    <p>{{ t('routeDesign.stationRoute.searchDialog.filterHint') }}</p>
+                </div>
+                <el-table
+                    :data="filteredRouteSearchCandidates"
+                    class="route-search-result-table"
+                    size="small"
+                    height="220"
+                    row-key="index"
+                    highlight-current-row
+                    :current-row-key="selectedRouteCandidateIndex"
+                    :empty-text="t(routeSearchFilterNodeIds.length ? 'routeDesign.stationRoute.searchDialog.filteredEmpty' : 'routeDesign.stationRoute.searchDialog.empty')"
+                    @row-click="selectRouteSearchCandidate"
+                >
+                    <el-table-column label="#" width="46">
+                        <template #default="{ row }">
+                            {{ row.index + 1 }}
+                        </template>
+                    </el-table-column>
+                    <el-table-column :label="t('routeDesign.stationRoute.searchDialog.direction')" width="76">
+                        <template #default="{ row }">
+                            {{ getRouteDirectionLabel(row.direction) }}
+                        </template>
+                    </el-table-column>
+                    <el-table-column :label="t('routeDesign.stationRoute.searchDialog.cellCount')" width="112">
+                        <template #default="{ row }">
+                            <el-tooltip
+                                :content="getRouteIdsTooltip(row.cellIds)"
+                                placement="top"
+                                :disabled="row.cellIds.length === 0"
+                            >
+                                <span class="route-search-count">
+                                    {{ t('routeDesign.stationRoute.searchDialog.cellSummary', { count: row.cellIds.length }) }}
+                                </span>
+                            </el-tooltip>
+                        </template>
+                    </el-table-column>
+                    <el-table-column :label="t('routeDesign.stationRoute.searchDialog.linkCount')" width="112">
+                        <template #default="{ row }">
+                            <el-tooltip
+                                :content="getRouteIdsTooltip(row.linkIds)"
+                                placement="top"
+                                :disabled="row.linkIds.length === 0"
+                            >
+                                <span class="route-search-count">
+                                    {{ t('routeDesign.stationRoute.searchDialog.linkSummary', { count: row.linkIds.length }) }}
+                                </span>
+                            </el-tooltip>
+                        </template>
+                    </el-table-column>
+                    <el-table-column :label="t('routeDesign.stationRoute.searchDialog.signalCount')" width="112">
+                        <template #default="{ row }">
+                            <el-tooltip
+                                :content="getRouteIdsTooltip(row.signalIds)"
+                                placement="top"
+                                :disabled="row.signalIds.length === 0"
+                            >
+                                <span class="route-search-count">
+                                    {{ t('routeDesign.stationRoute.searchDialog.signalSummary', { count: row.signalIds.length }) }}
+                                </span>
+                            </el-tooltip>
+                        </template>
+                    </el-table-column>
+                </el-table>
+                <footer class="route-search-result-actions">
+                    <ActionButton
+                        variant="text"
+                        :label="t('routeDesign.stationRoute.actions.cancel')"
+                        @click="closeRouteSearchDialog"
+                        :icon="Close"
+                    />
+                    <ActionButton
+                        variant="text"
+                        :label="t('routeDesign.stationRoute.searchDialog.useRoute')"
+                        type="primary"
+                        :disabled="!selectedRouteCandidate"
+                        @click="applySelectedRouteCandidate"
+                        :icon="Check"
+                    />
+                </footer>
+            </section>
             <PaneDivider
                 v-if="isRouteDataPaneVisible && leftPaneWidth > 0"
                 :model-value="leftPaneWidth"
@@ -214,7 +253,6 @@
             >
                 <section
                     v-if="showStationRouteCard"
-                    v-show="!showAutoRouteGenerateCard"
                     class="station-route-card"
                     v-loading="loadingRoutes || savingRoute || routeSearchLoading || generatingInterruptCells || generatingDwellingRoutes"
                 >
@@ -228,20 +266,20 @@
                                 :icon="MagicStick"
                                 :type="showAutoRouteGenerateCard ? 'primary' : 'default'"
                                 :active="showAutoRouteGenerateCard"
-                                :disabled="!canEditRoutes"
+                                :disabled="!canEditRoutes || autoRouteGenerationLoading"
                                 @click="toggleAutoRouteGenerateCard"
                             />
                             <ActionButton
                                 :label="t('routeDesign.stationRoute.actions.refresh')"
                                 :icon="Refresh"
-                                :disabled="!canLoadRoutes"
+                                :disabled="!canLoadRoutes || autoRouteGenerationLoading"
                                 @click="loadStationRoutes()"
                             />
                             <ActionButton
                                 :label="t('routeDesign.stationRoute.actions.add')"
                                 :icon="Plus"
                                 type="primary"
-                                :disabled="!canEditRoutes"
+                                :disabled="!canEditRoutes || autoRouteGenerationLoading"
                                 @click="startCreateStationRoute"
                             />
                         </div>
@@ -361,7 +399,7 @@
                                     highlight-current-row
                                     :current-row-key="selectedRouteId"
                                     :empty-text="stationRouteTableEmptyText"
-                                    @row-click="selectStationRoute"
+                                    @row-click="handleStationRouteRowClick"
                                     @selection-change="handleStationRouteSelectionChange"
                                 >
                                     <el-table-column type="selection" width="36" />
@@ -424,7 +462,7 @@
                             @reset="stationRouteStackListHeight = 0"
                         />
 
-                        <div class="station-route-form-panel">
+                        <div v-show="!showAutoRouteGenerateCard" class="station-route-form-panel">
                             <div class="station-route-form-header">
                                 <span class="station-route-form-title">{{ stationRouteFormTitle }}</span>
                                 <el-tag v-if="routeEditMode === 'create'" size="small" type="success">
@@ -614,143 +652,143 @@
                                 >{{ t('routeDesign.stationRoute.actions.save') }}</el-button>
                             </div>
                         </div>
-                    </div>
-                </section>
 
-                <section
-                    v-if="showAutoRouteGenerateCard"
-                    class="auto-route-card"
-                    v-loading="autoRouteGenerationLoading"
-                >
-                    <header class="auto-route-card-header">
-                        <div class="auto-route-title-group">
-                            <h2 :title="autoRouteGenerateHeaderText">{{ t('routeDesign.autoRoute.title') }}</h2>
-                        </div>
-                        <div class="auto-route-card-actions">
-                            <ActionButton
-                                :label="t('routeDesign.sidebar.closeAutoGenerate')"
-                                :icon="Close"
-                                :disabled="autoRouteGenerationLoading"
-                                @click="closeAutoRouteGenerateCard"
-                            />
-                        </div>
-                    </header>
-
-                    <div class="auto-route-form-panel">
-                        <el-form label-position="top" size="small" class="auto-route-form">
-                            <el-form-item :label="t('routeDesign.autoRoute.fields.startNodes')" required>
-                                <div class="auto-route-node-control">
-                                    <el-select
-                                        v-model="autoRouteStartNodeIds"
-                                        multiple
-                                        filterable
-                                        clearable
-                                        collapse-tags
-                                        collapse-tags-tooltip
-                                        :reserve-keyword="false"
-                                        :disabled="!canEditRoutes || autoRouteGenerationLoading"
-                                        class="auto-route-node-select"
-                                        :placeholder="t('routeDesign.autoRoute.placeholders.selectNodes')"
-                                    >
-                                        <el-option
-                                            v-for="option in autoRouteNodeOptions"
-                                            :key="`auto-route-start-${option.id}`"
-                                            :label="option.name"
-                                            :value="option.id"
-                                        >
-                                            <div class="station-route-select-option">
-                                                <span class="station-route-select-option-name">{{ option.name }}</span>
-                                                <span
-                                                    v-if="option.id !== option.name"
-                                                    class="station-route-select-option-id"
-                                                >
-                                                    {{ option.id }}
-                                                </span>
-                                            </div>
-                                        </el-option>
-                                    </el-select>
+                        <section
+                            v-if="showAutoRouteGenerateCard"
+                            class="auto-route-card"
+                            v-loading="autoRouteGenerationLoading"
+                        >
+                            <header class="auto-route-card-header">
+                                <div class="auto-route-title-group">
+                                    <h2 :title="autoRouteGenerateHeaderText">{{ t('routeDesign.autoRoute.title') }}</h2>
+                                </div>
+                                <div class="auto-route-card-actions">
                                     <ActionButton
-                                        :label="t('routeDesign.autoRoute.actions.pickStart')"
-                                        :icon="Aim"
-                                        :type="autoRoutePickStage === 'start' ? 'primary' : 'default'"
-                                        :active="autoRoutePickStage === 'start'"
-                                        :disabled="!canEditRoutes || autoRouteGenerationLoading"
-                                        @click="startAutoRouteNodePick('start')"
+                                        :label="t('routeDesign.sidebar.closeAutoGenerate')"
+                                        :icon="Close"
+                                        :disabled="autoRouteGenerationLoading"
+                                        @click="closeAutoRouteGenerateCard"
                                     />
                                 </div>
-                            </el-form-item>
-                            <el-form-item :label="t('routeDesign.autoRoute.fields.endNodes')" required>
-                                <div class="auto-route-node-control">
-                                    <el-select
-                                        v-model="autoRouteEndNodeIds"
-                                        multiple
-                                        filterable
-                                        clearable
-                                        collapse-tags
-                                        collapse-tags-tooltip
-                                        :reserve-keyword="false"
-                                        :disabled="!canEditRoutes || autoRouteGenerationLoading"
-                                        class="auto-route-node-select"
-                                        :placeholder="t('routeDesign.autoRoute.placeholders.selectNodes')"
-                                    >
-                                        <el-option
-                                            v-for="option in autoRouteNodeOptions"
-                                            :key="`auto-route-end-${option.id}`"
-                                            :label="option.name"
-                                            :value="option.id"
-                                        >
-                                            <div class="station-route-select-option">
-                                                <span class="station-route-select-option-name">{{ option.name }}</span>
-                                                <span
-                                                    v-if="option.id !== option.name"
-                                                    class="station-route-select-option-id"
+                            </header>
+
+                            <div class="auto-route-form-panel">
+                                <el-form label-position="top" size="small" class="auto-route-form">
+                                    <el-form-item :label="t('routeDesign.autoRoute.fields.startNodes')" required>
+                                        <div class="auto-route-node-control">
+                                            <el-select
+                                                v-model="autoRouteStartNodeIds"
+                                                multiple
+                                                filterable
+                                                clearable
+                                                collapse-tags
+                                                collapse-tags-tooltip
+                                                :reserve-keyword="false"
+                                                :disabled="!canEditRoutes || autoRouteGenerationLoading"
+                                                class="auto-route-node-select"
+                                                :placeholder="t('routeDesign.autoRoute.placeholders.selectNodes')"
+                                            >
+                                                <el-option
+                                                    v-for="option in autoRouteNodeOptions"
+                                                    :key="`auto-route-start-${option.id}`"
+                                                    :label="option.name"
+                                                    :value="option.id"
                                                 >
-                                                    {{ option.id }}
-                                                </span>
-                                            </div>
-                                        </el-option>
-                                    </el-select>
+                                                    <div class="station-route-select-option">
+                                                        <span class="station-route-select-option-name">{{ option.name }}</span>
+                                                        <span
+                                                            v-if="option.id !== option.name"
+                                                            class="station-route-select-option-id"
+                                                        >
+                                                            {{ option.id }}
+                                                        </span>
+                                                    </div>
+                                                </el-option>
+                                            </el-select>
+                                            <ActionButton
+                                                :label="t('routeDesign.autoRoute.actions.pickStart')"
+                                                :icon="Aim"
+                                                :type="autoRoutePickStage === 'start' ? 'primary' : 'default'"
+                                                :active="autoRoutePickStage === 'start'"
+                                                :disabled="!canEditRoutes || autoRouteGenerationLoading"
+                                                @click="startAutoRouteNodePick('start')"
+                                            />
+                                        </div>
+                                    </el-form-item>
+                                    <el-form-item :label="t('routeDesign.autoRoute.fields.endNodes')" required>
+                                        <div class="auto-route-node-control">
+                                            <el-select
+                                                v-model="autoRouteEndNodeIds"
+                                                multiple
+                                                filterable
+                                                clearable
+                                                collapse-tags
+                                                collapse-tags-tooltip
+                                                :reserve-keyword="false"
+                                                :disabled="!canEditRoutes || autoRouteGenerationLoading"
+                                                class="auto-route-node-select"
+                                                :placeholder="t('routeDesign.autoRoute.placeholders.selectNodes')"
+                                            >
+                                                <el-option
+                                                    v-for="option in autoRouteNodeOptions"
+                                                    :key="`auto-route-end-${option.id}`"
+                                                    :label="option.name"
+                                                    :value="option.id"
+                                                >
+                                                    <div class="station-route-select-option">
+                                                        <span class="station-route-select-option-name">{{ option.name }}</span>
+                                                        <span
+                                                            v-if="option.id !== option.name"
+                                                            class="station-route-select-option-id"
+                                                        >
+                                                            {{ option.id }}
+                                                        </span>
+                                                    </div>
+                                                </el-option>
+                                            </el-select>
+                                            <ActionButton
+                                                :label="t('routeDesign.autoRoute.actions.pickEnd')"
+                                                :icon="Aim"
+                                                :type="autoRoutePickStage === 'end' ? 'primary' : 'default'"
+                                                :active="autoRoutePickStage === 'end'"
+                                                :disabled="!canEditRoutes || autoRouteGenerationLoading"
+                                                @click="startAutoRouteNodePick('end')"
+                                            />
+                                        </div>
+                                    </el-form-item>
+                                </el-form>
+
+                                <div class="auto-route-summary">
+                                    {{ t('routeDesign.autoRoute.count', {
+                                        start: autoRouteStartNodeIds.length,
+                                        end: autoRouteEndNodeIds.length,
+                                        pairs: autoRoutePairCount,
+                                    }) }}
+                                </div>
+                                <div v-if="autoRouteGenerationStatus" class="auto-route-status">
+                                    {{ autoRouteGenerationStatus }}
+                                </div>
+
+                                <div class="auto-route-form-actions">
                                     <ActionButton
-                                        :label="t('routeDesign.autoRoute.actions.pickEnd')"
-                                        :icon="Aim"
-                                        :type="autoRoutePickStage === 'end' ? 'primary' : 'default'"
-                                        :active="autoRoutePickStage === 'end'"
-                                        :disabled="!canEditRoutes || autoRouteGenerationLoading"
-                                        @click="startAutoRouteNodePick('end')"
+                                        variant="text"
+                                        :label="t('routeDesign.autoRoute.actions.generate')"
+                                        :icon="Check"
+                                        type="primary"
+                                        :disabled="!canAutoGenerateRoutes"
+                                        :loading="autoRouteGenerationLoading"
+                                        @click="autoGenerateStationRoutes"
+                                    />
+                                    <ActionButton
+                                        variant="text"
+                                        :label="t('routeDesign.autoRoute.actions.clear')"
+                                        :icon="Close"
+                                        :disabled="autoRouteGenerationLoading"
+                                        @click="clearAutoRouteGenerateForm"
                                     />
                                 </div>
-                            </el-form-item>
-                        </el-form>
-
-                        <div class="auto-route-summary">
-                            {{ t('routeDesign.autoRoute.count', {
-                                start: autoRouteStartNodeIds.length,
-                                end: autoRouteEndNodeIds.length,
-                                pairs: autoRoutePairCount,
-                            }) }}
-                        </div>
-                        <div v-if="autoRouteGenerationStatus" class="auto-route-status">
-                            {{ autoRouteGenerationStatus }}
-                        </div>
-
-                        <div class="auto-route-form-actions">
-                            <ActionButton
-                                variant="text"
-                                :label="t('routeDesign.autoRoute.actions.generate')"
-                                :icon="Check"
-                                type="primary"
-                                :disabled="!canAutoGenerateRoutes"
-                                :loading="autoRouteGenerationLoading"
-                                @click="autoGenerateStationRoutes"
-                            />
-                            <ActionButton
-                                variant="text"
-                                :label="t('routeDesign.autoRoute.actions.clear')"
-                                :icon="Close"
-                                :disabled="autoRouteGenerationLoading"
-                                @click="clearAutoRouteGenerateForm"
-                            />
-                        </div>
+                            </div>
+                        </section>
                     </div>
                 </section>
 
@@ -992,6 +1030,7 @@
 <script setup lang="ts">
 import ActionButton from '@/components/ui/ActionButton.vue'
 import PaneDivider from '@/components/ui/PaneDivider.vue'
+import { useDraggablePopover } from '@/components/ui/useDraggablePopover'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -1187,9 +1226,7 @@ const autoRouteEndNodeIds = ref<string[]>([])
 const autoRouteGenerationLoading = ref(false)
 const autoRouteGenerationStatus = ref('')
 const isRouteDataPaneVisible = computed(() => (
-    showStationRouteCard.value ||
-    showAutoRouteGenerateCard.value ||
-    showRouteEndCard.value
+    showStationRouteCard.value || showRouteEndCard.value
 ))
 const stationRoutes = ref<StationRoute[]>([])
 const selectedRouteId = ref('')
@@ -1198,7 +1235,15 @@ const routeOriginalId = ref('')
 const routeEditMode = ref<StationRouteEditMode>('none')
 const routeNodePickStage = ref<StationRouteNodePickStage>('none')
 const routeSearchDialogVisible = ref(false)
+const routeSearchPopoverRef = ref<HTMLElement | null>(null)
+const {
+    style: routeSearchPopoverStyle, dragging: routeSearchPopoverDragging,
+    startDrag: startRouteSearchPopoverDrag, moveDrag: moveRouteSearchPopoverDrag,
+    stopDrag: stopRouteSearchPopoverDrag,
+} = useDraggablePopover(routeSearchPopoverRef)
 const routeSearchCandidates = ref<StationRouteSearchCandidate[]>([])
+const routeSearchFilterNodeIds = ref<string[]>([])
+const routeSearchPickingNodes = ref(false)
 const selectedRouteCandidateIndex = ref(-1)
 const routeForm = ref<StationRoute>({
     instanceID: props.selectedInstanceId || '',
@@ -1446,6 +1491,7 @@ const canAutoGenerateRoutes = computed(() => (
 ))
 const canBatchDeleteRoutes = computed(() => (
     canEditRoutes.value &&
+    !autoRouteGenerationLoading.value &&
     !savingRoute.value &&
     !generatingInterruptCells.value &&
     selectedRouteSelectionIds.value.length > 0
@@ -1554,15 +1600,26 @@ const autoRoutePickTarget = computed(() => {
     if (autoRoutePickStage.value === 'end') return 'autoRouteEndNode'
     return ''
 })
-const routePickTarget = computed(() => routeNodePickTarget.value || autoRoutePickTarget.value || routeEndPickTarget.value)
+const routePickTarget = computed(() => routeSearchDialogVisible.value
+    ? (routeSearchPickingNodes.value ? 'routeSearchFilterNode' : '')
+    : routeNodePickTarget.value || autoRoutePickTarget.value || routeEndPickTarget.value)
+const filteredRouteSearchCandidates = computed(() => routeSearchCandidates.value.filter(candidate => {
+    const nodeIds = new Set([...candidate.nodeIds, candidate.startNodeID, candidate.endNodeID])
+    return routeSearchFilterNodeIds.value.every(nodeId => nodeIds.has(nodeId))
+}))
 const selectedRouteCandidate = computed(() => (
-    routeSearchCandidates.value.find((item) => item.index === selectedRouteCandidateIndex.value) || null
+    filteredRouteSearchCandidates.value.find((item) => item.index === selectedRouteCandidateIndex.value) || null
 ))
+watch(filteredRouteSearchCandidates, candidates => {
+    if (!candidates.some(candidate => candidate.index === selectedRouteCandidateIndex.value)) {
+        selectedRouteCandidateIndex.value = candidates[0]?.index ?? -1
+    }
+}, { flush: 'sync' })
 const highlightedRoutePathNodeIds = computed(() => {
+    if (routeSearchDialogVisible.value) return selectedRouteCandidate.value?.nodeIds || []
     if (showRouteEndCard.value || showAutoRouteGenerateCard.value) return []
 
-    const candidate = routeSearchDialogVisible.value ? selectedRouteCandidate.value : null
-    const routeNodeIds = normalizeRouteListValues(candidate?.nodeIds || parseRouteIdText(routeForm.value.nodeList))
+    const routeNodeIds = normalizeRouteListValues(parseRouteIdText(routeForm.value.nodeList))
     if (routeNodeIds.length > 0) return routeNodeIds
 
     const startNodeID = routeForm.value.startNodeID || selectedStationRoute.value?.startNodeID || ''
@@ -1570,6 +1627,9 @@ const highlightedRoutePathNodeIds = computed(() => {
     return normalizeRouteListValues([startNodeID, endNodeID])
 })
 const highlightedRouteNodeIds = computed(() => {
+    if (routeSearchDialogVisible.value) {
+        return normalizeRouteListValues([...highlightedRoutePathNodeIds.value, ...routeSearchFilterNodeIds.value])
+    }
     // Hidden panels retain their form state, but must not contribute highlights.
     if (showRouteEndCard.value) {
         return normalizeRouteListValues([
@@ -1594,10 +1654,10 @@ const highlightedRouteNodeIds = computed(() => {
 })
 const highlightedRouteArrowNodeIds = computed(() => highlightedRoutePathNodeIds.value)
 const highlightedRouteLinkIds = computed(() => {
+    if (routeSearchDialogVisible.value) return selectedRouteCandidate.value?.linkIds || []
     if (showRouteEndCard.value || showAutoRouteGenerateCard.value) return []
 
-    const candidate = routeSearchDialogVisible.value ? selectedRouteCandidate.value : null
-    return candidate?.linkIds || parseRouteIdText(routeForm.value.linkList)
+    return parseRouteIdText(routeForm.value.linkList)
 })
 const highlightedStationRouteType = computed(() => (
     routeForm.value.type ||
@@ -1614,6 +1674,7 @@ const highlightedStationRouteType = computed(() => (
 const highlightedRouteColor = computed(() => getStationRouteHighlightColor(highlightedStationRouteType.value))
 const highlightedRouteArrowVisible = computed(() => highlightedRouteArrowNodeIds.value.length >= 2)
 const highlightedRoutes = computed(() => {
+    if (routeSearchDialogVisible.value) return []
     if (showRouteEndCard.value || showAutoRouteGenerateCard.value) return []
 
     const selectedIds = new Set(selectedRouteSelectionIds.value)
@@ -1685,11 +1746,14 @@ const routeTagOptions = computed<Record<StationRouteTagListField, RouteListSelec
     forbiddenTags: buildRouteTagOptions('forbiddenTags'),
 }))
 const routeSearchDialogSubtitle = computed(() => (
-    t('routeDesign.stationRoute.searchDialog.count', { count: routeSearchCandidates.value.length })
+    routeSearchFilterNodeIds.value.length
+        ? t('routeDesign.stationRoute.searchDialog.filteredCount', {
+            filtered: filteredRouteSearchCandidates.value.length, total: routeSearchCandidates.value.length,
+        })
+        : t('routeDesign.stationRoute.searchDialog.count', { count: routeSearchCandidates.value.length })
 ))
 const visibleRoutePanelCount = computed(() => (
-    Number(showStationRouteCard.value && !showAutoRouteGenerateCard.value) +
-    Number(showAutoRouteGenerateCard.value) +
+    Number(showStationRouteCard.value) +
     Number(showRouteEndCard.value)
 ))
 const autoRouteGenerateHeaderText = computed(() => {
@@ -2392,9 +2456,10 @@ function syncStationRouteFormScope() {
 }
 
 function clearRouteSearchCandidates() {
+    clearRouteSearchNodeFilters()
     routeSearchCandidates.value = []
     selectedRouteCandidateIndex.value = -1
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
 }
 
 function clearAutoRouteGenerateForm() {
@@ -2427,6 +2492,12 @@ function resetRouteFormScroll(panel: 'station-route' | 'route-end') {
         const form = content?.querySelector<HTMLElement>(`.${panel}-form`)
         if (form) form.scrollTop = 0
     })
+}
+
+function handleStationRouteRowClick(row: StationRoute) {
+    if (autoRouteGenerationLoading.value) return
+    closeAutoRouteGenerateCard()
+    selectStationRoute(row)
 }
 
 function selectStationRoute(row: StationRoute) {
@@ -2773,7 +2844,7 @@ function toggleAutoRouteGenerateCard() {
     if (showAutoRouteGenerateCard.value) {
         routeNodePickStage.value = 'none'
         routeEndPickingNode.value = false
-        routeSearchDialogVisible.value = false
+        closeRouteSearchDialog()
     } else {
         autoRoutePickStage.value = 'none'
     }
@@ -2793,7 +2864,7 @@ function startAutoRouteNodePick(stage: Exclude<AutoRouteNodePickStage, 'none'>) 
     showAutoRouteGenerateCard.value = true
     routeNodePickStage.value = 'none'
     routeEndPickingNode.value = false
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     autoRoutePickStage.value = stage
     ElMessage.info(t(stage === 'start'
         ? 'routeDesign.autoRoute.messages.pickStart'
@@ -2815,11 +2886,13 @@ function addAutoRouteNode(stage: Exclude<AutoRouteNodePickStage, 'none'>, nodeId
 }
 
 function startCreateStationRoute() {
+    if (autoRouteGenerationLoading.value) return
     if (!canEditRoutes.value) {
         ElMessage.warning(t('routeDesign.stationRoute.messages.selectScheme'))
         return
     }
 
+    closeAutoRouteGenerateCard()
     selectedRouteId.value = ''
     routeOriginalId.value = ''
     routeEditMode.value = 'create'
@@ -2846,6 +2919,7 @@ function startStationRouteNodePick(stage: Exclude<StationRouteNodePickStage, 'no
         syncStationRouteFormScope()
     }
 
+    closeRouteSearchDialog()
     routeEndPickingNode.value = false
     autoRoutePickStage.value = 'none'
     routeNodePickStage.value = stage
@@ -2855,10 +2929,12 @@ function startStationRouteNodePick(stage: Exclude<StationRouteNodePickStage, 'no
 }
 
 function setRouteSearchCandidates(candidates: StationRouteSearchCandidate[]) {
+    clearRouteSearchNodeFilters()
     routeSearchCandidates.value = candidates
     const firstCandidate = candidates[0]
     selectedRouteCandidateIndex.value = firstCandidate ? firstCandidate.index : -1
     routeSearchDialogVisible.value = true
+    routeSearchPickingNodes.value = candidates.length > 0
 }
 
 function readSearchRouteRows(responseData: any): any[] {
@@ -2925,10 +3001,26 @@ async function searchStationRoutesForCreate() {
 }
 
 function selectRouteSearchCandidate(row: StationRouteSearchCandidate) {
+    if (!filteredRouteSearchCandidates.value.some(candidate => candidate.index === row.index)) return
     selectedRouteCandidateIndex.value = row.index
 }
 
+function toggleRouteSearchNodePicking() {
+    if (!routeSearchDialogVisible.value || routeSearchCandidates.value.length === 0) return
+    routeSearchPickingNodes.value = !routeSearchPickingNodes.value
+}
+
+function removeRouteSearchFilterNode(nodeId: string) {
+    routeSearchFilterNodeIds.value = routeSearchFilterNodeIds.value.filter(id => id !== nodeId)
+}
+
+function clearRouteSearchNodeFilters() {
+    routeSearchFilterNodeIds.value = []
+}
+
 function closeRouteSearchDialog() {
+    stopRouteSearchPopoverDrag()
+    routeSearchPickingNodes.value = false
     routeSearchDialogVisible.value = false
 }
 
@@ -2969,7 +3061,7 @@ function applySelectedRouteCandidate() {
         forbiddenTags: routeForm.value.forbiddenTags,
     }
     syncStationRouteFormScope()
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     ElMessage.success(t('routeDesign.stationRoute.messages.candidateApplied'))
 }
 
@@ -3319,7 +3411,7 @@ async function saveStationRoute() {
 
 function cancelStationRouteEdit() {
     routeNodePickStage.value = 'none'
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     if (selectedStationRoute.value) {
         selectStationRoute(selectedStationRoute.value)
         return
@@ -3511,7 +3603,7 @@ function startCreateRouteEnd() {
     routeEndPickingNode.value = true
     routeNodePickStage.value = 'none'
     autoRoutePickStage.value = 'none'
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     routeEndForm.value = createEmptyRouteEndForm()
     resetRouteFormScroll('route-end')
     ElMessage.info(t('routeDesign.routeEnd.messages.pickNode'))
@@ -3534,13 +3626,21 @@ function startRouteEndNodePick() {
     routeEndPickingNode.value = true
     routeNodePickStage.value = 'none'
     autoRoutePickStage.value = 'none'
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     ElMessage.info(t('routeDesign.routeEnd.messages.pickNode'))
 }
 
 async function handleRouteNodePick(payload: RouteNodePickPayload) {
     const nodeId = readString(payload, 'nodeId', 'nodeID').trim()
     if (!nodeId) return
+
+    if (routeSearchDialogVisible.value) {
+        if (routeSearchPickingNodes.value && payload?.target === 'routeSearchFilterNode'
+            && !routeSearchFilterNodeIds.value.includes(nodeId)) {
+            routeSearchFilterNodeIds.value = [...routeSearchFilterNodeIds.value, nodeId]
+        }
+        return
+    }
 
     if (autoRoutePickStage.value !== 'none' && payload?.target === autoRoutePickTarget.value) {
         addAutoRouteNode(autoRoutePickStage.value, nodeId)
@@ -3853,7 +3953,7 @@ async function handleStationSchemeChange() {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value
     routeNodePickStage.value = 'none'
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     routeEndPickingNode.value = false
     clearAutoRouteGenerateForm()
     clearRouteFilters()
@@ -4007,7 +4107,7 @@ watch(showStationRouteCard, (visible) => {
     if (visible) return
 
     routeNodePickStage.value = 'none'
-    routeSearchDialogVisible.value = false
+    closeRouteSearchDialog()
     showAutoRouteGenerateCard.value = false
     autoRoutePickStage.value = 'none'
 })
@@ -4161,6 +4261,7 @@ onBeforeUnmount(() => {
 }
 
 .route-design-body {
+    position: relative;
     display: flex;
     align-items: stretch;
     flex: 1 1 auto;
@@ -4217,7 +4318,7 @@ onBeforeUnmount(() => {
     display: flex;
     flex-direction: column;
     width: min(520px, calc(100% - 28px));
-    max-height: min(380px, calc(100% - 28px));
+    max-height: min(460px, calc(100% - 28px));
     border: 1px solid #cfdbea;
     border-radius: 8px;
     background: #ffffff;
@@ -4234,6 +4335,13 @@ onBeforeUnmount(() => {
     padding: 9px 10px;
     border-bottom: 1px solid var(--sy-border);
     background: var(--el-bg-color);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.route-search-result-popover.is-dragging .route-search-result-header {
+    cursor: grabbing;
 }
 
 .route-search-result-header h3 {
@@ -4261,6 +4369,58 @@ onBeforeUnmount(() => {
     padding: 8px 10px;
     border-top: 1px solid var(--sy-border);
     background: #ffffff;
+}
+
+.route-search-node-filter {
+    display: flex;
+    flex-direction: column;
+    flex: 0 1 auto;
+    min-height: 0;
+    gap: 6px;
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--sy-border);
+    overflow-y: auto;
+}
+
+.route-search-node-filter > label {
+    color: var(--el-text-color-regular);
+    font-size: 12px;
+}
+
+.route-search-node-filter .station-route-node-control {
+    grid-template-columns: minmax(0, 1fr) 32px 32px;
+    align-items: start;
+}
+
+.route-search-node-selection {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    min-width: 0;
+    min-height: 32px;
+    max-height: 84px;
+    gap: 4px;
+    padding: 4px 8px;
+    border: 1px solid var(--el-border-color);
+    border-radius: var(--el-border-radius-base);
+    background: var(--el-fill-color-light);
+    overflow-y: auto;
+}
+
+.route-search-node-placeholder {
+    color: var(--el-text-color-placeholder);
+    font-size: 12px;
+}
+
+.route-search-node-filter p {
+    margin: 0;
+    color: #718096;
+    font-size: 12px;
+}
+
+.route-search-result-table {
+    flex: 1 1 220px;
+    min-height: 80px;
 }
 
 .route-search-count {
@@ -4572,16 +4732,8 @@ onBeforeUnmount(() => {
     flex: 1 1 auto;
     min-height: 0;
     min-width: 0;
-    max-width: none;
-    border: 1px solid var(--sy-border);
-    border-radius: 8px;
     background: #ffffff;
     overflow: hidden;
-}
-
-.route-design-data-pane.is-single-card .auto-route-card {
-    flex: 1 1 auto;
-    max-width: none;
 }
 
 .auto-route-card-header {
@@ -4590,7 +4742,8 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 8px;
     flex: 0 0 auto;
-    min-height: 48px;
+    flex-wrap: wrap;
+    min-height: 42px;
     padding: 8px 10px;
     border-bottom: 1px solid var(--sy-border);
     background: var(--el-bg-color);
@@ -4633,11 +4786,13 @@ onBeforeUnmount(() => {
     gap: 0;
     flex: 1 1 auto;
     min-height: 0;
+    min-width: 0;
     padding: 0;
-    overflow: hidden;
+    overflow: auto;
 }
 
 .auto-route-form {
+    flex: 0 0 auto;
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 0;
@@ -4695,6 +4850,8 @@ onBeforeUnmount(() => {
 
 .auto-route-summary,
 .auto-route-status {
+    flex: 0 0 auto;
+    overflow-wrap: anywhere;
     margin: 0 14px;
     color: #536273;
     font-size: 12px;
@@ -5162,7 +5319,6 @@ onBeforeUnmount(() => {
     }
 
     .station-route-card,
-    .auto-route-card,
     .route-end-card {
         min-width: 260px;
     }

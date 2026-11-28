@@ -2367,6 +2367,7 @@ function getData(options = {}) {
             ensureCurrentStationSchemeOption(undefined, layout?.metadata?.revision ?? layout?.metadata?.Revision);
             stationLayoutEditorRef.value?.loadDataFromJson(layout, {
                 preserveDocument: isStationLayoutArchive(layout), resetHistory: true,
+                preserveViewport: preserveDraft,
             });
             setLayoutSnapshotFromJson(layout);
             setCellsFromLayout(layout);

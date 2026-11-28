@@ -29,6 +29,7 @@
     "type-check": "vue-tsc --noEmit",
     "test:free-zoom": "node --test tests/layout-free-zoom.mjs",
     "test:tab-refresh": "node --test tests/layout-tab-refresh.mjs",
+    "test:viewport-refresh": "node --test tests/layout-viewport-refresh.mjs",
     "test:initial-load": "node --test tests/layout-initial-load.mjs",
     "test:pointer-zoom": "node --test tests/layout-pointer-zoom.mjs",
     "test:full-view": "node --test tests/layout-full-view.mjs tests/layout-arc-bounds.mjs",

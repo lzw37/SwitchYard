@@ -4704,6 +4704,7 @@ function prepareLayoutDocument(jsonObj, options) {
 function loadDataFromJson(jsonObj, options = {}) {
     // A saved editor snapshot already contains the normalized geometry, including manual topology.
     const prepared = prepareLayoutDocument(jsonObj, options.restoreSnapshot ? { ...options, preserveDocument: true } : options);
+    const previousCanvasBounds = options.preserveViewport ? { ...canvasBounds.value } : null;
     executeMutation(() => {
         clearElements();
         layoutMetadata.value = prepared.metadata;
@@ -4737,7 +4738,10 @@ function loadDataFromJson(jsonObj, options = {}) {
         if (!preserveDocument.value && !applyGridSettingsMetadata(prepared.metadata.gridSettings)) {
             alignGridOriginToCurrentContent();
         }
-        resetCanvasBounds();
+        // Background refreshes retain the visible origin. Expand from these
+        // bounds so only genuinely new extents need scroll compensation.
+        if (previousCanvasBounds) canvasBounds.value = previousCanvasBounds;
+        else resetCanvasBounds();
         ensureCanvasForAllElements();
     }, { allowReadonly: true });
     if (options.resetHistory === true) {

@@ -35,6 +35,7 @@ function fixture(t, name, options = {}) {
         ends: [{ instanceID: 'I', stationSchemeID: 'S', id: 'E', bindingNodeID: 'N', type: 'StationEntrance', segmentTag: 'Original end', sidingTag: '' }],
         times: { operationTimeS: 10, times: [{ instanceID: 'I', stationSchemeID: 'S', routeID: 'R', trainTypeID: '', cellID: 'C', startOccupationShift: -10, endOccupationShift: 10 }] },
         batchResult: { routeCount: 0, rowCount: 0 },
+        searchRoutes: [{ nodeIDs: ['N', 'N2'], linkIDs: ['L'], cellIDs: ['C'] }],
     }
     const read = url => {
         if (url.endsWith('/GetStationSchemes')) return db.schemes
@@ -44,7 +45,7 @@ function fixture(t, name, options = {}) {
         if (url.endsWith('/GetStationRouteTimes')) return db.times
         if (url.endsWith('/SaveStationRouteTimes')) return db.times
         if (url.endsWith('/BatchSetStationRouteTimes')) return db.batchResult
-        if (url.endsWith('/SearchRoutes')) return { routes: [{ nodeIDs: ['N', 'N2'], linkIDs: ['L'], cellIDs: ['C'] }] }
+        if (url.endsWith('/SearchRoutes')) return { routes: db.searchRoutes }
         throw new Error(`Unexpected API ${url}`)
     }
     const request = (url, config) => {
@@ -83,6 +84,10 @@ function fixture(t, name, options = {}) {
             if (id === './routeTrainTypes') return routeTrainTypes
             if (id === './routeColors') return routeColors
             if (id === './components/chartRowKinds') return chartRowKinds
+            if (id === '@/components/ui/useDraggablePopover') return { useDraggablePopover: () => ({
+                style: vue.computed(() => ({})), dragging: vue.ref(false),
+                startDrag() {}, moveDrag() {}, stopDrag() {}, resetPosition() {},
+            }) }
             if (id === '@element-plus/icons-vue') return {}
             if (id.endsWith('.vue')) return { default: {} }
             throw new Error(`Unexpected import ${id}`)
@@ -98,17 +103,21 @@ function fixture(t, name, options = {}) {
     }
 }
 
-function renderCalculationControl(f, matches, locals = {}) {
-    const { descriptor } = parse(readFileSync(new URL('./CalculationParameters.vue', import.meta.url), 'utf8'))
+function renderComponentControl(name, f, matches, locals = {}) {
+    const { descriptor } = parse(readFileSync(new URL(`./${name}.vue`, import.meta.url), 'utf8'))
     const find = node => matches(node) ? node : (node.children || []).map(find).find(Boolean)
     const control = find(descriptor.template.ast)
-    assert.ok(control, 'The requested calculation parameter control must exist')
-    const template = compileTemplate({ source: control.loc.source, filename: 'CalculationParameters.vue', id: 'calculation-control' })
+    assert.ok(control, `The requested ${name} control must exist`)
+    const template = compileTemplate({ source: control.loc.source, filename: `${name}.vue`, id: `${name}-control` })
     assert.deepEqual(template.errors, [])
     const exports = {}
     runInNewContext(ts.transpileModule(template.code, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText,
         { exports, require: () => ({ ...vue, resolveComponent: name => ({ name }) }) })
     return () => exports.render(vue.proxyRefs({ ...f.state, ...locals }), [])
+}
+
+function renderCalculationControl(f, matches, locals = {}) {
+    return renderComponentControl('CalculationParameters', f, matches, locals)
 }
 
 test('batch operation-time column edits selected routes and refreshes the saved duration', async t => {
@@ -631,4 +640,236 @@ test('route candidate searches and point-picking survive reentry before form val
     f.state.startRouteEndNodePick()
     await f.reenter()
     assert.equal(f.state.routeEndPickingNode.value, true)
+})
+
+const branchingSearchRoutes = () => [
+    { nodeIDs: ['N', 'A', 'B', 'N2'], linkIDs: ['LA', 'LAB'], cellIDs: ['CA'] },
+    { NodeIds: ['N', 'A', 'C', 'N2'], LinkIds: ['LB'], CellIds: ['CB'] },
+    { nodeIds: ['N', 'D', 'B', 'N2'], linkIds: ['LC'], cellIds: ['CC'] },
+]
+const visibleCandidateIndexes = f => plain(f.state.filteredRouteSearchCandidates.value.map(candidate => candidate.index))
+const pickSearchNode = (f, nodeId) => f.state.handleRouteNodePick({ target: 'routeSearchFilterNode', nodeId })
+
+test('route candidates must pass through every picked node and retain their original result indexes', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.searchRoutes = branchingSearchRoutes()
+    await f.state.searchStationRoutesForCreate()
+    assert.equal(f.state.routeSearchPickingNodes.value, true)
+    assert.equal(f.state.routePickTarget.value, 'routeSearchFilterNode')
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2])
+    f.state.selectRouteSearchCandidate(f.state.routeSearchCandidates.value[1])
+    assert.equal(f.state.selectedRouteCandidateIndex.value, 1)
+
+    await pickSearchNode(f, ' B ')
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 2])
+    assert.equal(f.state.selectedRouteCandidateIndex.value, 0, 'When the current result is filtered out, select the first visible result')
+    await pickSearchNode(f, 'D')
+    await pickSearchNode(f, ' D ')
+    await pickSearchNode(f, '  ')
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['B', 'D'])
+    assert.deepEqual(visibleCandidateIndexes(f), [2])
+    assert.equal(f.state.selectedRouteCandidateIndex.value, 2)
+    assert.equal(f.state.selectedRouteCandidate.value.index, 2)
+    assert.deepEqual(plain(f.state.highlightedRouteLinkIds.value), ['LC'])
+    assert.equal(f.state.routeSearchCandidates.value.length, 3, 'Filtering must retain the complete result set')
+
+    f.state.removeRouteSearchFilterNode('D')
+    await flush()
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 2])
+    f.state.clearRouteSearchNodeFilters()
+    await flush()
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2])
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), [])
+})
+
+test('route candidate filters include normalized endpoint fallbacks when a result omits node IDs', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.searchRoutes = [...branchingSearchRoutes(), { linkIDs: ['LFallback'] }]
+    await f.state.searchStationRoutesForCreate()
+    await pickSearchNode(f, 'N')
+    await pickSearchNode(f, 'N2')
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2, 3])
+    await pickSearchNode(f, 'A')
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 1])
+})
+
+test('route filtering applies the remaining visible candidate and preserves existing route identity', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.searchRoutes = branchingSearchRoutes()
+    await f.state.searchStationRoutesForCreate()
+    await pickSearchNode(f, 'D')
+    f.state.applySelectedRouteCandidate()
+    assert.equal(f.state.routeEditMode.value, 'edit')
+    assert.equal(f.state.routeOriginalId.value, 'R')
+    assert.equal(f.state.routeForm.value.id, 'R')
+    assert.deepEqual(JSON.parse(f.state.routeForm.value.nodeList), ['N', 'D', 'B', 'N2'])
+    assert.deepEqual(JSON.parse(f.state.routeForm.value.linkList), ['LC'])
+    assert.equal(f.state.routeSearchDialogVisible.value, false)
+    assert.equal(f.state.routeSearchPickingNodes.value, false)
+})
+
+test('no matching route leaves no applicable candidate or old route preview while retaining filter highlights', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.state.selectedRouteSelectionIds.value = ['R']
+    f.db.searchRoutes = branchingSearchRoutes()
+    await f.state.searchStationRoutesForCreate()
+    const originalForm = plain(f.state.routeForm.value)
+    await pickSearchNode(f, 'A')
+    await pickSearchNode(f, 'D')
+    assert.deepEqual(visibleCandidateIndexes(f), [])
+    assert.equal(f.state.selectedRouteCandidateIndex.value, -1)
+    assert.equal(f.state.selectedRouteCandidate.value, null)
+    assert.deepEqual(plain(f.state.highlightedRouteLinkIds.value), [])
+    assert.deepEqual(plain(f.state.highlightedRouteArrowNodeIds.value), [])
+    assert.deepEqual(plain(f.state.highlightedRoutes.value), [], 'Saved multi-selected routes must not leak into a filtered candidate preview')
+    assert.ok(f.state.highlightedRouteNodeIds.value.includes('A'))
+    assert.ok(f.state.highlightedRouteNodeIds.value.includes('D'))
+    f.state.applySelectedRouteCandidate()
+    assert.deepEqual(plain(f.state.routeForm.value), originalForm)
+    assert.equal(f.state.routeSearchDialogVisible.value, true)
+    assert.ok(f.warnings.includes('routeDesign.stationRoute.messages.selectCandidate'))
+
+    f.state.removeRouteSearchFilterNode('A')
+    await flush()
+    assert.deepEqual(visibleCandidateIndexes(f), [2])
+    assert.equal(f.state.selectedRouteCandidateIndex.value, 2)
+})
+
+test('route filter picking can pause, and closing or reentering preserves filters until a new search', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.searchRoutes = branchingSearchRoutes()
+    await f.state.searchStationRoutesForCreate()
+    await pickSearchNode(f, 'B')
+    f.state.toggleRouteSearchNodePicking()
+    assert.equal(f.state.routeSearchPickingNodes.value, false)
+    assert.equal(f.state.routePickTarget.value, '')
+    await pickSearchNode(f, 'D')
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['B'], 'A stale pick event must not alter paused filters')
+    f.state.toggleRouteSearchNodePicking()
+    assert.equal(f.state.routePickTarget.value, 'routeSearchFilterNode')
+
+    await f.reenter()
+    assert.equal(f.state.routeSearchDialogVisible.value, true)
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['B'])
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 2])
+    f.state.closeRouteSearchDialog()
+    assert.equal(f.state.routeSearchPickingNodes.value, false)
+    assert.equal(f.state.routePickTarget.value, '')
+    await f.reenter()
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['B'])
+    assert.equal(f.state.routeSearchCandidates.value.length, 3)
+
+    await f.state.searchStationRoutesForCreate()
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), [])
+    assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2])
+    assert.equal(f.state.routeSearchPickingNodes.value, true)
+    f.db.searchRoutes = []
+    await f.state.searchStationRoutesForCreate()
+    assert.equal(f.state.routeSearchPickingNodes.value, false)
+    assert.equal(f.state.selectedRouteCandidate.value, null)
+})
+
+test('starting another route-node pick closes candidate filtering and activates only the requested picker', async t => {
+    for (const [start, expectedTarget] of [
+        [state => state.startStationRouteNodePick('start'), 'stationRouteStartNode'],
+        [state => state.startRouteEndNodePick(), 'stationRouteEndBindingNode'],
+        [state => state.startAutoRouteNodePick('start'), 'autoRouteStartNode'],
+    ]) {
+        const f = fixture(t, 'RouteDesign')
+        await flush()
+        await f.state.searchStationRoutesForCreate()
+        await pickSearchNode(f, 'N')
+        start(f.state)
+        await flush()
+        assert.equal(f.state.routeSearchDialogVisible.value, false, expectedTarget)
+        assert.equal(f.state.routeSearchPickingNodes.value, false, expectedTarget)
+        assert.equal(f.state.routePickTarget.value, expectedTarget)
+        assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['N'])
+    }
+})
+
+test('candidate node picking uses the same icon control and active state as start and end node picking', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    await f.state.searchStationRoutesForCreate()
+    const Aim = { name: 'Aim' }, endpointStage = vue.ref('start')
+    const renderPick = renderComponentControl('RouteDesign', f,
+        node => node.tag === 'ActionButton' && node.loc.source.includes('@click="toggleRouteSearchNodePicking"'), { Aim })
+    const renderEndpoints = ['start', 'end'].map(stage => [stage, renderComponentControl('RouteDesign', f,
+        node => node.tag === 'ActionButton' && node.loc.source.includes(`@click="startStationRouteNodePick('${stage}')"`),
+        { Aim, routeNodePickStage: endpointStage })])
+    const appearance = render => {
+        const { icon, variant = 'icon', active, type } = render().props
+        return { icon, variant, active, type }
+    }
+    assert.equal(renderPick().props.label, 'routeDesign.stationRoute.searchDialog.pickNodes')
+    assert.equal(renderPick().props.disabled, false)
+    assert.deepEqual(appearance(renderPick), { icon: Aim, variant: 'icon', active: true, type: 'primary' })
+    for (const [stage, renderEndpoint] of renderEndpoints) {
+        endpointStage.value = stage
+        assert.deepEqual(appearance(renderPick), appearance(renderEndpoint))
+    }
+
+    renderPick().props.onClick()
+    endpointStage.value = 'none'
+    assert.equal(f.state.routeSearchPickingNodes.value, false)
+    assert.equal(renderPick().props.label, 'routeDesign.stationRoute.searchDialog.pickNodes', 'The icon keeps a stable accessible label')
+    for (const [, renderEndpoint] of renderEndpoints) assert.deepEqual(appearance(renderPick), appearance(renderEndpoint))
+    renderPick().props.onClick()
+    assert.equal(f.state.routeSearchPickingNodes.value, true)
+
+    f.db.searchRoutes = []
+    await f.state.searchStationRoutesForCreate()
+    assert.equal(renderPick().props.disabled, true)
+    assert.equal(renderPick().props.active, false)
+})
+
+test('candidate node selection shows an empty field or removable tags and its clear icon keeps picking active', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.searchRoutes = branchingSearchRoutes()
+    await f.state.searchStationRoutesForCreate()
+    const Aim = { name: 'Aim' }, Delete = { name: 'Delete' }
+    const renderFilter = renderComponentControl('RouteDesign', f,
+        node => node.tag === 'div' && node.props.some(prop => prop.name === 'class' && prop.value?.content === 'route-search-node-filter'),
+        { Aim, Delete })
+    const descendants = node => Array.isArray(node) ? node.flatMap(descendants)
+        : node ? [node, ...(Array.isArray(node.children) ? node.children.flatMap(descendants) : [])] : []
+    const nodes = () => descendants(renderFilter())
+    const clearButton = () => nodes().find(node => node.type?.name === 'ActionButton'
+        && node.props.label === 'routeDesign.stationRoute.searchDialog.clearNodes')
+    const tags = () => nodes().filter(node => node.type?.name === 'el-tag')
+    const placeholder = () => nodes().find(node => node.props?.class === 'route-search-node-placeholder')
+    const group = nodes().find(node => node.props?.class === 'route-search-node-selection')
+    assert.equal(group.props.role, 'group')
+    assert.equal(group.props['aria-labelledby'], 'route-search-filter-label')
+    assert.equal(nodes().find(node => node.type === 'label').children, 'routeDesign.stationRoute.searchDialog.filterNodes')
+    assert.equal(nodes().find(node => node.type === 'p').children, 'routeDesign.stationRoute.searchDialog.filterHint')
+    assert.equal(placeholder().children.trim(), 'routeDesign.stationRoute.searchDialog.emptyNodes')
+    assert.equal(tags().length, 0)
+    assert.equal(clearButton().props.icon, Delete)
+    assert.equal(clearButton().props.variant ?? 'icon', 'icon')
+    assert.equal(clearButton().props.disabled, true, 'The clear icon stays visible when there are no selected nodes')
+
+    await pickSearchNode(f, 'B')
+    await pickSearchNode(f, 'D')
+    assert.equal(placeholder(), undefined)
+    assert.deepEqual(tags().map(tag => tag.key), ['B', 'D'])
+    assert.ok(tags().every(tag => tag.props.closable === ''))
+    assert.equal(clearButton().props.disabled, false)
+    tags()[0].props.onClose()
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['D'])
+    assert.equal(f.state.routeSearchPickingNodes.value, true)
+    clearButton().props.onClick()
+    assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), [])
+    assert.equal(f.state.routeSearchPickingNodes.value, true, 'Clearing the field must keep continuous picking enabled')
+    assert.equal(f.state.routePickTarget.value, 'routeSearchFilterNode')
+    assert.equal(clearButton().props.disabled, true)
+    assert.equal(tags().length, 0)
+    assert.ok(placeholder())
 })
