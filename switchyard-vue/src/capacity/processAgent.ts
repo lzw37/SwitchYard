@@ -1,4 +1,5 @@
 import axios from 'axios'
+import SHA256 from 'crypto-js/sha256.js'
 import type { CalculationParameterSet } from './calculationParameterSets'
 import type { ActivityType, ProcessCatalog, ProcessFeasibilityResult, ProcessScope, ProcessTemplate } from './operationProcess'
 
@@ -31,6 +32,8 @@ export interface ProcessAgentIntent {
         isExact?: boolean | null
         sourceText: string
     }[]
+    /** Spatial attachment to the anchor owned by a Dwelling activity in this intent. */
+    eventAnchorBindings?: { event: string; dwellingKey: string }[] | null
     questions: string[]
 }
 
@@ -47,6 +50,7 @@ export interface ProcessAgentContext extends ProcessScope {
     }[]
     layout: {
         nodes: { id: string; name: string; x: number; y: number; actualX: number | null }[]
+        platforms?: { id: string; name: string | null; x: number; y: number; width: number; height: number }[]
         links: { id: string; name: string | null; fromNodeID: string; toNodeID: string }[]
         cells: { id: string; name: string | null; linkIDs: string[] }[]
         signals: { id: string; name: string | null; type: string | null; direction: string | null; bindingNodeID: string | null }[]
@@ -220,6 +224,31 @@ export interface ProcessAgentProposal {
     contextVersion: string
 }
 
+export function hasBatchOutput(source?: { intent?: ProcessAgentIntent | null; rawOutput?: string | null } | null) {
+    if (source?.intent || typeof source?.rawOutput !== 'string') return false
+    const raw = source.rawOutput.trim().replace(/^```(?:json)?\s*|\s*```$/gi, '').trim()
+    const batch = /^\{\s*"processes"\s*:\s*\[/.test(raw) ? /\]\s*\}$/.test(raw) : /^\[\s*\{/.test(raw) && raw.endsWith(']')
+    return batch && /"activities"\s*:\s*\[/.test(raw)
+}
+
+export function savedBatchSource(template: ProcessTemplate, siblings: ProcessTemplate[]) {
+    const source = template.generatedDraft
+    if (!hasBatchOutput(source) || !source?.rawOutput) return null
+    // The save endpoint compares the key as well as the payload on every retry, including after reload.
+    const hex = SHA256(JSON.stringify(['process-agent-recovery', template.instanceID, template.stationSchemeID, template.id])).toString()
+    const saveRequestID = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`
+    const savedItems = new Map<number, string>()
+    if (source.requestId) {
+        for (const sibling of siblings) {
+            const item = sibling.generatedDraft
+            if (sibling.id !== template.id && sibling.instanceID === template.instanceID && sibling.stationSchemeID === template.stationSchemeID &&
+                item?.requestId === source.requestId && item.index != null && item.rawOutput) savedItems.set(item.index, item.rawOutput)
+        }
+    }
+    return { rawOutput: source.rawOutput, saveRequestID, savedItems }
+}
+export type SavedBatchSource = NonNullable<ReturnType<typeof savedBatchSource>>
+
 type ProcessAgentScope = ProcessScope & { calculationParameterSetID?: string; contextVersion?: string }
 
 export const processAgentApi = {
@@ -257,6 +286,11 @@ export const processAgentApi = {
     async preview(input: ProcessAgentScope & { intent: ProcessAgentIntent }, signal?: AbortSignal) {
         const response = await axios.post<ProcessAgentDraftResult>('/OperationProcess/PreviewAgentDraft',
             { ...input, schemaVersion: processAgentSchemaVersion }, { signal, timeout: 30000 })
+        return response.data
+    },
+    async previewBatchOutput(scope: ProcessScope, rawOutput: string, signal?: AbortSignal) {
+        const response = await axios.post<ProcessAgentBatchResult>('/OperationProcess/PreviewAgentBatchOutput',
+            { ...scope, schemaVersion: processAgentSchemaVersion, rawOutput }, { signal, timeout: 30000 })
         return response.data
     },
     async compile(input: ProcessAgentScope & { intent: ProcessAgentIntent }, signal?: AbortSignal) {

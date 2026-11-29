@@ -249,7 +249,8 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 | --- | --- | --- |
 | `GET /OperationProcess/AgentContext` | `instanceID`、`stationSchemeID`，可选 `calculationParameterSetID`、`schemaVersion=1` | 返回 `catalog`、`layout`、`routeTimings`、`parameterSets`、`references`、可用 Agent ID、默认 Agent ID 和 `contextVersion`。 |
 | `POST /OperationProcess/GenerateDraft` | 同一范围，字符串 `schemaVersion: "1"`、`description`，可选 `allowMultiple`、`stationType`、`agentID`、`contextVersion` 和 `answers` 字符串数组 | 自动检索适用的 Markdown 记忆，再调用指定提供方。返回实际提供方 `agentID`、调用尝试次数 `generationAttempts`、记忆版本和模型生成的草稿，一次模型请求可生成多份。 |
-| `POST /OperationProcess/PreviewAgentDraft` | 同一范围、版本、可选参数集和 `contextVersion`，以及外部 Agent 生成的 `intent` | 只读绘图。返回 `processingMode: "asGenerated"`、原意图、名称及可绘制的 `template`。 |
+| `POST /OperationProcess/PreviewAgentDraft` | 同一范围、版本、可选参数集和 `contextVersion`，以及外部 Agent 生成的 `intent` | 返回 `processingMode: "asGenerated"`、原意图、名称及可选的编辑器 `template`。`template` 为空时，客户端仍可按 `intent` 绘制作业关系。 |
+| `POST /OperationProcess/PreviewAgentBatchOutput` | 站场范围、`schemaVersion`、批次生成原文 `rawOutput` 和可选的 `contextVersion` | 重新读取原文，按原顺序返回各份草稿及可绘制的模板。可恢复完整作业项末尾多写的右花括号。此接口只读，不调用模型。 |
 | `POST /OperationProcess/CompileAgentDraft` | 同一范围、版本、可选参数集和 `contextVersion`，以及外部 Agent 生成的 `intent` | 显式编译意图并返回编译器的草稿、问题、诊断和可行性结果。 |
 | `POST /OperationProcess/CheckFeasibility` | 单个已绘制的 `template` 和所选 `calculationParameterSetID` | 与编辑器“合法性检测”按钮共用，返回 `status`、`summary`、`issues` 和 `schedule` 等字段。 |
 | `POST /OperationProcess/SaveGeneratedDrafts` | 已授权的范围、UUID 格式的 `requestId` 及 `drafts` | 一次保存此次生成的全部作业，返回 `templates`。 |
@@ -259,7 +260,7 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 
 传入 `allowMultiple: true` 时，`drafts` 保留模型实际给出的份数和次序。生成回执和单份草稿标记 `processingMode: "asGenerated"`。客户端可直接查看 `intent`，可转为编辑器草稿时还会收到 `template`。DeepSeek 返回的每份编排原文保存在同一项的 `rawOutput` 中，无法转图的项仍可查看和保存。生成阶段不产生可行性结论或求解排布。
 
-若最终回执包含多项结果，前端按返回顺序逐一将可绘制的 `template` 提交给 `CheckFeasibility`，每份一次，使用本批选定的参数集。每份作业独立展示接口返回的状态与详情。无法转图的项保留原文并显示无法检测的原因。检测不调用 DeepSeek，结果独立于生成回执，`SaveGeneratedDrafts` 仍保存全部原始草稿。
+若最终回执包含多项结果，前端按返回顺序逐一将回执中的 `template` 提交给 `CheckFeasibility`，每份一次，使用本批选定的参数集。每份作业独立展示接口返回的状态与详情。`template` 为空时，该项保留原文并显示无法检测的原因。检测不调用 DeepSeek，结果独立于生成回执，`SaveGeneratedDrafts` 仍保存全部原始草稿。
 
 `layout` 提供节点图上坐标、可用实测横坐标、线路端点、Cell、信号、进路端点标记和逐进路路径。匹配“左端”和“右端”时，用相关咽喉节点的图面横坐标（`layout.nodes[].x`）和进路路径核对端别。上行、下行按本站的行别标识分别筛选接车、发车进路。`catalog.routes[].id` 是活动可引用的进路 ID。`routeTimings` 按当前参数集给出进路作业时间和 Cell 占用偏移，单位为秒。意图中的活动时长、间隔及固定事件时刻使用相对分钟。重新提交读取时的 `contextVersion` 可发现布置图、进路、参数、参考范例等已变化的情况，收到 HTTP 409 后应刷新并复核。
 
@@ -284,7 +285,9 @@ Sketch 控制器请求大小上限为 8 MiB；DWG 导入上限为 20 MiB。代�
 }
 ```
 
-活动的 `key` 在该意图内唯一。可选的 `startTime`、`endTime` 固定事件时刻。次序的 `leadingEvent`、`followingEvent` 采用 `key.start` 或 `key.end`，`interval` 表示分钟，`isExact` 区分严格等于和至少。每项活动和次序的 `sourceText` 保存原文片段。`GenerateDraft` 向模型提供站场数据、计算参数和检索到的记忆。模型在意图中填写适用的停留时长等业务默认值，在 `description` 中注明假设。移动作业的全部候选进路均缺少已配置的作业时间时，原文未指定的时长界限在意图中保留为 `null`。宿主在 `assumptions` 中列出采用的站型预设。单独调用 `CompileAgentDraft` 可读取编译器的 `questions`、`diagnostics` 及可行性结果。
+活动的 `key` 在该意图内唯一。可选的 `startTime`、`endTime` 固定事件时刻。次序的 `leadingEvent`、`followingEvent` 采用 `key.start` 或 `key.end`，`interval` 表示分钟，`isExact` 区分严格等于和至少。每项活动和次序的 `sourceText` 保存原文片段。`GenerateDraft` 向模型提供站场数据、计算参数和检索到的记忆。模型在意图中填写适用的停留时长等业务默认值，在 `description` 中注明假设。移动作业先用所选参数集中的进路作业时间。缺失的活动时长界限按适用惯例或同站型、同作业阶段的记忆样例补齐。已有界限（含 0）保留，无依据的界限为 `null`。宿主在 `assumptions` 中列出采用的站型预设。单独调用 `CompileAgentDraft` 可读取编译器的 `questions`、`diagnostics` 及可行性结果。
+
+Agent 生成的每条次序必须从一个活动的结束事件指向另一个活动的开始事件（`A.end → B.start`，A 与 B 不同）。`interval`、`isExact` 指定这两个事件之间的分钟数和间隔类型。可选的 `eventAnchorBindings` 单独表达地点。折角换机时，例如 `[{"event":"oldFirst.start","dwellingKey":"main"},{"event":"newLast.end","dwellingKey":"main"}]`，其中 `main` 是车列到发线停留活动的 key。两处摘挂点引用该活动的停留锚，保留各自的作业时刻。
 
 **嵌入其他 Agent。** .NET 提供方实现 `IOperationProcessAgent`，指定唯一 `Id`，并在服务容器注册（例如 `AddScoped<IOperationProcessAgent, MyProcessAgent>()`）。可用 `OperationProcessAgent__DefaultProvider` 指定默认 ID。独立服务可使用当前用户的 JWT 读取站场和提交意图预览。前端集成可调用编排器 ref 的 `previewAgentIntent(intent, context)`，由 `PreviewAgentDraft` 在当前授权范围和站场版本下绘图。预览和采用均跳过业务校验。[C# 提供方接口](../../SwitchYard.WebApi/SwitchYard.Service/Services/IOperationProcessAgent.cs) · [前端契约](../../switchyard-vue/src/capacity/processAgent.ts)
 

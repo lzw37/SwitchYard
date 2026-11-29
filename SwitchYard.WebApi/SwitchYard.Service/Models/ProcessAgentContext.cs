@@ -36,6 +36,7 @@ public sealed class ProcessAgentLayout
 {
     public List<ProcessAgentNode> Nodes { get; init; } = [];
     public List<ProcessAgentLink> Links { get; init; } = [];
+    public List<ProcessAgentPlatform> Platforms { get; init; } = [];
     public List<ProcessAgentCell> Cells { get; init; } = [];
     public List<ProcessAgentSignal> Signals { get; init; } = [];
     public List<ProcessAgentRouteEnd> RouteEnds { get; init; } = [];
@@ -46,6 +47,7 @@ public sealed class ProcessAgentLayout
 /// ActualX is the optional surveyed coordinate. Traffic direction comes from the station's route data.</summary>
 public sealed record ProcessAgentNode(string Id, string Name, double X, double Y, double? ActualX);
 public sealed record ProcessAgentLink(string Id, string? Name, string FromNodeID, string ToNodeID);
+public sealed record ProcessAgentPlatform(string Id, string? Name, double X, double Y, double Width, double Height);
 public sealed record ProcessAgentCell(string Id, string? Name, List<string> LinkIDs);
 public sealed record ProcessAgentSignal(string Id, string? Name, string? Type, string? Direction, string? BindingNodeID);
 public sealed record ProcessAgentRouteEnd(string Id, string? BindingNodeID, string? Type, string? SegmentTag, string? SidingTag);
@@ -63,6 +65,12 @@ public abstract class ProcessAgentDraftRequest : ProcessScope
 public sealed class CompileAgentDraftRequest : ProcessAgentDraftRequest
 {
     public ProcessAgentIntent? Intent { get; init; }
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class PreviewAgentBatchOutputRequest : ProcessAgentDraftRequest
+{
+    public string RawOutput { get; init; } = "";
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

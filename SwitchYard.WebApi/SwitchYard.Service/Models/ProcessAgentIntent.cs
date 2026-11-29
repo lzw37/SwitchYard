@@ -12,7 +12,16 @@ public sealed class ProcessAgentIntent
     public string? Description { get; set; }
     public List<ProcessAgentActivity> Activities { get; set; } = [];
     public List<ProcessAgentPrecedence> Precedences { get; set; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<ProcessAgentEventAnchorBinding>? EventAnchorBindings { get; set; }
     public List<string> Questions { get; set; } = [];
+}
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed class ProcessAgentEventAnchorBinding
+{
+    public string Event { get; set; } = "";
+    public string DwellingKey { get; set; } = "";
 }
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]

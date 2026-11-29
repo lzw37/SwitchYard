@@ -1,4 +1,5 @@
-import type { ActivityType, PrecedenceEndpoint, ProcessActivity, ProcessCatalog, ProcessEvent, ProcessTemplate } from '../operationProcess.ts'
+import type { ActivityType, PrecedenceEndpoint, ProcessCatalog, ProcessEvent } from '../operationProcess.ts'
+import type { ProcessDiagramModel, ProcessIntentActivity } from '../processAgentDiagram'
 
 export type ProcessObjectKind = 'activity' | 'event' | 'precedence' | 'anchor'
 export type ProcessSelection = { kind: ProcessObjectKind | 'template'; id: string }
@@ -18,20 +19,24 @@ export const processTypeColors: Record<ActivityType, { fill: string; border: str
 }
 
 /** Geometry used by both the interactive editor and its exported SVG. */
-export function createProcessDiagram(model: ProcessTemplate, catalog: ProcessCatalog, english = false) {
+export function createProcessDiagram(model: ProcessDiagramModel, catalog: ProcessCatalog, english = false) {
     const ui = (zh: string, en: string) => english ? en : zh
-    const routeName = (id: string) => catalog.routes.find(item => item.id === id)?.name || (id ? ui('进路不可用', 'Route unavailable') : ui('未选择进路', 'No route selected'))
-    const candidateNames = (activity: ProcessActivity) => activity.routeList.map(routeName)
+    const preview = 'kind' in model
+    function routeName(id: string) {
+        if (!id) return ui('未选择进路', 'No route selected')
+        return catalog.routes.find(item => item.id === id)?.name || (preview ? id : ui('进路不可用', 'Route unavailable'))
+    }
     const activityCardLabels = new Map((model.activities || [])
         .map(activity => {
-            const text = `${ui('备选进路', 'Routes')}：${candidateNames(activity).join('、') || ui('未设置', 'Not set')}`
+            const names = activity.routeList?.map(routeName).join('、')
+            const text = `${ui('备选进路', 'Routes')}：${names || (preview ? ui('未提供', 'Not provided') : ui('未设置', 'Not set'))}`
             // Thirteen full-width characters fit within the 144px card content area.
             const characters = Array.from(text)
             const lines: string[] = []
             for (let index = 0; index < characters.length; index += 13) lines.push(characters.slice(index, index + 13).join(''))
             return [activity.id, { text, lines }] as const
         }))
-    function activityHeight(activity: ProcessActivity) { return CARD_HEIGHT + (activityCardLabels.get(activity.id)?.lines.length || 0) * CANDIDATE_LINE_HEIGHT }
+    function activityHeight(activity: ProcessIntentActivity) { return CARD_HEIGHT + (activityCardLabels.get(activity.id)?.lines.length || 0) * CANDIDATE_LINE_HEIGHT }
     const standaloneEvents = model.events.filter(event => !model.activities.some(activity => activity.startEvent === event.id || activity.endEvent === event.id))
     const standaloneStartY = Math.max(160, ...(model.activities.map(item => item.y + activityHeight(item) + 150) || []))
     const canvasWidth = Math.max(1000, ...(model.activities.map(item => item.x + CARD_WIDTH + 110) || []))

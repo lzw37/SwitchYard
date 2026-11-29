@@ -33,7 +33,7 @@ export interface ProcessRouteAnchors { routeID: string; startAnchor: string | nu
 export interface ProcessTemplate extends ProcessScope {
     id: string; name: string; description: string; revision: number
     agentReference?: boolean
-    generatedDraft?: { intent?: ProcessAgentIntent | null; rawOutput?: string | null; sourceTexts?: string[] | null } | null
+    generatedDraft?: { intent?: ProcessAgentIntent | null; rawOutput?: string | null; sourceTexts?: string[] | null; requestId?: string; index?: number } | null
     activities: ProcessActivity[]; events: ProcessEvent[]; precedences: ProcessPrecedence[]
     anchors: ProcessAnchor[]; routeAnchors: ProcessRouteAnchors[]
 }
@@ -73,7 +73,10 @@ export function getPrecedenceStartCandidates(template: ProcessTemplate, leadingA
     return candidates
 }
 /** Derive every event's possible locations from compatible movement route candidates only. */
-export function deriveEventNodeLists(template: ProcessTemplate, catalog: ProcessCatalog): Map<string, string[]> {
+export function deriveEventNodeLists(template: {
+    events: readonly Pick<ProcessEvent, 'id'>[]
+    activities: readonly { type?: string | null; routeList?: readonly string[] | null; startEvent: string; endEvent: string }[]
+}, catalog: ProcessCatalog): Map<string, string[]> {
     const nodes = new Set(catalog.nodes.map(node => node.id))
     const routes = new Map(catalog.routes.map(route => [route.id, route]))
     const candidates = new Map(template.events.map(event => [event.id, new Set<string>()]))
@@ -81,9 +84,9 @@ export function deriveEventNodeLists(template: ProcessTemplate, catalog: Process
         if (nodeID && nodes.has(nodeID)) candidates.get(eventID)?.add(nodeID)
     }
     for (const activity of template.activities) {
-        for (const routeID of activity.routeList) {
+        for (const routeID of activity.routeList ?? []) {
             const route = routes.get(routeID)
-            if (!route || route.type.toLowerCase() !== activity.type.toLowerCase()) continue
+            if (!route || route.type.toLowerCase() !== activity.type?.toLowerCase()) continue
             add(activity.startEvent, route.startNodeID)
             add(activity.endEvent, route.endNodeID)
             if (activity.type === 'Dwelling') {
@@ -108,8 +111,17 @@ export function syncEventNodeLists(template: ProcessTemplate, catalog: ProcessCa
     return changed
 }
 
-/** Reconcile editable templates only; execution snapshots retain their original constraints. */
-export function syncDwellingAnchors(template: ProcessTemplate): void {
+type AnchorGraph = Pick<ProcessTemplate, 'events' | 'anchors' | 'routeAnchors'> & {
+    activities: (Pick<ProcessActivity, 'id' | 'startEvent' | 'endEvent'> & {
+        type?: string | null
+        name?: string | null
+        routeList?: string[] | null
+    })[]
+    precedences: Pick<ProcessPrecedence, 'leadingEvent' | 'followingEvent'>[]
+}
+
+/** Reconcile template and preview anchors; execution snapshots retain their original constraints. */
+export function syncDwellingAnchors(template: AnchorGraph): void {
     const same = (left: string[] | undefined, right: string[]) => !!left && left.length === right.length && left.every((id, i) => id === right[i])
     const dwellings = template.activities.filter(activity => activity.type === 'Dwelling')
     const dwellingIDs = new Set(dwellings.map(activity => activity.id))
@@ -118,26 +130,28 @@ export function syncDwellingAnchors(template: ProcessTemplate): void {
     }
     const owned = new Map<string, string[]>()
     for (const activity of dwellings) {
+        const routes = activity.routeList ?? []
+        const defaultName = dwellingAnchorName(activity.name ?? '')
         let anchor = template.anchors.find(item => item.dwellingActivityID === activity.id)
         const endpoints = template.events.filter(event => event.id === activity.startEvent || event.id === activity.endEvent)
         if (!anchor) {
             // Reuse an exclusive legacy anchor and expand its route subset to all dwelling candidates.
             anchor = template.anchors.find(item => !item.dwellingActivityID &&
                 item.routeIDs.length > 0 && new Set(item.routeIDs).size === item.routeIDs.length &&
-                item.routeIDs.every(id => activity.routeList.includes(id)) && endpoints.length === 2 &&
+                item.routeIDs.every(id => routes.includes(id)) && endpoints.length === 2 &&
                 endpoints.every(event => event.anchorList.length === 1 && event.anchorList[0] === item.id) &&
                 !dwellings.some(other => other.id !== activity.id && template.events.some(event =>
                     (event.id === other.startEvent || event.id === other.endEvent) && event.anchorList.includes(item.id))))
             if (anchor) anchor.dwellingActivityID = activity.id
             else {
-                anchor = { id: makeID('anchor'), name: dwellingAnchorName(activity.name), nameCustomized: false, routeIDs: [...activity.routeList], dwellingActivityID: activity.id }
+                anchor = { id: makeID('anchor'), name: defaultName, nameCustomized: false, routeIDs: [...routes], dwellingActivityID: activity.id }
                 template.anchors.push(anchor)
             }
         }
         // Older templates have no flag; preserve names that differ from the generated default.
-        anchor.nameCustomized ??= anchor.name !== dwellingAnchorName(activity.name)
-        if (!anchor.nameCustomized) anchor.name = dwellingAnchorName(activity.name)
-        if (!same(anchor.routeIDs, activity.routeList)) anchor.routeIDs = [...activity.routeList]
+        anchor.nameCustomized ??= anchor.name !== defaultName
+        if (!anchor.nameCustomized) anchor.name = defaultName
+        if (!same(anchor.routeIDs, routes)) anchor.routeIDs = [...routes]
         for (const event of endpoints) {
             const ids = owned.get(event.id) || []
             if (!ids.includes(anchor.id)) ids.push(anchor.id)
@@ -288,7 +302,7 @@ export function removeEvent(template: ProcessTemplate, id: string): boolean {
     template.precedences = template.precedences.filter(item => item.leadingEvent !== id && item.followingEvent !== id)
     return true
 }
-export function removeAnchor(template: ProcessTemplate, id: string) {
+export function removeAnchor(template: Pick<ProcessTemplate, 'events' | 'anchors' | 'routeAnchors'>, id: string) {
     template.anchors = template.anchors.filter(item => item.id !== id)
     for (const event of template.events) {
         event.anchorList = event.anchorList.filter(anchor => anchor !== id)

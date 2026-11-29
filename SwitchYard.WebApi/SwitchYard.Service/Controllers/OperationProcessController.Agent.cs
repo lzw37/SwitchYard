@@ -106,6 +106,25 @@ public sealed partial class OperationProcessController
         }));
     }
 
+    [HttpPost("PreviewAgentBatchOutput")]
+    [RequestSizeLimit(32 * 1024 * 1024)]
+    public IActionResult PreviewAgentBatchOutput([FromBody] PreviewAgentBatchOutputRequest request)
+    {
+        if (request.SchemaVersion != ProcessAgentContext.CurrentVersion) return UnsupportedAgentSchema();
+        if (string.IsNullOrWhiteSpace(request.RawOutput)) return BadRequest(new { message = "请提供本批作业的生成原文。" });
+        return InCurrentAgentScope(request, request.ContextVersion, (scope, current) =>
+        {
+            IReadOnlyList<ProcessAgentBatchItem> items;
+            try { items = DeepSeekOperationProcessAgent.DecodeBatchOutput(request.RawOutput); }
+            catch (ProcessAgentOutputException ex) { return BadRequest(new { message = ex.Message }); }
+            if (!items.Any(item => item.ValidationError == null && item.Intent?.Activities is { Count: > 0 }))
+                return BadRequest(new { message = "原文中没有可恢复的作业活动。" });
+            var receipt = new ProcessAgentBatchResult();
+            receipt.Drafts.AddRange(items.Select(item => RenderAgentDraft(item, scope, current.Catalog, receipt)));
+            return Ok(receipt);
+        });
+    }
+
     [HttpPost("GenerateDraft")]
     [ProducesResponseType(typeof(ProcessAgentDraftResult), StatusCodes.Status200OK)]
     [RequestSizeLimit(128 * 1024)]
@@ -229,7 +248,7 @@ public sealed partial class OperationProcessController
                 var samePreview = seen && (ReferenceEquals(preview.Item, item) || (item != null &&
                     preview.Item.ValidationError == item.ValidationError && preview.Item.RawOutput == item.RawOutput &&
                     JsonSerializer.Serialize(preview.Item, JsonOptions) == JsonSerializer.Serialize(item, JsonOptions)));
-                var draft = samePreview ? preview.Draft : Render(item);
+                var draft = samePreview ? preview.Draft : RenderAgentDraft(item, scope, context.Catalog, receipt);
                 if (!request.AllowMultiple) return Ok(draft);
                 receipt.Drafts.Add(draft);
                 if (!seen && progress?.IncludePreviews == true)
@@ -238,22 +257,10 @@ public sealed partial class OperationProcessController
             }
             return Ok(receipt);
 
-            ProcessAgentDraftResult Render(ProcessAgentBatchItem? item)
-            {
-                var intent = item?.ValidationError == null ? item?.Intent : null;
-                return new ProcessAgentDraftResult {
-                    ProcessingMode = ProcessAgentDraftResult.AsGenerated, AgentID = receipt.AgentID, GenerationAttempts = 1,
-                    MemoryUses = memoryUses, Assumptions = assumptions, SourceTexts = item?.SourceTexts, ProcessName = item?.Intent?.Name,
-                    Intent = intent, Template = intent == null ? null : ProcessAgentCompiler.ToEditorTemplate(intent, scope, context.Catalog),
-                    RawOutput = item?.RawOutput ?? intent?.OriginalOutput ?? (intent == null ? "null" : null),
-                    Diagnostics = item?.ValidationError is string error ? [error] : []
-                };
-            }
-
             Task PreviewItem(int index, ProcessAgentBatchItem item)
             {
                 if (previews.ContainsKey(index)) return Task.CompletedTask;
-                var draft = Render(item);
+                var draft = RenderAgentDraft(item, scope, context.Catalog, receipt);
                 previews.Add(index, (item, draft));
                 return Report(new("preview", ItemIndex: index, ProcessName: draft.ProcessName, RequestNumber: step.RequestNumber, Draft: draft));
             }
@@ -265,6 +272,19 @@ public sealed partial class OperationProcessController
             _logger.LogError(ex, "Operation process agent {AgentID} failed.", agent.Id);
             return StatusCode(502, new { message = "作业编排 Agent 未能完成请求，请重试。" });
         }
+    }
+
+    private static ProcessAgentDraftResult RenderAgentDraft(ProcessAgentBatchItem? item, ProcessScope scope,
+        ProcessCatalog catalog, ProcessAgentBatchResult receipt)
+    {
+        var intent = item?.ValidationError == null ? item?.Intent : null;
+        return new ProcessAgentDraftResult {
+            ProcessingMode = ProcessAgentDraftResult.AsGenerated, AgentID = receipt.AgentID, GenerationAttempts = receipt.GenerationAttempts,
+            MemoryUses = receipt.MemoryUses, Assumptions = receipt.Assumptions, SourceTexts = item?.SourceTexts, ProcessName = item?.Intent?.Name,
+            Intent = intent, Template = intent == null ? null : ProcessAgentCompiler.ToEditorTemplate(intent, scope, catalog),
+            RawOutput = item?.RawOutput ?? intent?.OriginalOutput ?? (intent == null ? "null" : null),
+            Diagnostics = item?.ValidationError is string error ? [error] : []
+        };
     }
 
     private IActionResult InCurrentAgentScope(ProcessAgentDraftRequest request, string? expectedVersion,
@@ -327,6 +347,7 @@ public sealed partial class OperationProcessController
             var nodes = db.Query<AgentNodeRow>($"SELECT ID, X, Y, ActualX, ExtraProperties FROM node {filter} ORDER BY ID", scope) ?? [];
             var routes = db.Query<StationRouteRow>($"SELECT ID, `Type`, TrainTypes, Description, StartNodeID, EndNodeID, NodeList, LinkList, CellList, SignalList FROM stationroute {filter} ORDER BY ID", scope) ?? [];
             var links = db.Query<StationLinkRow>($"SELECT ID, Name, FromNodeID, ToNodeID FROM link {filter} ORDER BY ID", scope) ?? [];
+            var platforms = db.Query<StationPlatformRow>($"SELECT ID, Name, X, Y, Width, Height FROM platform {filter} AND X IS NOT NULL AND Y IS NOT NULL AND Width > 0 AND Height > 0 ORDER BY ID", scope) ?? [];
             var cells = db.Query<StationCellRow>($"SELECT ID, Name, LinkIDList FROM cell {filter} ORDER BY ID", scope) ?? [];
             var ends = db.Query<StationRouteEndRow>($"SELECT ID, BindingNodeID, `Type`, SegmentTag, SidingTag FROM stationrouteend {filter} ORDER BY ID", scope) ?? [];
             var signals = db.Query<StationSignalRow>($"SELECT ID, Name, `Type`, Direction, BindingNodeID FROM `signal` {filter} ORDER BY ID", scope) ?? [];
@@ -340,6 +361,8 @@ public sealed partial class OperationProcessController
                     new ProcessAgentNode(x.ID, NodeName(x.ExtraProperties) ?? $"节点 {x.ID}", x.X, x.Y, x.ActualX)).ToList(),
                 Links = links.Where(x => !string.IsNullOrWhiteSpace(x.ID)).Select(x =>
                     new ProcessAgentLink(x.ID, x.Name, x.FromNodeID, x.ToNodeID)).ToList(),
+                Platforms = platforms.Where(x => !string.IsNullOrWhiteSpace(x.ID)).Select(x =>
+                    new ProcessAgentPlatform(x.ID!, x.Name, x.X, x.Y, x.Width, x.Height)).ToList(),
                 Cells = cells.Where(x => !string.IsNullOrWhiteSpace(x.ID)).Select(x =>
                     new ProcessAgentCell(x.ID!, x.Name, ParseIDs(x.LinkIDList))).ToList(),
                 Signals = signals.Where(x => !string.IsNullOrWhiteSpace(x.ID)).Select(x =>

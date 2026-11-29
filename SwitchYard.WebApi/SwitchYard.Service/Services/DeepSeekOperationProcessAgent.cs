@@ -39,14 +39,16 @@ public sealed class DeepSeekOperationProcessAgent(HttpClient client, IOptionsSna
         intent 示例仅说明字段与引用格式（实际数值与 ID 均取自本次输入）：
         {"name":"模板名","description":"作业及依据","activities":[{"key":"a","name":"接车","type":"Arrival","minDuration":3,"maxDuration":3,"routeIDs":["接车进路ID"],"sourceText":"用户原文片段"},{"key":"b","name":"停留","type":"Dwelling","minDuration":8,"maxDuration":8,"routeIDs":["停留进路ID"],"sourceText":"用户原文片段"}],"precedences":[{"leadingEvent":"a.end","followingEvent":"b.start","interval":0,"isExact":true,"sourceText":"用户原文片段"}],"questions":[]}
         key 以 ASCII 字母开头，至多 64 个字符，后续可用字母、数字、减号、下划线。每项活动及次序的 sourceText 必须逐字摘自本次描述或补充答复，可引用整句。每个事件引用必须指向本次活动。
+        每条次序都写成 A.end → B.start，其中 A、B 是不同活动。即使参考模板中有其他方向的连线，生成时也遵守此规则。并行分支各自保留实际前置条件。
+        事件共用某停留活动的锚时，用可选的 eventAnchorBindings 单独表示空间关系。例如 {"event":"oldFirst.start","dwellingKey":"main"} 把原机离车首程起点绑定到本过程 main 停留活动的锚；新机到车末程用 newLast.end。将这些对象放入数组，使用实际活动 key，保留原摘挂时间间隔。
         memories 包含适用的 procedural（方法）、semantic（业务规则）及结构化的 stopoverDefaults。根据用户的作业情形自主选择活动、候选进路、完整时长和次序。参考模板 references 仅提供本站用户允许使用的示例；用户明确的作业、方向、股道和时长优先。站场资源名称仅用于识别事实。
         从 routes 取与活动类型完全一致的实际 ID（Arrival、Dwelling、Departure、Through、Shunting、Locomotive）。每条记录的 start/end 给出站图上的节点名称和横坐标，linkNames 是该进路实际经过的线路名称。依据 layout.routeEnds 的区间与股道标签、routePaths 的节点和线路顺序选择候选。
         按物理股道、端点、行别及活动类型列出符合业务要求的候选进路。layout.routePaths[].trainTypes 是进路配置的适用车型；对列车及车列活动分别核对客货列车或车体类别。停留进路可沿两个方向使用。命名方向“A至B”按本站区间标记匹配起点与终点。
         按本次站型的记忆区分整列动车组出入段、单机出入机务段和调车转线。高铁站停站通过须异端贯通，立即折返须经同一咽喉及同一股道端点接发，动车组出入段只在相应的接车或发车一端走段口。遇到作业清单，以各活动的主体、位置和事件条件编排；车列在股道上的停留可覆盖其间的机车作业。不同站型的时长、牵引端和股道默认值只适用于其规定情形。
         直接提交一次生成的编排 JSON 供用户查看和编辑。跳过自检、二次审查、组合试排和可行性判断。
         “左端”“右端”按站场图横坐标 x 判别，x 向右增加；接车看外部起点，发车看外部终点，通过看起点与终点。上行/下行是独立的行别条件，根据进路标记筛选。股道类别以实际线路名为准。高铁站的停留/通过类别、明确股道例外与默认进路选择按所给 Markdown 执行。
-        活动时长以非负分钟表示，原文固定时长填相同上下限。停留作业省略时长时采用该列车情形的业务默认上下限；只给出一端时使用适用的默认另一端，范围应包含明确指定的边界。
-        接发、通过等移动作业优先填写用户明确的时长。对缺省的界限，从本项候选进路已配置的 routeOperationSeconds 取最小或最大秒数并除以 60。所有候选均缺作业时间时，若本次任务明确复用同一站场、同一方向及相同进路角色的已知模板，可引用其对应活动的模板时长并注明来源。否则保留原文给出的界限，未给出的 minDuration 或 maxDuration 填 null。单条进路缺失的作业时间或资源占用参数保持缺失，不以其他进路或经验数值代填。startTime/endTime 仅用于原文规定的、相对于模板起点的固定时刻。
+        活动时长以非负分钟表示。保留用户明确给出的 minDuration 和 maxDuration，固定时长填相同上下限。只补缺失的界限，0 是有效值。移动作业先从本项候选进路已配置的 routeOperationSeconds 取最小或最大秒数并除以 60。
+        停留作业以及缺少进路作业时间的移动作业，按检索到的 Markdown 记忆自动采用适用的业务默认值或同类样例时长。先用适用的站型惯例。需要样例时，优先用 references 中已获准参考且匹配本活动的本站样例，再用记忆中的同类样例。按作业情形、主体、阶段及记忆规定的方向条件匹配，填写对应上下限，并在 description 注明依据。只给一端时，另一端须与已给界限相容。没有适用依据的界限填 null。样例时长只用于活动，进路作业秒数、资源占用参数以及缺少的进路 ID 保持原样。startTime/endTime 仅用于原文规定的、相对于模板起点的固定时刻。
         同一列车的接车结束→停留开始、停留结束→发车开始，两条直接衔接均须 isExact=true。interval 单位为分钟，按原文的衔接间隔填写，省略填 0。停留时长单独填在 Dwelling 活动。其他关系按原文表达：仅指定先后为最小零间隔，至少 N 分钟为 isExact=false；并行保留为并行。
         实在找不到满足要求的实际资源时，保留原文相关活动、填写能够确定的字段，让对应 routeIDs 为空并在 description 说明缺少的资源。不得虚构 ID 或未经授权放宽约束。
         """;
@@ -106,9 +108,14 @@ public sealed class DeepSeekOperationProcessAgent(HttpClient client, IOptionsSna
         }
         var content = await RequestAsync(context, description, answers, Instructions + "\n" + BatchInstructions,
             onOutput, onReasoning, preview == null ? null : SendCompletedItems, token);
+        return DecodeBatchOutput(content);
+    }
+
+    internal static IReadOnlyList<ProcessAgentBatchItem> DecodeBatchOutput(string content)
+    {
         try
         {
-            using var document = JsonDocument.Parse(UnwrapFence(content));
+            using var document = ProcessAgentBatchPreviewReader.ParseDocument(UnwrapFence(content));
             var root = document.RootElement;
             if (root.ValueKind == JsonValueKind.Object)
             {

@@ -1166,6 +1166,240 @@ test('external intents are previewed and saved without any validation request', 
     assert.deepEqual(f.requests.map(item => item.url.split('/').at(-1)), ['AgentContext', 'PreviewAgentDraft', 'SaveGeneratedDrafts'])
 })
 
+// The original catalog IDs exceed JavaScript's safe integer range and must remain strings.
+function incompleteBreakupIntent() {
+    const departureTracks = ['385103721274540032', '385103721253568512']
+    const leadTwo = ['385103721459089408'], towardLeadTwo = ['385103104615383040', '385103104737017856']
+    const steps = [
+        ['a', '接车', 'Arrival', 1, ['385094219993186304', '385094220043517952']],
+        ['b', '到达场停留', 'Dwelling', null, departureTracks],
+        ['c', '原机往牵出线2', 'Shunting', 2, towardLeadTwo],
+        ['d', '原机在牵出线2停留', 'Dwelling', null, leadTwo],
+        ['e', '原机入段', 'Locomotive', 1, ['385107123190628352']],
+        ['f', '调机由牵出线1到发线挂车', 'Shunting', 2, ['385103462431457280', '385103462544703488']],
+        ['g', '车列牵出至牵出线2', 'Shunting', 2, towardLeadTwo],
+        ['h', '车列在牵出线2停留换向', 'Dwelling', null, leadTwo],
+        ['i', '车列送入调车线', 'Shunting', 2, [
+            '385103190221127680', '385103190330179584', '385103190401482752', '385103190502146048', '385103190573449216',
+        ]],
+        ['j', '调机返回', 'Shunting', null, []],
+    ]
+    const order = [
+        ['a', 'b', 0, true], ['a', 'c', 5, false], ['c', 'd', 0, true], ['d', 'e', 0, true], ['c', 'f', 0, false],
+        ['b', 'g', 0, true], ['f', 'g', 5, false], ['e', 'g', 0, false], ['g', 'h', 0, true], ['h', 'i', 0, true], ['i', 'j', 0, true],
+    ]
+    return { name: '到达解体', activities: steps.map(([key, name, type, duration, routeIDs]) => ({
+        key, name, type, minDuration: duration, maxDuration: duration, routeIDs: [...routeIDs], sourceText: name,
+    })), precedences: order.map(([from, to, interval, isExact]) => ({
+        leadingEvent: from + '.end', followingEvent: to + '.start', interval, isExact, sourceText: '到达解体',
+    })), questions: [] }
+}
+
+for (const mode of ['single', 'streamed batch']) {
+    test(`incomplete breakup diagrams preserve all activities, routes and precedences through ${mode} generation and reopening a saved draft`, async t => {
+        const scope = { instanceID: 'i', stationSchemeID: 's' }
+        const filename = './components/ProcessAgentDialog.vue', editorFile = './components/OperationProcessEditor.vue'
+        const intent = incompleteBreakupIntent()
+        if (mode === 'streamed batch') intent.eventAnchorBindings = [{ event: 'c.start', dwellingKey: 'b' }]
+        const rawOutput = JSON.stringify(intent)
+        const original = { schemaVersion: '1', processingMode: 'asGenerated', processName: intent.name, intent, rawOutput,
+            template: null, diagnostics: [], questions: [] }
+        const routes = new Map(intent.activities.flatMap(a => a.routeIDs.map(id => [id, { id, type: a.type, name: '进路 ' + id }])))
+        const station = { ...scope, schemaVersion: '1', contextVersion: 'snapshot', calculationParameterSetID: 'day',
+            agents: ['deepseek'], defaultAgentID: 'deepseek', catalog: { nodes: [], routes: [...routes.values()] }, layout: { nodes: [], links: [] } }
+        const f = componentFixture(filename, {}, { scope })
+        t.after(f.stop)
+        const sibling = { ...original, processName: '另一过程', rawOutput: '其他过程', intent: null }
+        let stream, stored
+        f.intercept((_method, url, input) => {
+            if (url.endsWith('/AgentContext')) return Promise.resolve({ data: station })
+            if (url.endsWith('/GenerateDraft')) {
+                if (mode === 'single') return Promise.resolve({ data: original })
+                return Promise.resolve({ headers: { 'content-type': 'application/x-ndjson' },
+                    data: new ReadableStream({ start(controller) { stream = controller } }) })
+            }
+            if (url.endsWith('/SaveGeneratedDrafts')) {
+                assert.deepEqual(input.drafts[0].intent, intent)
+                assert.equal(input.drafts[0].rawOutput, rawOutput)
+                assert.equal(Object.hasOwn(input.drafts[0], 'template'), false)
+                stored = input.drafts.map((d, i) => ({ ...f.backend.templates[0], id: 'saved-' + i, name: d.processName, revision: 1,
+                    generatedDraft: { intent: d.intent, rawOutput: d.rawOutput } }))
+                return Promise.resolve({ data: { templates: stored } })
+            }
+            assert.fail('Unexpected request ' + url)
+        })
+        await f.state.loadContext()
+        f.state.description.value = '生成到达解体'
+        const running = f.state.generate()
+        const preview = renderControl(filename, f, node => node.tag === 'div' &&
+            node.props.some(prop => prop.name === 'class' && prop.value?.content === 'agent-diagram'))
+        function descendants(vnode) {
+            return [vnode, ...(Array.isArray(vnode.children) ? vnode.children.flatMap(descendants) : [])]
+        }
+        const diagramProps = root => descendants(root).find(vnode => vnode.type?.name === 'ProcessDiagram')?.props
+        function checkDiagram(props) {
+            assert.ok(props?.model, 'The review must actually render ProcessDiagram')
+            const model = props.model
+            assert.equal(model.kind, 'agent-preview')
+            assert.deepEqual(model.activities.map(a => [a.name, a.minDuration, a.maxDuration, a.routeList]),
+                intent.activities.map(a => [a.name, a.minDuration, a.maxDuration, a.routeIDs]))
+            const references = new Map(intent.activities.flatMap((a, i) => [
+                [a.key + '.start', model.activities[i].startEvent], [a.key + '.end', model.activities[i].endEvent],
+            ]))
+            assert.deepEqual(model.precedences.map(p => [p.leadingEvent, p.followingEvent, p.interval, p.isExact]),
+                intent.precedences.map(p => [references.get(p.leadingEvent), references.get(p.followingEvent), p.interval, p.isExact]))
+            if (intent.eventAnchorBindings) {
+                const anchor = key => model.events.find(e => e.id === references.get(key)).anchorList
+                assert.equal(anchor('b.start').length, 1)
+                assert.deepEqual(anchor('a.end'), anchor('b.start'))
+                assert.deepEqual(anchor('c.start'), anchor('b.start'))
+                assert.notDeepEqual(anchor('c.end'), anchor('c.start'))
+                assert.deepEqual(anchor('c.end'), anchor('d.start'))
+            }
+            assert.equal(new Set(model.events.map(e => e.id)).size, 20)
+            assert.ok(model.activities.every(a => Number.isFinite(a.x) && Number.isFinite(a.y)))
+        }
+        if (mode === 'streamed batch') {
+            const send = async frame => { stream.enqueue(new TextEncoder().encode(JSON.stringify(frame) + '\n')); await settle() }
+            await send({ type: 'progress', progress: { stage: 'preview', itemIndex: 1, draft: original } })
+            assert.equal(f.state.generating.value, true)
+            checkDiagram(diagramProps(preview()))
+            await send({ type: 'progress', progress: { stage: 'preview', itemIndex: 2, draft: sibling } })
+            await send({ type: 'result', result: { schemaVersion: '1', processingMode: 'asGenerated', drafts: [original, sibling],
+                diagnostics: [], agentID: 'deepseek', generationAttempts: 1 } })
+        }
+        await running
+        await settle()
+        if (mode === 'streamed batch') {
+            f.state.switchReviewTab('proposal-2')
+            assert.equal(diagramProps(preview()), undefined, 'A raw-text sibling must not show the previous diagram')
+            f.state.switchReviewTab('proposal')
+        }
+        const renderedProps = diagramProps(preview())
+        checkDiagram(renderedProps)
+        const diagramFile = './components/ProcessDiagram.vue'
+        const diagram = componentFixture(diagramFile, {}, renderedProps)
+        t.after(diagram.stop)
+        const svg = renderControl(diagramFile, diagram, node => node.tag === 'svg')()
+        const withClass = (root, name) => descendants(root).filter(node => node.props?.class?.split(' ').includes(name))
+        const cards = withClass(svg, 'process-activity')
+        assert.equal(cards.length, 10)
+        assert.equal(withClass(svg, 'process-edge').length, 11)
+        for (const index of [1, 3, 7, 9]) assert.match(withClass(cards[index], 'process-card-duration')[0].children, /not provided/i)
+        assert.match(diagram.state.activityCardLabels.value.get(renderedProps.model.activities[9].id).text, /not provided/i)
+        assert.equal(f.state.canAdopt.value, true)
+        assert.equal(f.state.result.value.template, null)
+        assert.equal(JSON.stringify(f.state.result.value.intent), rawOutput, 'Rendering must preserve the original values')
+        await f.state.adopt()
+        const saved = f.emitted.find(([event]) => event === 'saved')
+        assert.deepEqual(saved[1].map(item => item.id), mode === 'single' ? ['saved-0'] : ['saved-0', 'saved-1'])
+        assert.equal(stored[0].activities.length, 0)
+        const legacyRaw = JSON.stringify({ sourceTexts: ['到达解体'], intent })
+        const legacy = { ...stored[0], id: 'legacy', generatedDraft: { rawOutput: legacyRaw } }
+        const editor = componentFixture(editorFile, { templates: JSON.parse(JSON.stringify([...stored, legacy])), catalog: station.catalog })
+        t.after(editor.stop)
+        await settle()
+        editor.state.selectTemplate('saved-0')
+        const canvas = renderControl(editorFile, editor, node => node.tag === 'div' &&
+            node.props.some(prop => prop.name === 'class' && prop.value?.content === 'process-canvas-scroll'))
+        checkDiagram(diagramProps(canvas()))
+        assert.equal(editor.state.current.value.activities.length, 0)
+        assert.deepEqual(editor.state.current.value.generatedDraft.intent, intent)
+        assert.equal(editor.state.dirty.value, false)
+        if (mode === 'single') {
+            editor.state.selectTemplate('legacy')
+            assert.equal(editor.state.generatedOutput.value, legacyRaw)
+            checkDiagram(diagramProps(canvas()))
+            assert.deepEqual(editor.state.current.value.generatedDraft, { rawOutput: legacyRaw })
+        }
+        assert.deepEqual(f.requests.map(r => r.url.split('/').at(-1)), ['AgentContext', 'GenerateDraft', 'SaveGeneratedDrafts'])
+        assert.equal(editor.requests.some(r => /CheckFeasibility|CompileAgentDraft|UpdateTemplate/.test(r.url)), false)
+    })
+}
+
+test('recovering a retained or saved batch reuses each matching preview once and only writes on adoption', async t => {
+    const scope = { instanceID: 'i', stationSchemeID: 's' }
+    const editor = componentFixture('./components/OperationProcessEditor.vue')
+    t.after(editor.stop)
+    await settle()
+    const station = { ...scope, schemaVersion: '1', contextVersion: 'v1', calculationParameterSetID: 'day',
+        agents: ['deepseek'], defaultAgentID: 'deepseek', catalog: editor.backend.catalog, layout: { nodes: [], links: [] } }
+    const drafts = ['下行到达解体', '上行到达解体'].map(source => {
+        const intent = { name: '到达解体', activities: [{ key: 'a', name: source, type: 'Arrival', routeIDs: [], minDuration: 1, maxDuration: 2, sourceText: source }],
+            precedences: [], questions: [] }
+        return { schemaVersion: '1', processingMode: 'asGenerated', sourceTexts: [source], processName: intent.name, intent,
+            rawOutput: JSON.stringify({ sourceTexts: [source], intent }), diagnostics: [], questions: [] }
+    })
+    const rawOutput = '{"processes":[' + drafts.map(draft => draft.rawOutput + '}').join(',') + ']}'
+    const archive = { schemaVersion: '1', processingMode: 'asGenerated', rawOutput, diagnostics: ['format error'], questions: [] }
+    const retained = { ...scope, stationType: 'district', contextVersion: 'v1', agentID: 'deepseek', generationAttempts: 1, description: '两份作业',
+        calculationParameterSetID: 'day', drafts: [drafts[0], archive], selectedIndex: 1, saveRequestID: 'original-save', diagnostics: ['format error'] }
+    const filename = './components/ProcessAgentDialog.vue'
+    let fail = true
+    function fixture(props) {
+        const f = componentFixture(filename, {}, { scope, ...props })
+        t.after(f.stop)
+        f.intercept((_method, url, input) => {
+            if (url.endsWith('/AgentContext')) return Promise.resolve({ data: station })
+            if (url.endsWith('/PreviewAgentBatchOutput')) {
+                assert.deepEqual(input, { ...scope, rawOutput, schemaVersion: '1' })
+                if (fail) return Promise.reject({ response: { data: { message: 'Invalid batch' } } })
+                return Promise.resolve({ data: { schemaVersion: '1', drafts, diagnostics: [] } })
+            }
+            if (url.endsWith('/SaveGeneratedDrafts')) return Promise.resolve({ data: { templates: input.drafts.map((d, i) =>
+                ({ ...editor.backend.templates[0], id: 'restored-' + i, revision: 1, generatedDraft: d })) } })
+            assert.fail('Unexpected request ' + url)
+        })
+        return f
+    }
+    const review = fixture({ pendingBatch: retained })
+    await review.state.loadContext(undefined, retained)
+    await review.state.recoverOutput()
+    assert.equal(review.state.error.value, 'Invalid batch')
+    assert.equal(review.state.result.value.rawOutput, rawOutput)
+    assert.equal(review.state.batch.value.saveRequestID, 'original-save')
+    fail = false
+    await review.state.recoverOutput()
+    assert.deepEqual(review.state.batch.value.drafts.map(draft => draft.rawOutput), drafts.map(draft => draft.rawOutput))
+    assert.equal(review.state.activeTab.value, 'proposal-2')
+    assert.equal(review.requests.some(r => r.url.endsWith('/SaveGeneratedDrafts')), false)
+    await review.state.adopt()
+    assert.equal(review.requests.at(-1).config.drafts.length, 2)
+    assert.notEqual(review.requests.at(-1).config.requestId, 'original-save')
+
+    const [first, raw] = [drafts[0], archive].map((draft, index) => ({ ...editor.backend.templates[0], id: 'old-' + index,
+        revision: 1, generatedDraft: { requestId: 'original-save', index, rawOutput: draft.rawOutput, intent: draft.intent } }))
+    editor.state.templates.value = [first, raw]
+    editor.state.selectTemplate(raw.id)
+    editor.state.pendingAgentBatch.value = retained
+    function openArchive() {
+        editor.state.openSavedBatchOutput()
+        assert.equal(editor.state.agentVisible.value, true)
+        return fixture({ savedSource: editor.state.savedAgentSource.value, pendingBatch: retained })
+    }
+    fail = true
+    const saved = openArchive()
+    await saved.state.loadContext()
+    assert.equal(saved.state.canAdopt.value, false)
+    assert.equal(saved.state.canGenerate.value, false)
+    assert.equal(saved.state.result.value.rawOutput, rawOutput)
+    assert.equal(saved.requests.some(r => /GenerateDraft|SaveGeneratedDrafts/.test(r.url)), false)
+    fail = false
+    await saved.state.recoverOutput()
+    assert.deepEqual(saved.state.batch.value.drafts.map(draft => draft.rawOutput), [drafts[1].rawOutput])
+    await saved.state.adopt()
+    const firstSave = saved.requests.at(-1).config
+    assert.match(firstSave.requestId, /^[0-9a-f-]{36}$/)
+    const receipt = saved.emitted.find(([name]) => name === 'saved')
+    editor.state.openSavedAgentDrafts(...receipt.slice(1))
+    assert.equal(editor.state.pendingAgentBatch.value.saveRequestID, retained.saveRequestID)
+    editor.state.selectTemplate(raw.id)
+    const replay = openArchive()
+    await replay.state.loadContext()
+    await replay.state.adopt()
+    assert.deepEqual(replay.requests.at(-1).config, firstSave)
+})
+
 test('as-generated tabs keep the original output and save the entire batch in one idempotent request', async t => {
     const scope = { instanceID: 'i', stationSchemeID: 's' }
     const filename = './components/ProcessAgentDialog.vue'

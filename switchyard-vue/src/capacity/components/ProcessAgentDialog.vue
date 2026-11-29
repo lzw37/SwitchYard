@@ -5,11 +5,12 @@ import { Check, Connection, MagicStick, Refresh } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { createClientId } from '@/utils/clientId'
 import { activityLabels, api, type ActivityType, type ProcessScope, type ProcessTemplate } from '../operationProcess'
-import { inferLegacyRetryCounts, processAgentApi, processAgentSchemaVersion, type ProcessAgentBatchCheck, type ProcessAgentContext, type ProcessAgentDraftResult, type ProcessAgentMemoryUse, type ProcessAgentProgress, type ProcessAgentProposal, type ProcessAgentRetry, type ProcessAgentRetryCounts, type ProcessAgentReviewBatch, type ProcessAgentStationType } from '../processAgent'
+import { hasBatchOutput, inferLegacyRetryCounts, processAgentApi, processAgentSchemaVersion, type ProcessAgentBatchCheck, type ProcessAgentContext, type ProcessAgentDraftResult, type ProcessAgentMemoryUse, type ProcessAgentProgress, type ProcessAgentProposal, type ProcessAgentRetry, type ProcessAgentRetryCounts, type ProcessAgentReviewBatch, type ProcessAgentStationType, type SavedBatchSource } from '../processAgent'
+import { projectGeneratedDiagram } from '../processAgentDiagram'
 import ProcessDiagram from './ProcessDiagram.vue'
 import ProcessFeasibilityReport from './ProcessFeasibilityReport.vue'
 
-const props = defineProps<{ scope: ProcessScope; proposal?: ProcessAgentProposal | null; pendingBatch?: ProcessAgentReviewBatch | null; batchCheckSignal?: AbortSignal }>()
+const props = defineProps<{ scope: ProcessScope; proposal?: ProcessAgentProposal | null; savedSource?: SavedBatchSource | null; pendingBatch?: ProcessAgentReviewBatch | null; batchCheckSignal?: AbortSignal }>()
 const emit = defineEmits<{
     close: []
     batch: [value: ProcessAgentReviewBatch | null]
@@ -18,7 +19,7 @@ const emit = defineEmits<{
 const { locale } = useI18n()
 function ui(zh: string, en: string) { return locale.value.startsWith('en') ? en : zh }
 
-const retained = !props.proposal && props.pendingBatch?.instanceID === props.scope.instanceID &&
+const retained = !props.savedSource && !props.proposal && props.pendingBatch?.instanceID === props.scope.instanceID &&
     props.pendingBatch.stationSchemeID === props.scope.stationSchemeID ? props.pendingBatch : null
 const description = ref(props.proposal?.intent.description || props.proposal?.intent.name || retained?.description || '')
 const agentID = ref(retained?.agentID || '')
@@ -65,6 +66,7 @@ const generating = ref(false)
 const draftTabs = computed<DraftTab[]>(() => generating.value ? liveTabs.value :
     (batch.value?.drafts ?? (singleDraft.value ? [singleDraft.value] : [])).map((draft, index) => ({ index, draft })))
 const result = computed(() => generating.value ? liveTabs.value.find(tab => tab.index === liveIndex.value)?.draft ?? null : savedDraft.value)
+const reviewDiagram = computed(() => result.value?.template ?? projectGeneratedDiagram(result.value, props.scope, context.value?.catalog))
 const checkProgressLabel = computed(() => {
     if (generating.value || !batch.value) return ''
     const checks = batch.value.drafts.flatMap(draft => draft.batchCheck ? [draft.batchCheck] : [])
@@ -110,8 +112,9 @@ const latestRetries = computed(() => retryHistory.value.slice().reverse())
 const elapsedSeconds = ref(0)
 const generationCancelled = ref(false)
 const adopting = ref(false)
+const recovering = ref(false)
 let individualSaveID = createClientId()
-const busy = computed(() => generating.value || adopting.value)
+const busy = computed(() => generating.value || adopting.value || recovering.value)
 let request: AbortController | undefined
 let disposed = false
 
@@ -217,9 +220,10 @@ const asGenerated = computed(() => result.value?.processingMode === 'asGenerated
 const originalOutput = computed(() => result.value?.rawOutput ??
     (asGenerated.value && result.value?.intent ? JSON.stringify(result.value.intent, null, 2) : null))
 const incompleteResponse = computed(() => !asGenerated.value && !!(result.value?.questions?.length || result.value?.intent?.questions?.length))
-const canGenerate = computed(() => !loading.value && !busy.value && !staleContext.value &&
+const canGenerate = computed(() => !props.savedSource && !loading.value && !busy.value && !staleContext.value &&
     !!context.value?.agents.includes(agentID.value) && !!description.value.trim())
 const canAdopt = computed(() => !loading.value && !busy.value && !staleContext.value && !!result.value &&
+    (!props.savedSource || !!batch.value) &&
     (!batch.value || (batch.value.instanceID === props.scope.instanceID && batch.value.stationSchemeID === props.scope.stationSchemeID)) &&
     (batch.value?.drafts ?? [result.value]).every(draft => draft.schemaVersion === processAgentSchemaVersion &&
         (!draft.template || (draft.template.instanceID === props.scope.instanceID && draft.template.stationSchemeID === props.scope.stationSchemeID))))
@@ -338,7 +342,12 @@ async function loadContext(selectedSet = props.proposal?.calculationParameterSet
         if (!data.agents.includes(agentID.value)) {
             agentID.value = data.agents.includes(data.defaultAgentID) ? data.defaultAgentID : data.agents[0] || ''
         }
-        if (props.proposal) {
+        if (props.savedSource) {
+            singleDraft.value = { schemaVersion: '1', processingMode: 'asGenerated', rawOutput: props.savedSource.rawOutput,
+                processName: ui('模型输出', 'Model output'), diagnostics: [], questions: [] }
+            activeTab.value = 'proposal'
+            await recoverOutput()
+        } else if (props.proposal) {
             if (data.contextVersion !== props.proposal.contextVersion || data.calculationParameterSetID !== props.proposal.calculationParameterSetID) {
                 staleContext.value = true
                 error.value = ui('站场数据已变化。请让生成此方案的 Agent 读取最新站场数据并重新提交。', 'The station has changed. Have the source agent reload it and resubmit its intent.')
@@ -367,12 +376,12 @@ async function loadContext(selectedSet = props.proposal?.calculationParameterSet
         if (!pending.signal.aborted && !disposed) error.value = failureMessage(reason, ui('无法读取站场数据。', 'Could not read the station context.'))
     } finally { if (!pending.signal.aborted && !disposed) loading.value = false }
 }
-function keepGeneratedBatch(drafts: ProcessAgentDraftResult[], selectedIndex: number, diagnostics: string[], agent: string, attempts?: number) {
+function keepGeneratedBatch(drafts: ProcessAgentDraftResult[], selectedIndex: number, diagnostics: string[], agent: string, attempts?: number, saveRequestID = createClientId()) {
     if (!context.value || !drafts.length) return
     singleDraft.value = null
     rememberBatch({ ...props.scope, description: description.value, stationType: stationType.value,
         calculationParameterSetID: parameterSetID.value, contextVersion: context.value.contextVersion,
-        agentID: agent, generationAttempts: attempts, saveRequestID: createClientId(),
+        agentID: agent, generationAttempts: attempts, saveRequestID,
         retryHistory: retryHistory.value, legacyRetryCounts: legacyRetryCounts.value,
         drafts, selectedIndex, diagnostics })
 }
@@ -410,6 +419,52 @@ async function checkGeneratedBatch(drafts: ProcessAgentDraftResult[], setID: str
             check.state = 'error'
         }
     }
+}
+
+async function recoverOutput() {
+    const source = result.value
+    if (!context.value || disposed || busy.value || staleContext.value || !hasBatchOutput(source) || !source?.rawOutput) return
+    const previous = batch.value
+    const originalIndex = previous?.selectedIndex ?? 0
+    const pending = new AbortController()
+    request = pending
+    recovering.value = true
+    error.value = ''
+    try {
+        const receipt = await processAgentApi.previewBatchOutput(props.scope, source.rawOutput, pending.signal)
+        if (pending.signal.aborted || disposed) return
+        if (receipt.schemaVersion !== processAgentSchemaVersion || !Array.isArray(receipt.drafts) || !receipt.drafts.length ||
+            receipt.drafts.some(draft => draft?.schemaVersion !== processAgentSchemaVersion || (draft.template &&
+                (draft.template.instanceID !== props.scope.instanceID || draft.template.stationSchemeID !== props.scope.stationSchemeID)))) {
+            throw new Error(ui('原文恢复回执的站场或格式有误。', 'The recovered batch has an invalid scope or format.'))
+        }
+        const recovered = receipt.drafts
+        let items: ProcessAgentDraftResult[]
+        if (props.savedSource) {
+            // The archive may already have some members from previews emitted before parsing failed.
+            const saved = props.savedSource.savedItems
+            items = recovered.filter((draft, index) => !draft.rawOutput || saved.get(index) !== draft.rawOutput)
+            if (!items.length) {
+                error.value = ui('原文中的作业已全部保存到当前方案。', 'Every process in this output is already saved in this scheme.')
+                return
+            }
+        } else {
+            const siblings = previous?.drafts ?? [source]
+            const prefix = siblings.slice(0, originalIndex)
+            if (prefix.some((draft, index) => !draft.rawOutput || draft.rawOutput !== recovered[index]?.rawOutput))
+                throw new Error(ui('已显示的作业与原文顺序不一致，已保留原草稿。', 'The displayed drafts differ from the original order. The original drafts are still available.'))
+            items = [...prefix, ...recovered.slice(prefix.length), ...siblings.slice(originalIndex + 1)]
+        }
+        const toCheck = recovered.length > 1 ? items.filter(draft => !draft.batchCheck) : []
+        for (const draft of toCheck) draft.batchCheck = shallowReactive<ProcessAgentBatchCheck>({ state: 'queued' })
+        const index = Math.min(originalIndex, items.length - 1)
+        keepGeneratedBatch(items, index, receipt.diagnostics ?? [], previous?.agentID || '', previous?.generationAttempts, props.savedSource?.saveRequestID)
+        activeTab.value = draftTabName(index)
+        if (toCheck.length) void checkGeneratedBatch(toCheck, parameterSetID.value, props.scope, props.batchCheckSignal)
+    } catch (reason) {
+        if (!pending.signal.aborted && !disposed) error.value = failureMessage(reason,
+            reason instanceof Error ? reason.message : ui('无法从原文恢复作业。', 'Could not recover the processes from this output.'))
+    } finally { if (!disposed) recovering.value = false }
 }
 async function generate() {
     if (!canGenerate.value || !context.value) return
@@ -543,7 +598,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
 </script>
 
 <template>
-    <el-dialog :model-value="true" :title="proposal ? ui('预览 Agent 编排', 'Review agent proposal') : ui('AI 生成作业编排', 'Generate operation processes')" width="min(1100px, 96vw)"
+    <el-dialog :model-value="true" :title="savedSource ? ui('从原文恢复编排', 'Recover processes from original output') : proposal ? ui('预览 Agent 编排', 'Review agent proposal') : ui('AI 生成作业编排', 'Generate operation processes')" width="min(1100px, 96vw)"
         top="5vh" append-to-body :close-on-click-modal="false" :show-close="!adopting" :close-on-press-escape="!adopting" @close="close">
         <div class="agent-workspace">
             <section class="agent-input" :aria-label="ui('生成设置', 'Generation settings')">
@@ -553,7 +608,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
                         <small>{{ ui(`${context.layout.nodes.length} 个节点 · ${context.layout.links.length} 条线路 · ${context.catalog.routes.length} 条进路`, `${context.layout.nodes.length} nodes · ${context.layout.links.length} links · ${context.catalog.routes.length} routes`) }}</small></div>
                 </div>
                 <p v-if="loading" class="agent-status" role="status">{{ ui('正在读取站场布置图和进路…', 'Loading station layout and routes…') }}</p>
-                <el-form label-position="top" :disabled="busy || loading">
+                <el-form v-if="!savedSource" label-position="top" :disabled="busy || loading">
                     <el-form-item v-if="context && !proposal" :label="ui('编排 Agent', 'Process agent')">
                         <el-select v-if="context.agents.length > 1" v-model="agentID" @change="resetProposal">
                             <el-option v-for="id in context.agents" :key="id" :value="id" :label="agentLabel(id)" />
@@ -582,7 +637,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
                 </el-form>
                 <el-alert v-if="error" :title="error" type="error" :closable="false" show-icon />
                 <el-button v-if="!loading && !proposal && (!context || staleContext)" :icon="Refresh" @click="loadContext('')">{{ ui('重新读取站场数据', 'Reload station data') }}</el-button>
-                <el-button v-else-if="!proposal" type="primary" :icon="MagicStick" :disabled="!canGenerate" :loading="generating" @click="generate">
+                <el-button v-else-if="!proposal && !savedSource" type="primary" :icon="MagicStick" :disabled="!canGenerate" :loading="generating" @click="generate">
                     {{ result ? ui('重新生成', 'Regenerate') : ui('生成编排', 'Generate process') }}
                 </el-button>
                 <section v-if="retryHistory.length || requestCount > 1" class="agent-retries" :aria-label="ui('本次生成的重试记录', 'Retries in this generation')">
@@ -624,7 +679,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
                 </details>
                 <p v-if="checkProgressLabel" class="agent-check-progress" role="status">{{ checkProgressLabel }}</p>
                 <el-tabs :model-value="activeTab" @update:model-value="switchReviewTab">
-                    <el-tab-pane v-for="tab in draftTabs" :key="tab.index" :name="draftTabName(tab.index)" :disabled="adopting"
+                    <el-tab-pane v-for="tab in draftTabs" :key="tab.index" :name="draftTabName(tab.index)" :disabled="adopting || recovering"
                         :label="draftTabLabel(tab)">
                         <template v-if="activeTab === draftTabName(tab.index) && result">
                             <p v-if="asGenerated && !result.batchCheck && !result.feasibility" class="agent-status">{{ ui('生成原稿 · 未检测', 'As generated · Unchecked') }}</p>
@@ -655,7 +710,12 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
                                 <ul class="agent-issues"><li v-for="item in result.assumptions" :key="item">{{ item }}</li></ul>
                             </section>
                             <ul v-if="result.diagnostics.length" class="agent-issues"><li v-for="message in result.diagnostics" :key="message">{{ message }}</li></ul>
-                            <details v-if="originalOutput != null" class="agent-detail agent-original" :open="!result.template">
+                            <div v-if="reviewDiagram && context" class="agent-diagram" tabindex="0" :aria-label="ui('可滚动的作业过程图', 'Scrollable process diagram')">
+                                <div inert><ProcessDiagram :model="reviewDiagram" :catalog="context.catalog" :zoom="0.78" /></div>
+                            </div>
+                            <el-button v-if="!generating && hasBatchOutput(result)" :disabled="!context || staleContext || busy" :loading="recovering"
+                                :icon="Refresh" @click="recoverOutput">{{ ui('从原文恢复编排', 'Recover processes from original output') }}</el-button>
+                            <details v-if="originalOutput != null" class="agent-detail agent-original" :open="!reviewDiagram">
                                 <summary>{{ ui('查看模型原始输出', 'View original model output') }}</summary>
                                 <pre tabindex="0">{{ originalOutput }}</pre>
                             </details>
@@ -668,10 +728,7 @@ onBeforeUnmount(() => { disposed = true; request?.abort(); generating.value = fa
                                     </li>
                                 </ul>
                             </details>
-                            <div v-if="result.template && context && !incompleteResponse" class="agent-diagram" tabindex="0" :aria-label="ui('可滚动的作业过程图', 'Scrollable process diagram')">
-                                <div inert><ProcessDiagram :model="result.template" :catalog="context.catalog" :zoom="0.78" /></div>
-                            </div>
-                            <details v-if="intentActivities.length || intentPrecedences.length" class="agent-detail" :open="!result.template">
+                            <details v-if="intentActivities.length || intentPrecedences.length" class="agent-detail" :open="!reviewDiagram">
                                 <summary>{{ ui('核对活动与原文', 'Review constraints against the description') }}</summary>
                                 <ul class="agent-evidence">
                                     <li v-for="(activity, index) in intentActivities" :key="index">

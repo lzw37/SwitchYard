@@ -18,16 +18,41 @@ public sealed class ProcessAgentBatchPreviewReader
     private ArrayBufferWriter<byte>? itemBytes;
     private int index;
     private bool jsonStarted, fenceHeader, inString, escaped, finished;
-    private bool processesProperty, seenArray;
+    private bool processesProperty, seenArray, afterItemObject;
     private int arrayDepth = -1;
 
-    public IReadOnlyList<(int Index, ProcessAgentBatchItem Item)> Append(string delta)
+    // On a batch syntax error, retry only if the streaming reader found surplus object closers
+    // between direct array members. Parsing the whole document again still enforces its envelope.
+    internal static JsonDocument ParseDocument(string json)
+    {
+        try { return JsonDocument.Parse(json); }
+        catch (JsonException)
+        {
+            List<int> extraClosers = [];
+            new ProcessAgentBatchPreviewReader().Append(json, extraClosers);
+            if (extraClosers.Count == 0) throw;
+            var corrected = new StringBuilder(json.Length - extraClosers.Count);
+            int start = 0;
+            foreach (int offset in extraClosers)
+            {
+                corrected.Append(json, start, offset - start);
+                start = offset + 1;
+            }
+            corrected.Append(json, start, json.Length - start);
+            return JsonDocument.Parse(corrected.ToString());
+        }
+    }
+
+    public IReadOnlyList<(int Index, ProcessAgentBatchItem Item)> Append(string delta) => Append(delta, null);
+
+    private IReadOnlyList<(int Index, ProcessAgentBatchItem Item)> Append(string delta, List<int>? extraClosers)
     {
         if (finished || delta.Length == 0) return [];
         List<(int, ProcessAgentBatchItem)>? result = null;
-        foreach (var c in delta)
+        for (int offset = 0; offset < delta.Length; offset++)
         {
             if (finished) break;
+            char c = delta[offset];
             if (!jsonStarted)
             {
                 if (fenceHeader)
@@ -44,6 +69,13 @@ public sealed class ProcessAgentBatchPreviewReader
                 jsonStarted = true;
             }
 
+            if (afterItemObject)
+            {
+                // The item's closing brace was already consumed by Utf8JsonReader. Its next
+                // non-whitespace token must be a comma or the end of this array.
+                if (c == '}') { extraClosers?.Add(offset); continue; }
+                if (!char.IsWhiteSpace(c)) afterItemObject = false;
+            }
             fragment.Append(c);
             if (inString)
             {
@@ -56,7 +88,7 @@ public sealed class ProcessAgentBatchPreviewReader
             {
                 // Every cut is on a complete structural token. An incomplete string spanning many
                 // deltas is scanned only once, regardless of its size or the model's chunk size.
-                try { ParseFragment(Encoding.UTF8.GetBytes(fragment.ToString()), ref result); }
+                try { ParseFragment(Encoding.UTF8.GetBytes(fragment.ToString()), extraClosers == null, ref result); }
                 catch (JsonException) { finished = true; } // The final response preserves the raw text on a decoding error.
                 fragment.Clear();
             }
@@ -64,7 +96,7 @@ public sealed class ProcessAgentBatchPreviewReader
         return result is null ? [] : result;
     }
 
-    private void ParseFragment(byte[] bytes, ref List<(int, ProcessAgentBatchItem)>? result)
+    private void ParseFragment(byte[] bytes, bool captureItems, ref List<(int, ProcessAgentBatchItem)>? result)
     {
         var reader = new Utf8JsonReader(bytes, isFinalBlock: false, state);
         int captureFrom = 0;
@@ -80,6 +112,8 @@ public sealed class ProcessAgentBatchPreviewReader
             if (depth == 1) processesProperty = token == JsonTokenType.PropertyName && reader.ValueTextEquals("processes"u8);
             if (arrayDepth >= 0 && depth == arrayDepth + 1)
             {
+                afterItemObject = token == JsonTokenType.EndObject;
+                if (!captureItems) continue;
                 if (token is JsonTokenType.StartObject or JsonTokenType.StartArray)
                 {
                     index++;

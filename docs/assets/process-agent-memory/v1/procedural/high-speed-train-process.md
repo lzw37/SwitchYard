@@ -2,7 +2,7 @@
 schema: switchyard.process-memory/v1
 id: proc.high-speed-train-process
 kind: procedural
-revision: 12
+revision: 13
 status: active
 scope: {level: global}
 appliesTo: {stationType: high-speed}
@@ -11,7 +11,7 @@ keywords: ["高铁", "高速铁路", "通过列车", "停站", "停留", "不停
 related: ["sem.high-speed-station-conventions", "sem.event-intervals"]
 sources:
   - "docs/assets/process-agent-memory/v1/semantic/high-speed-station-conventions.md"
-updated: '2026-11-26'
+updated: '2026-11-29'
 ---
 
 # 编排高铁站列车的接停发或通过作业
@@ -38,7 +38,7 @@ updated: '2026-11-26'
 2. 把“上行”“下行”对应到原文所修饰的接车或发车活动，依本站行别标识和拓扑筛选。若同时给出了接、发行别，分别匹配两项；仅给出折返进站行别时，出站从同一端办理，再依据本站可用发车进路判断。方向或段口对应关系缺少依据时，在草稿中说明尚未绑定的端点。
 3. 用户明确指定股道时按指定值匹配。省略时，逐条核对进路经过的实际股道，停留只保留阿拉伯数字到发线，通过只保留罗马数字正线。核对停留股道及接发衔接，把全部合规候选填入 `routeIDs`。没有真实候选时保留活动和时长，并在说明中写明原因。
 4. 停留时长采用用户明确要求；省略时按已判定的列车情形查[高铁站分类与默认值](../semantic/high-speed-station-conventions.md)。这些默认值限于停留作业。活动和次序的 `sourceText` 引用本次原文，默认值的依据单列为记忆引用。
-   接车和发车分别保留用户给定的时长界限，省略的界限从选定参数集的 `routeOperationSeconds` 取候选进路的已配置作业时间并换算为分钟。若都缺少作业时间，未指定的界限留空，在草稿中说明缺项。实测参数保持本站记录的值。
+   接车和发车分别保留用户给定的时长界限，省略的界限从选定参数集的 `routeOperationSeconds` 取候选进路的已配置作业时间并换算为分钟。仍缺的界限按相同列车情形和活动的记忆样例补齐，在说明中标注来源。无匹配样例时留空。
 5. 模型一次提交编排。程序按生成顺序展示每份作业的活动、进路、时长和次序。
 
 ## 编排示例

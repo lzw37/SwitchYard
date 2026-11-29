@@ -11,20 +11,20 @@
 
     <g v-for="edge in graphEdges" :key="edge.item.id" class="process-edge" :class="{ selected: isSelected('precedence', edge.item.id) }" role="button" :tabindex="connecting ? -1 : 0" :aria-disabled="connecting" :aria-label="`${ui('编辑次序', 'Edit precedence')} ${eventName(edge.item.leadingEvent)} → ${eventName(edge.item.followingEvent)}`" @click.stop="emit('selectObject', 'precedence', edge.item.id)" @keydown.enter="emit('selectObject', 'precedence', edge.item.id)">
         <path :d="edge.path" class="process-edge-hit" />
-        <path :d="edge.path" class="process-edge-line" :stroke-dasharray="edge.item.isExact ? undefined : '7 5'" :marker-end="`url(#${canvasID}-arrow${isSelected('precedence', edge.item.id) ? '-selected' : ''})`" />
+        <path :d="edge.path" class="process-edge-line" :stroke-dasharray="intentPreview && edge.item.isExact == null ? '2 4' : edge.item.isExact ? undefined : '7 5'" :marker-end="`url(#${canvasID}-arrow${isSelected('precedence', edge.item.id) ? '-selected' : ''})`" />
         <rect :x="edge.labelX - 38" :y="edge.labelY - 11" width="76" height="22" rx="11" class="process-edge-label-bg" />
-        <text :x="edge.labelX" :y="edge.labelY + 4" text-anchor="middle" class="process-edge-label">{{ edge.item.isExact ? '=' : '≥' }} {{ edge.item.interval }} {{ ui('分钟', 'min') }}</text>
+        <text :x="edge.labelX" :y="edge.labelY + 4" text-anchor="middle" class="process-edge-label">{{ edgeLabel(edge.item) }}</text>
     </g>
 
-    <g v-for="activity in model.activities" :key="activity.id" class="process-activity" :class="{ selected: isSelected('activity', activity.id) }" :transform="`translate(${activity.x}, ${activity.y})`" role="button" :tabindex="connecting ? -1 : 0" :aria-disabled="connecting" :aria-label="`${ui('编辑活动', 'Edit activity')}: ${activity.name}`" @pointerdown="emit('startDrag', $event, activity)" @click.stop="emit('selectObject', 'activity', activity.id)" @keydown.enter="emit('selectObject', 'activity', activity.id)">
+    <g v-for="(activity, index) in model.activities" :key="activity.id" class="process-activity" :class="{ selected: isSelected('activity', activity.id) }" :transform="`translate(${activity.x}, ${activity.y})`" role="button" :tabindex="connecting ? -1 : 0" :aria-disabled="connecting" :aria-label="`${ui('编辑活动', 'Edit activity')}: ${activity.name}`" @pointerdown="startActivityDrag($event, index)" @click.stop="emit('selectObject', 'activity', activity.id)" @keydown.enter="emit('selectObject', 'activity', activity.id)">
         <rect x="0" y="0" :width="CARD_WIDTH" :height="activityHeight(activity)" rx="14" class="process-card-shadow" />
-        <rect x="0" y="0" :width="CARD_WIDTH" :height="activityHeight(activity)" rx="14" :fill="typeColors[activity.type].fill" :stroke="isSelected('activity', activity.id) ? '#3265db' : typeColors[activity.type].border" :stroke-width="isSelected('activity', activity.id) ? 2.5 : 1.3" />
-        <rect x="15" y="15" width="5" height="17" rx="2.5" :fill="typeColors[activity.type].ink" />
-        <text x="29" y="28" class="process-card-type" :fill="typeColors[activity.type].ink">{{ activityLabel(activity.type) }}</text>
-        <text x="15" y="51" class="process-card-name">{{ shortText(activity.name, 12) }}</text>
-        <text x="15" y="71" class="process-card-duration">{{ activity.minDuration }}–{{ activity.maxDuration }} {{ ui('分钟', 'min') }}</text>
+        <rect x="0" y="0" :width="CARD_WIDTH" :height="activityHeight(activity)" rx="14" :fill="activityColors(activity.type).fill" :stroke="isSelected('activity', activity.id) ? '#3265db' : activityColors(activity.type).border" :stroke-width="isSelected('activity', activity.id) ? 2.5 : 1.3" />
+        <rect x="15" y="15" width="5" height="17" rx="2.5" :fill="activityColors(activity.type).ink" />
+        <text x="29" y="28" class="process-card-type" :fill="activityColors(activity.type).ink">{{ activityLabel(activity.type) }}</text>
+        <text x="15" y="51" class="process-card-name">{{ shortText(activity.name || ui('名称未提供', 'Name not provided'), 12) }}</text>
+        <text x="15" y="71" class="process-card-duration">{{ durationLabel(activity) }}</text>
         <text class="process-card-candidates"><tspan v-for="(line, index) in activityCardLabels.get(activity.id)?.lines" :key="index" x="15" :y="91 + index * CANDIDATE_LINE_HEIGHT">{{ line }}</tspan></text>
-        <title>{{ activity.name }} · {{ activityLabel(activity.type) }} · {{ activity.minDuration }}–{{ activity.maxDuration }} {{ ui('分钟', 'min') }} · {{ activityCardLabels.get(activity.id)?.text }}</title>
+        <title>{{ activity.name }} · {{ activityLabel(activity.type) }} · {{ durationLabel(activity) }} · {{ activityCardLabels.get(activity.id)?.text }}</title>
     </g>
 
     <path v-if="precedencePreview" :d="precedencePreview.path" class="process-precedence-preview" :marker-end="`url(#${canvasID}-arrow-selected)`" :aria-label="ui('次序虚线预览', 'Precedence preview')" />
@@ -48,14 +48,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { activityLabels, deriveEventNodeLists, makeID, type ActivityType, type PrecedenceEndpoint, type ProcessActivity, type ProcessCatalog, type ProcessTemplate } from '../operationProcess'
+import { activityLabels, deriveEventNodeLists, makeID, type ActivityType, type PrecedenceEndpoint, type ProcessActivity, type ProcessCatalog, type ProcessPrecedence } from '../operationProcess'
+import type { ProcessDiagramModel, ProcessIntentActivity, ProcessIntentDiagram } from '../processAgentDiagram'
 import { CARD_WIDTH, CANDIDATE_LINE_HEIGHT, createProcessDiagram, processTypeColors as typeColors, type ProcessEventSide, type ProcessObjectKind, type ProcessSelection } from './processDiagram'
 import { cloneSvgWithStyles, serializeReportSvg, stripReportInteractionMetadata } from '../report/svgSnapshot'
 import { reportAnchorName, reportObjectName } from '../report/reportNames'
 import type { ReportFigure } from '../report/wordReport'
 
 const props = withDefaults(defineProps<{
-    model: ProcessTemplate
+    model: ProcessDiagramModel
     catalog: ProcessCatalog
     zoom?: number
     canvasID?: string
@@ -91,8 +92,27 @@ const graphEdges = computed(() => diagram.value.graphEdges)
 const precedencePreview = computed(() => props.connecting ? diagram.value.precedencePreview(props.precedenceSource, props.precedenceTarget) : null)
 const eventNodeLists = computed(() => deriveEventNodeLists(props.model, props.catalog))
 function ui(zh: string, en: string) { return locale.value.startsWith('en') ? en : zh }
-function activityLabel(type: ActivityType) { return ui(activityLabels[type], type === 'Locomotive' ? 'Locomotive' : type) }
-function activityHeight(activity: ProcessActivity) { return diagram.value.activityHeight(activity) }
+const intentPreview = computed(() => 'kind' in props.model)
+const neutralColors = { fill: '#f5f6f8', border: '#c7cdd5', ink: '#657383' }
+function knownType(type: string | null | undefined): type is ActivityType { return !!type && Object.prototype.hasOwnProperty.call(typeColors, type) }
+function activityColors(type: string | null | undefined) { return knownType(type) ? typeColors[type] : neutralColors }
+function activityLabel(type: string | null | undefined) {
+    return knownType(type) ? ui(activityLabels[type], type) : type || ui('类型未提供', 'Type not provided')
+}
+function durationLabel(item: ProcessIntentActivity) {
+    const missing = ui('未提供', 'Not provided')
+    if (item.minDuration == null && item.maxDuration == null) return ui('时长未提供', 'Duration not provided')
+    return `${item.minDuration ?? missing}–${item.maxDuration ?? missing} ${ui('分钟', 'min')}`
+}
+function edgeLabel(link: ProcessPrecedence | ProcessIntentDiagram['precedences'][number]) {
+    const relation = link.isExact == null && intentPreview.value ? '?' : link.isExact ? '=' : '≥'
+    return `${relation} ${link.interval ?? '?'} ${ui('分钟', 'min')}`
+}
+function startActivityDrag(event: PointerEvent, index: number) {
+    const activity = 'kind' in props.model ? undefined : props.model.activities[index]
+    if (activity) emit('startDrag', event, activity)
+}
+function activityHeight(activity: ProcessIntentActivity) { return diagram.value.activityHeight(activity) }
 function shortText(text: string, length: number) { return text.length > length ? `${text.slice(0, length)}…` : text }
 function eventName(id: string | null) { return props.model.events.find(item => item.id === id)?.name || ui('未选择事件', 'No event selected') }
 function anchorName(id: string | null) { return props.model.anchors.find(item => item.id === id)?.name || ui('未选择锚', 'No anchor selected') }

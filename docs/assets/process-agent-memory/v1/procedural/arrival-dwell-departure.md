@@ -2,11 +2,11 @@
 schema: switchyard.process-memory/v1
 id: proc.arrival-dwell-departure
 kind: procedural
-revision: 10
+revision: 12
 status: active
 scope: {level: global}
-summary: 按站外区间辨认车站端别，按停车股道判读道岔接入侧，接停发的两条直接衔接采用严格等于。
-keywords: ["接车", "接入", "停留", "发车", "接停发", "股道", "停留锚", "左端", "右端", "左咽喉", "右咽喉", "道岔", "停车段", "停车位置"]
+summary: 按停车段辨认端别，旅客列车停留须核对股道邻靠站台，接停发直接衔接采用严格等于。
+keywords: ["接车", "接入", "停留", "发车", "接停发", "股道", "停留锚", "左端", "右端", "左咽喉", "右咽喉", "道岔", "停车段", "停车位置", "旅客", "客车", "客运列车", "站台", "乘降"]
 related: ["sem.event-intervals"]
 sources:
   - "docs/assets/process-agent-memory/v1/sources/high-speed-station-conventions-2026-11-26.md"
@@ -14,12 +14,12 @@ sources:
   - "SwitchYard.WebApi/SwitchYard.Service/Services/OperationProcessDwellingAnchors.cs"
   - "docs/zh-CN/10-api-data-reference.md"
   - "tools/ProcessAgentChecks/Program.cs"
-updated: '2026-11-28'
+updated: '2026-11-29'
 ---
 
 # 编排一列车的接车、停留和发车
 
-适用于用户明确描述进站、站内停留和随后发车的过程。若描述为“不停车通过”，应匹配当前方案的 `Through` 进路。
+任何站型，旅客列车停留或停站时，只选邻靠站台的股道。按停留进路定位停车段，对照 layout.platforms 矩形和股道节点坐标：停车段紧邻站台边、沿边有重叠，中间没有其他股道。岛式站台两侧分别判定。结合股道、方向和接发进路筛选。仅凭股道编号无法认定邻靠；无可确认的候选时保留停留活动，routeIDs 留空并说明原因。货车、单机停留不要求邻台；不停站通过匹配 Through 进路。
 
 ## 判读图上的端别
 
@@ -29,15 +29,15 @@ updated: '2026-11-28'
 
 ## 操作步骤
 
-1. 读取当前实例和站场方案的 `AgentContext`，保留 `contextVersion` 及参数集 ID。按原文标出方向、股道、时长、衔接方式；每项活动和次序各自保留一段实际原文作为 `sourceText`。
-2. 建立三个本地活动键 `arrive`、`dwell`、`depart`，类型依次为 `Arrival`、`Dwelling`、`Departure`。填写相对分钟。普通停留默认 2–30 分钟，有适用的折返或出入段记忆时取该情形的范围。“至少停 8 分钟”采用 8–30 分钟。“至少停 35 分钟”采用 35–35 分钟。接发时长取用户明确给出的界限，缺省的界限从候选进路已有作业时间换算。若都缺少作业时间，保留明确界限，其余留空并说明缺项。
-3. 根据 `catalog.routes` 的类型、方向和 `layout` 中的拓扑匹配各个活动的 `routeIDs`。同名股道分属不同站场区域时，保留与本次方向、股道、相邻活动都相容的实际候选。用户允许多条进路时保留候选集合。停留填写停留进路 ID；股道的物理线路 ID 仅用于定位。
+1. 读取本站 AgentContext，保留 contextVersion 和参数集 ID。提取方向、股道、时长和衔接方式，各活动和次序的 sourceText 填实际原文。
+2. 建立 `arrive`、`dwell`、`depart` 三个活动，类型为 `Arrival`、`Dwelling`、`Departure`。普通旅客停站默认 2–30 分钟，其他情形查相应类别的记忆。“至少停 8 分钟”取 8–30，“至少停 35 分钟”取 35–35。保留给定界限，接发先用本批进路时间换算分钟。仍缺的界限按记忆中同类作业、同阶段的样例补齐，注明来源；没有适用依据时留空。
+3. 按 catalog.routes 的类型、方向和 layout 拓扑匹配 routeIDs。同名股道按场区、方向及相邻活动区分，允许多选时保留相容候选。停留填进路 ID，物理线路 ID 用于定位。
 4. 将 `arrive.end → dwell.start` 和 `dwell.end → depart.start` 均设为“严格等于”（`isExact = true`），间隔默认 0 分钟。模型一次提交编排，程序按生成结果展示。
 
 ## 套用示例
 
 > 从左端接入Ⅰ道，接车用 4 至 6 分钟。停留 8 至 12 分钟，停留结束 2 分钟后由右端发车，发车用 3 至 5 分钟。
 
-三个活动时长依次为 4–6、8–12、3–5 分钟。接车结束即开始停留，间隔严格等于 0 分钟。发车开始时刻比停留结束晚 2 分钟，间隔严格等于 2 分钟。核对本站从左咽喉接入Ⅰ道、从Ⅰ道经右咽喉发出的进路。
+时长依次为 4–6、8–12、3–5 分钟，接停和停发的间隔分别严格等于 0 和 2 分钟。匹配左接Ⅰ道、Ⅰ道右发的进路。
 
 事件字段的判读见[事件间隔的语义](../semantic/event-intervals.md)。

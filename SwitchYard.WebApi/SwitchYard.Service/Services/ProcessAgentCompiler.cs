@@ -28,7 +28,7 @@ public static partial class ProcessAgentCompiler
             return result;
         }
         var template = NewTemplate(intent, scope);
-        var eventIDs = new Dictionary<string, string>(StringComparer.Ordinal);
+        var eventIDs = new Dictionary<string, string?>(StringComparer.Ordinal);
         for (var i = 0; i < intent.Activities.Count; i++)
         {
             var activity = intent.Activities[i];
@@ -68,8 +68,8 @@ public static partial class ProcessAgentCompiler
             var label = $"第 {i + 1} 条次序";
             if (string.IsNullOrWhiteSpace(link.SourceText))
                 result.Diagnostics.Add($"{label}缺少对应的原文片段。");
-            if (!eventIDs.TryGetValue(link.LeadingEvent ?? "", out var from) ||
-                !eventIDs.TryGetValue(link.FollowingEvent ?? "", out var to))
+            if (eventIDs.GetValueOrDefault(link.LeadingEvent ?? "") is not string from ||
+                eventIDs.GetValueOrDefault(link.FollowingEvent ?? "") is not string to)
             {
                 result.Diagnostics.Add($"{label}引用了未知事件“{link.LeadingEvent} → {link.FollowingEvent}”，请使用已有活动的 key.start 或 key.end。");
                 continue;
@@ -89,7 +89,8 @@ public static partial class ProcessAgentCompiler
         }
         if (result.Questions.Count > 0) return result;
 
-        OperationProcessDwellingAnchors.Refresh(template);
+        if (BindDwellingAnchors(template, intent.EventAnchorBindings, eventIDs) is string anchorError)
+            result.Diagnostics.Add(anchorError);
         result.Diagnostics.AddRange(OperationProcessValidator.Validate(template, catalog));
         if (result.Diagnostics.Count > 0) return result;
         ArrangeActivities(template, catalog);
@@ -126,9 +127,46 @@ public static partial class ProcessAgentCompiler
             template.Precedences.Add(new() { Id = $"precedence-{template.Precedences.Count + 1}", LeadingEvent = from,
                 FollowingEvent = to, Interval = gap, IsExact = exact });
         }
-        OperationProcessDwellingAnchors.Refresh(template);
+        if (BindDwellingAnchors(template, intent.EventAnchorBindings, targets) != null) return null;
         ArrangeActivities(template, catalog);
         return template;
+    }
+
+    private static string? BindDwellingAnchors(OperationProcessTemplate template, List<ProcessAgentEventAnchorBinding>? bindings,
+        IReadOnlyDictionary<string, string?> eventIDs)
+    {
+        OperationProcessDwellingAnchors.Refresh(template);
+        if (bindings is not { Count: > 0 }) return null;
+
+        var activities = template.Activities.ToDictionary(activity => activity.Id);
+        var events = template.Events.ToDictionary(ev => ev.Id);
+        var dwellingAnchors = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var anchor in template.Anchors)
+        {
+            var dwelling = activities[anchor.DwellingActivityID!];
+            dwellingAnchors[dwelling.StartEvent] = anchor.Id;
+            dwellingAnchors[dwelling.EndEvent] = anchor.Id;
+        }
+        foreach (var binding in bindings)
+        {
+            if (binding?.Event is not { Length: > 0 } reference || eventIDs.GetValueOrDefault(reference) is not string eventID)
+                return $"共锚引用了未知或不唯一的事件“{binding?.Event}”。";
+            if (string.IsNullOrEmpty(binding.DwellingKey) || eventIDs.GetValueOrDefault(binding.DwellingKey + ".start") is not string start ||
+                !dwellingAnchors.TryGetValue(start, out var anchorID))
+                return $"事件“{reference}”引用的“{binding.DwellingKey}”必须是本作业中唯一的停留活动。";
+            if (dwellingAnchors.TryGetValue(eventID, out var owned))
+            {
+                if (owned != anchorID) return $"停留事件“{reference}”须使用自身活动的锚。";
+                continue;
+            }
+            var target = events[eventID];
+            if (target.AnchorList.Any(id => id != anchorID && !target.AutomaticAnchorIDs.Contains(id)))
+                return $"事件“{reference}”绑定了多个不同的停留活动。";
+            // An explicit spatial binding is an editor-managed choice and survives recomputing temporal adjacency.
+            target.AnchorList = [anchorID];
+            target.AutomaticAnchorIDs.Clear();
+        }
+        return null;
     }
 
     private static OperationProcessTemplate NewTemplate(ProcessAgentIntent intent, ProcessScope scope)

@@ -52,8 +52,12 @@
                         <span v-else><b>2 / 2</b> {{ eventName(precedenceSource.eventID) }} · {{ ui('选择后序活动的开始事件。', 'Select the start event of the following activity.') }}</span>
                         <ActionButton variant="text" @click="cancelPrecedence" :icon="Close" :label="ui('取消（Esc）', 'Cancel (Esc)')" />
                     </div>
+                    <p v-if="savedIntentDiagram" class="process-original-caption">{{ ui('模型原稿的作业关系（只读）', 'Activity relationships from the original model output (read-only)') }}</p>
                     <div class="process-canvas-scroll" :class="{ 'process-is-busy': busy, 'process-is-connecting': connecting }">
-                        <ProcessDiagram ref="canvasRef" :model="current" :catalog="catalog" :canvas-id="canvasID" :zoom="zoom"
+                        <div v-if="savedIntentDiagram" inert>
+                            <ProcessDiagram :model="savedIntentDiagram" :catalog="catalog" :canvas-id="canvasID" :zoom="zoom" />
+                        </div>
+                        <ProcessDiagram v-else ref="canvasRef" :model="current" :catalog="catalog" :canvas-id="canvasID" :zoom="zoom"
                             :selection="selection" :busy="busy" :connecting="connecting" :precedence-source="precedenceSource" :precedence-target="precedenceTarget" :candidate-activities="candidateActivities"
                             @select-object="selectObject" @start-drag="startDrag" @move-activity="moveActivity" @end-drag="endDrag"
                             @activate-event="activateEvent" @preview-precedence="previewPrecedence" @clear-precedence-preview="clearPrecedencePreview" />
@@ -152,10 +156,12 @@
                                 <template v-else>
                                     <el-form-item :label="ui('模板名称', 'Template name')"><el-input v-model="current.name" maxlength="100" /></el-form-item>
                                     <el-form-item :label="ui('模板说明', 'Description')"><el-input v-model="current.description" type="textarea" :rows="4" maxlength="1000" show-word-limit :placeholder="ui('描述此模板适用的车站作业场景', 'Describe the station operations covered by this template')" /></el-form-item>
-                                    <details v-if="generatedOutput != null" class="generated-output" :open="current.activities.length === 0">
+                                    <details v-if="generatedOutput != null" class="generated-output" :open="current.activities.length === 0 && !savedIntentDiagram">
                                         <summary>{{ ui('模型原始输出', 'Original model output') }}</summary>
                                         <pre tabindex="0">{{ generatedOutput }}</pre>
                                     </details>
+                                    <ActionButton v-if="!preview && hasBatchOutput(current.generatedDraft)" :icon="Refresh" :disabled="editingLocked"
+                                        :label="ui('从原文恢复编排', 'Recover processes from original output')" @click="openSavedBatchOutput" />
                                     <template v-if="!preview">
                                         <el-form-item :label="ui('允许 AI 参考此模板', 'Allow agents to reference this template')">
                                             <el-switch :model-value="current.agentReference === true" :aria-label="ui('允许 AI 参考此模板', 'Allow agents to reference this template')"
@@ -190,7 +196,7 @@
         </template>
         <div v-else-if="!loading" class="process-empty"><h3>{{ hasScope ? ui('从一个作业模板开始', 'Create an operation template') : ui('请先选择车站方案', 'Select a station scheme') }}</h3><div v-if="hasScope"><ActionButton variant="icon-text" type="primary" :icon="DocumentCopy" :disabled="busy" @click="loadExample" :label="ui('查看测试案例', 'View example')" /><ActionButton variant="icon-text" :icon="Plus" :disabled="busy" @click="newTemplate" :label="ui('创建空白模板', 'Create blank template')" /></div></div>
         <ProcessAgentDialog v-if="agentVisible && !preview && active" :key="scopeKey" :scope="scope" :proposal="agentProposal"
-            :pending-batch="pendingAgentBatch" :batch-check-signal="agentCheckController.signal"
+            :pending-batch="pendingAgentBatch" :saved-source="savedAgentSource" :batch-check-signal="agentCheckController.signal"
             @batch="rememberAgentBatch" @close="agentVisible = false" @saved="openSavedAgentDrafts" />
         <el-dialog v-model="feasibilityVisible" :title="ui('作业模板合法性检测', 'Template feasibility')" width="900px" style="max-width: calc(100vw - 32px)" append-to-body destroy-on-close>
             <p class="process-field-help">{{ ui('检测当前草稿在所选参数集通用车种参数下是否存在可行编排，包含进路、锚、事件时间和资源互斥。检测范围为单个模板，不包含其他列车；活动持续时间上下限均需满足。', 'Checks the current draft using generic train-type parameters: routes, anchors, event times and resource conflicts. Covers one template, excluding other trains, and enforces both duration bounds.') }}</p>
@@ -236,7 +242,8 @@ import PaneDivider from '@/components/ui/PaneDivider.vue'
 import ProcessDiagram from './ProcessDiagram.vue'
 import ProcessAgentDialog from './ProcessAgentDialog.vue'
 import ProcessFeasibilityReport from './ProcessFeasibilityReport.vue'
-import { type ProcessAgentContext, type ProcessAgentIntent, type ProcessAgentProposal, type ProcessAgentReviewBatch } from '../processAgent'
+import { hasBatchOutput, savedBatchSource, type SavedBatchSource, type ProcessAgentContext, type ProcessAgentIntent, type ProcessAgentProposal, type ProcessAgentReviewBatch } from '../processAgent'
+import { projectGeneratedDiagram } from '../processAgentDiagram'
 import { processTypeColors as typeColors } from './processDiagram'
 import { inferPrecedenceIsExact, propagatePrecedenceAnchors, isActivityRouteFeasible } from '../operationProcessInference'
 import { useI18n } from 'vue-i18n'
@@ -327,6 +334,7 @@ const busy = computed(() => loading.value || saving.value)
 const agentVisible = ref(false)
 const agentProposal = shallowRef<ProcessAgentProposal | null>(null)
 const pendingAgentBatch = shallowRef<ProcessAgentReviewBatch | null>(null)
+const savedAgentSource = shallowRef<SavedBatchSource | null>(null)
 const agentCheckController = shallowRef(new AbortController())
 const feasibilityVisible = ref(false)
 const feasibilityParameterSets = ref<CalculationParameterSet[]>([])
@@ -369,6 +377,11 @@ const canvasID = makeID('process-canvas')
 const objectTabs = computed<{ kind: ObjectKind; label: string }[]>(() => [{ kind: 'activity', label: ui('活动', 'Activity') }, { kind: 'event', label: ui('事件', 'Event') }, { kind: 'precedence', label: ui('次序', 'Precedence') }, { kind: 'anchor', label: ui('锚', 'Anchor') }])
 const clone = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T
 const dirty = computed(() => !!current.value && saved.value.get(current.value.id) !== JSON.stringify(current.value))
+const savedIntentDiagram = computed(() => {
+    const model = current.value
+    if (!model?.generatedDraft || model.activities.length || model.events.length || model.precedences.length || model.anchors.length) return null
+    return projectGeneratedDiagram(model.generatedDraft, model, catalog.value)
+})
 const generatedOutput = computed(() => current.value?.generatedDraft?.rawOutput ??
     (current.value?.generatedDraft?.intent ? JSON.stringify(current.value.generatedDraft.intent, null, 2) : null))
 const viewingSavedGeneration = computed(() => !!current.value?.generatedDraft && !dirty.value)
@@ -567,8 +580,14 @@ function previewAgentIntent(intent: ProcessAgentIntent, context: ProcessAgentCon
     return true
 }
 
+function openSavedBatchOutput() {
+    if (!current.value || editingLocked.value || !props.active || props.preview) return
+    savedAgentSource.value = savedBatchSource(current.value, templates.value)
+    if (savedAgentSource.value) agentVisible.value = true
+}
+
 function rememberAgentBatch(batch: ProcessAgentReviewBatch | null) {
-    if (!agentVisible.value || agentProposal.value || !props.active) return
+    if (!agentVisible.value || agentProposal.value || savedAgentSource.value || !props.active) return
     if (batch && (batch.instanceID !== scope.value.instanceID || batch.stationSchemeID !== scope.value.stationSchemeID)) return
     pendingAgentBatch.value = batch
 }
@@ -587,7 +606,7 @@ function openSavedAgentDrafts(items: ProcessTemplate[], selectedIndex: number, s
         saved.value.set(item.id, JSON.stringify(item))
     }
     catalog.value = station.catalog
-    pendingAgentBatch.value = null
+    if (!savedAgentSource.value) pendingAgentBatch.value = null
     agentVisible.value = false
     selectTemplate((items[selectedIndex] ?? items[0]!).id)
     ElMessage.success(ui(`已保存 ${items.length} 份作业过程模板。`, `Saved ${items.length} operation process templates.`))
@@ -868,7 +887,9 @@ function protectDrafts(event: BeforeUnloadEvent) {
 }
 window.addEventListener('beforeunload', protectDrafts)
 window.addEventListener('keydown', handleConnectionEscape)
-watch(agentVisible, visible => { if (!visible) agentProposal.value = null }, { flush: 'sync' })
+watch(agentVisible, visible => {
+    if (!visible) { agentProposal.value = null; savedAgentSource.value = null }
+}, { flush: 'sync' })
 watch(scopeKey, () => {
     agentCheckController.value.abort()
     agentCheckController.value = new AbortController()
@@ -936,6 +957,7 @@ onBeforeUnmount(() => { requestEpoch++; agentCheckController.value.abort(); clos
 .process-zoom { display: flex; align-items: center; color: #8a97a8; font-size: 11px; }
 .process-zoom > span:not(.action-button-anchor) { width: 38px; text-align: center; }
 .process-canvas-scroll { flex: 1; min-height: 0; overflow: auto; background: #fbfcfe; }
+.process-original-caption { margin: 0; padding: 6px 12px; color: var(--el-text-color-regular); font-size: 13px; }
 .process-route-anchors :deep(.el-collapse-item__header) { height: auto; min-height: 38px; line-height: 1.5; padding: 8px 0; text-align: left; }
 .process-legend { border-top: 1px solid #e8edf5; display: flex; align-items: center; flex-wrap: wrap; gap: 16px; padding: 10px 16px; font-size: 11px; color: #8d98a9; }
 .process-legend span { display: flex; gap: 5px; align-items: center; }
