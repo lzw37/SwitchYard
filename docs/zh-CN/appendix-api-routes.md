@@ -2,7 +2,7 @@
 
 [文档目录](README.md) · [English](../en/appendix-api-routes.md) · [接口与数据说明](10-api-data-reference.md)
 
-下表收录主服务控制器的 164 个 HTTP 操作，已于 2026-10-30 清理移除的接口。方法和路径按实际路由展开，`{...}` 为路径参数，查询参数和请求正文见操作链接对应的方法签名与 DTO。相同路径可能对应不同方法。此清单不包含 SignalR 自动协商、Swagger 或静态文件端点。
+下表收录主服务控制器的 HTTP 操作，含 2026-11-25 新增的作业编排 Agent 接口。方法和路径按实际路由展开，`{...}` 为路径参数，查询参数和请求正文见操作链接对应的方法签名与 DTO。相同路径可能对应不同方法。此清单不包含 SignalR 自动协商、Swagger 或静态文件端点。
 
 这些操作并非都可匿名使用，也不是可直接自动执行的测试列表。认证、范围、revision、错误处理和示例见接口与数据说明。
 
@@ -150,6 +150,11 @@
 | GET | `/OperationProcess/GetTemplates` | [GetTemplates](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L24) |
 | GET | `/OperationProcess/GetTemplate` | [GetTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L34) |
 | GET | `/OperationProcess/GetCatalog` | [GetCatalog](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L38) |
+| GET | `/OperationProcess/AgentContext` | [AgentContext](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/PreviewAgentDraft` | [PreviewAgentDraft](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/CompileAgentDraft` | [CompileAgentDraft](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/SaveGeneratedDrafts` | [SaveGeneratedDrafts](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
+| POST | `/OperationProcess/GenerateDraft` | [GenerateDraft](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.Agent.cs) |
 | POST | `/OperationProcess/CreateTemplate` | [CreateTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L41) |
 | PUT | `/OperationProcess/UpdateTemplate` | [UpdateTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L70) |
 | DELETE | `/OperationProcess/DeleteTemplate` | [DeleteTemplate](../../SwitchYard.WebApi/SwitchYard.Service/Controllers/OperationProcessController.cs#L82) |

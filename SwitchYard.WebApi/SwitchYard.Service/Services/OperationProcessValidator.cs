@@ -79,10 +79,20 @@ public static class OperationProcessValidator
         }
     }
 
-    public static List<string> Validate(OperationProcessTemplate template, ProcessCatalog catalog)
+    public static List<string> Validate(OperationProcessTemplate template, ProcessCatalog catalog) =>
+        Validate(template, catalog, out _);
+
+    internal static List<string> Validate(OperationProcessTemplate template, ProcessCatalog catalog, out bool onlyCatalogErrors)
     {
+        onlyCatalogErrors = false;
         var errors = ValidateForStorage(template);
         if (errors.Count > 0) return errors;
+        var catalogErrorCount = 0;
+        void CatalogError(string message)
+        {
+            catalogErrorCount++;
+            errors.Add(message);
+        }
         ValidateName(template.Name, "模板", errors);
         OperationProcessEventNodes.Refresh(template, catalog);
         var activities = Index(template.Activities, x => x.Id, "活动", errors);
@@ -95,10 +105,10 @@ public static class OperationProcessValidator
 
         foreach (var anchor in template.Anchors)
         {
-            ValidateCandidates(anchor.RouteIDs, null, routes, $"锚 {anchor.Id} 的停留进路", errors);
+            ValidateCandidates(anchor.RouteIDs, null, routes, $"锚 {anchor.Id} 的停留进路", CatalogError);
             if (anchor.RouteIDs is { Count: 0 }) errors.Add($"锚 {anchor.Id} 必须至少引用一条停留进路。");
             if (anchor.RouteIDs is not null && anchor.RouteIDs.Any(id => Has(routes, id) && routes[id].Type != "Dwelling"))
-                errors.Add($"锚 {anchor.Id} 必须引用当前站场方案的停留进路。");
+                CatalogError($"锚 {anchor.Id} 必须引用当前站场方案的停留进路。");
             ValidateName(anchor.Name, $"锚 {anchor.Id}", errors);
         }
         foreach (var ev in template.Events)
@@ -106,7 +116,7 @@ public static class OperationProcessValidator
             ValidateName(ev.Name, $"事件 {ev.Id}", errors);
             if (ev.Time is double time && !NonNegative(time)) errors.Add($"事件 {ev.Id} 时刻必须是非负有限分钟数或 null。");
             if (ev.NodeID is not null && !nodes.Contains(ev.NodeID)) errors.Add($"事件 {ev.Id} 的节点 {ev.NodeID} 不属于当前站场方案。");
-            ValidateCandidates(ev.AnchorList, ev.SelectedAnchor, anchors, $"事件 {ev.Id} 的锚", errors);
+            ValidateCandidates(ev.AnchorList, ev.SelectedAnchor, anchors, $"事件 {ev.Id} 的锚", errors.Add);
             if (ev.NodeList.Count > 0 && ev.AnchorList is not null)
                 foreach (var anchorID in ev.AnchorList.Where(id => Has(anchors, id)))
                 {
@@ -118,17 +128,17 @@ public static class OperationProcessValidator
         foreach (var activity in template.Activities)
         {
             ValidateName(activity.Name, $"活动 {activity.Id}", errors);
-            if (!Types.Contains(activity.Type ?? "")) errors.Add($"活动 {activity.Id} 类型无效。");
+            if (!Types.Contains(activity.Type ?? "")) CatalogError($"活动 {activity.Id} 类型无效。");
             if (!NonNegative(activity.MinDuration) || !NonNegative(activity.MaxDuration) || activity.MinDuration > activity.MaxDuration)
                 errors.Add($"活动 {activity.Id} 持续时间必须满足 0 ≤ 最小值 ≤ 最大值。");
             if (!double.IsFinite(activity.X) || !double.IsFinite(activity.Y)) errors.Add($"活动 {activity.Id} 图形坐标必须是有限数值。");
             if (!Has(events, activity.StartEvent) || !Has(events, activity.EndEvent)) errors.Add($"活动 {activity.Id} 的开始或结束事件不存在。");
             if (activity.StartEvent == activity.EndEvent) errors.Add($"活动 {activity.Id} 的开始和结束事件不能相同。");
-            ValidateCandidates(activity.RouteList, activity.SelectedRoute, routes, $"活动 {activity.Id} 的进路", errors);
+            ValidateCandidates(activity.RouteList, activity.SelectedRoute, routes, $"活动 {activity.Id} 的进路", CatalogError);
             if (activity.RouteList is { Count: 0 }) errors.Add($"活动 {activity.Id} 必须配置备选进路。");
             if (activity.RouteList is not null)
                 foreach (var routeID in activity.RouteList.Where(id => Has(routes, id)))
-                    if (routes[routeID].Type != activity.Type) errors.Add($"活动 {activity.Id} 与进路 {routeID} 类型不一致。");
+                    if (routes[routeID].Type != activity.Type) CatalogError($"活动 {activity.Id} 与进路 {routeID} 类型不一致。");
             if (Has(events, activity.StartEvent) && Has(events, activity.EndEvent) &&
                 events[activity.StartEvent].Time is double start && events[activity.EndEvent].Time is double end &&
                 (end - start < activity.MinDuration - 0.000001 || end - start > activity.MaxDuration + 0.000001))
@@ -160,6 +170,7 @@ public static class OperationProcessValidator
         }
         if (HasCycle(events.Keys, template.Activities, template.Precedences))
             errors.Add("活动与次序组成了循环依赖，请删除或反向调整相关次序。");
+        onlyCatalogErrors = catalogErrorCount > 0 && catalogErrorCount == errors.Count;
         return errors;
     }
 
@@ -175,13 +186,13 @@ public static class OperationProcessValidator
         return result;
     }
 
-    private static void ValidateCandidates<T>(List<string>? candidates, string? selected, Dictionary<string, T> known, string label, List<string> errors)
+    private static void ValidateCandidates<T>(List<string>? candidates, string? selected, Dictionary<string, T> known, string label, Action<string> add)
     {
-        if (candidates is null) { errors.Add($"{label}备选列表必须为数组。"); return; }
-        if (candidates.Count != candidates.Distinct(StringComparer.Ordinal).Count()) errors.Add($"{label}备选列表包含重复项。");
+        if (candidates is null) { add($"{label}备选列表必须为数组。"); return; }
+        if (candidates.Count != candidates.Distinct(StringComparer.Ordinal).Count()) add($"{label}备选列表包含重复项。");
         foreach (var id in candidates)
-            if (!Has(known, id)) errors.Add($"{label}备选项 {id} 不存在或不属于当前范围。");
-        if (selected is not null && !candidates.Contains(selected, StringComparer.Ordinal)) errors.Add($"{label}选定值必须属于备选列表。");
+            if (!Has(known, id)) add($"{label}备选项 {id} 不存在或不属于当前范围。");
+        if (selected is not null && !candidates.Contains(selected, StringComparer.Ordinal)) add($"{label}选定值必须属于备选列表。");
     }
 
     private static void ValidateAnchorAtNode(ProcessAnchor anchor, string nodeID, Dictionary<string, ProcessCatalogRoute> routes, string label, List<string> errors)

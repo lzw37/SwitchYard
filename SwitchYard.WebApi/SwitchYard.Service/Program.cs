@@ -269,6 +269,13 @@ try
     builder.Services.AddSingleton<CapacitySolveJobStore>();
     builder.Services.AddSingleton<CapacitySolveJobService>();
     builder.Services.AddScoped<StationCapacityInputBuilder>();
+    builder.Services.Configure<ProcessAgentModelOptions>(builder.Configuration.GetSection("DurationPredictionAgent"));
+    builder.Services.AddSingleton(_ => new ProcessAgentMemoryLibrary());
+    builder.Services.AddHttpClient<IOperationProcessAgent, DeepSeekOperationProcessAgent>(client =>
+    {
+        client.Timeout = Timeout.InfiniteTimeSpan; // The provider applies the configured deadline and caller cancellation.
+        client.MaxResponseContentBufferSize = 2 * 1024 * 1024;
+    });
     builder.Services.AddSignalR()
         .AddHubOptions<CapacityAgentHub>(CapacityAgentHubConfiguration.Configure)
         .AddJsonProtocol(options =>
@@ -362,6 +369,7 @@ try
     builder.Services.AddEndpointsApiExplorer();
     builder.Services.AddSwaggerGen(options =>
     {
+        options.OperationFilter<ProcessAgentGenerateResponseFilter>();
         // 添加JWT认证支持到Swagger
         options.AddSecurityDefinition("Bearer", new Microsoft.OpenApi.Models.OpenApiSecurityScheme
         {

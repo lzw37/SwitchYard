@@ -17,6 +17,12 @@ public sealed class OperationProcessTemplate : ProcessScope
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
     public string Description { get; set; } = "";
+    /// <summary>Opt-in to including this saved template in the current station's agent examples.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? AgentReference { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    [ValidateNever]
+    public SavedGeneratedDraft? GeneratedDraft { get; set; }
     public int Revision { get; set; }
     public List<ProcessActivity> Activities { get; set; } = new();
     public List<ProcessEvent> Events { get; set; } = new();

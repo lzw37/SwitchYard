@@ -14,7 +14,7 @@ namespace SwitchYard.Service.Controllers;
 [ApiController]
 [Route("OperationProcess")]
 [Authorize]
-public sealed class OperationProcessController : ControllerBase
+public sealed partial class OperationProcessController : ControllerBase
 {
     private readonly ILogger<OperationProcessController> _logger;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -68,6 +68,9 @@ public sealed class OperationProcessController : ControllerBase
         {
             SetScope(request, scope);
             request.Id = SnowflakeIdGenerator.Shared.NextIdString();
+            // A copy keeps the original model content, but is independent of the batch that saved its source.
+            if (request.GeneratedDraft is { } source)
+                request.GeneratedDraft = new() { Intent = source.Intent, RawOutput = source.RawOutput, SourceTexts = source.SourceTexts };
             if (request.Revision != 0) throw new ProcessRequestException(400, "新建模板 revision 必须为 0。");
             ValidateForStorage(request);
             OperationProcessDwellingAnchors.Refresh(request);
@@ -76,13 +79,10 @@ public sealed class OperationProcessController : ControllerBase
             OperationProcessEventNodes.Refresh(request, LoadCatalog(db, scope));
             if (FindTemplate(db, scope, request.Id) is not null) throw new ProcessRequestException(409, "此范围内已存在相同 id 的模板。");
             request.Revision = 1;
-            var parameters = Parameters(request, JsonSerializer.Serialize(request, JsonOptions));
             db.BeginTransaction();
             try
             {
-                db.ExecuteNonQuery(@"INSERT INTO operationprocesstemplate
-                    (InstanceID, StationSchemeID, OperationPlanID, TemplateID, Revision, Document, UpdatedAtUtc)
-                    VALUES (@InstanceID, @StationSchemeID, @OperationPlanID, @TemplateID, @Revision, @Document, @UpdatedAtUtc)", parameters);
+                InsertTemplate(db, request);
                 db.Commit();
             }
             catch { db.Rollback(); throw; }
@@ -254,6 +254,7 @@ public sealed class OperationProcessController : ControllerBase
         var catalog = LoadCatalog(db, scope);
         var original = LoadTemplate(db, scope, template.Id, catalog);
         if (original.Revision != template.Revision) throw ConflictException();
+        template.GeneratedDraft = original.GeneratedDraft;
         ValidateForStorage(template);
         OperationProcessDwellingAnchors.Refresh(template, original);
         ValidateForStorage(template);
@@ -309,6 +310,12 @@ public sealed class OperationProcessController : ControllerBase
         if (errors.Count > 0) throw new ProcessRequestException(400, errors[0], errors);
     }
 
+    private static void InsertTemplate(DBConnector db, OperationProcessTemplate template) =>
+        db.ExecuteNonQuery(@"INSERT INTO operationprocesstemplate
+            (InstanceID, StationSchemeID, OperationPlanID, TemplateID, Revision, Document, UpdatedAtUtc)
+            VALUES (@InstanceID, @StationSchemeID, @OperationPlanID, @TemplateID, @Revision, @Document, @UpdatedAtUtc)",
+            Parameters(template, JsonSerializer.Serialize(template, JsonOptions)));
+
     private static object Parameters(OperationProcessTemplate template, string? document = null) => new {
         template.InstanceID, template.StationSchemeID, template.OperationPlanID, TemplateID = template.Id,
         template.Revision, Document = document, UpdatedAtUtc = DateTime.UtcNow
@@ -326,8 +333,13 @@ public sealed class OperationProcessController : ControllerBase
         const string layoutFilter = "InstanceID = @InstanceID AND StationSchemeID = @StationSchemeID";
         var nodes = db.Query<StationNodeRow>($"SELECT ID, X, Y FROM node WHERE {layoutFilter} ORDER BY ID", scope) ?? new();
         var routes = db.Query<StationRouteRow>($"SELECT ID, Type, Description, StartNodeID, EndNodeID, NodeList, LinkList FROM stationroute WHERE {layoutFilter} ORDER BY ID", scope) ?? new();
+        return BuildCatalog(nodes.Select(x => new ProcessCatalogNode { Id = x.ID, Name = $"节点 {x.ID}" }), routes);
+    }
+
+    private static ProcessCatalog BuildCatalog(IEnumerable<ProcessCatalogNode> nodes, IEnumerable<StationRouteRow> routes)
+    {
         return new ProcessCatalog {
-            Nodes = nodes.Select(x => new ProcessCatalogNode { Id = x.ID.ToString(), Name = $"节点 {x.ID}" }).ToList(),
+            Nodes = nodes.ToList(),
             Routes = routes.Where(x => !string.IsNullOrWhiteSpace(x.ID)).Select(x => {
                 var nodeIDs = ParseIDs(x.NodeList);
                 return new ProcessCatalogRoute { Id = x.ID!, Name = string.IsNullOrWhiteSpace(x.Description) ? x.ID! : x.Description,
@@ -337,7 +349,7 @@ public sealed class OperationProcessController : ControllerBase
         };
     }
 
-    private static List<string> ParseIDs(string? value)
+    private static List<string> ParseIDs(string? value, bool preservePath = false)
     {
         if (string.IsNullOrWhiteSpace(value)) return new();
         var text = value.Trim();
@@ -346,13 +358,17 @@ public sealed class OperationProcessController : ControllerBase
             try
             {
                 using var document = JsonDocument.Parse(text);
-                return document.RootElement.EnumerateArray().Select(x => x.ToString().Trim())
-                    .Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+                return Collect(document.RootElement.EnumerateArray().Select(x => x.ToString().Trim()));
             }
             catch (JsonException) { /* Some legacy lists use unquoted identifiers inside brackets. */ }
         }
-        return Regex.Split(text.Trim('[', ']'), @"(?:\s*->\s*)|[\s,，;；]+").Select(x => x.Trim('"', '\''))
-            .Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList();
+        return Collect(Regex.Split(text.Trim('[', ']'), @"(?:\s*->\s*)|[\s,，;；]+").Select(x => x.Trim('"', '\'')));
+
+        List<string> Collect(IEnumerable<string> identifiers)
+        {
+            var valid = identifiers.Where(id => id.Length > 0);
+            return (preservePath ? valid : valid.Distinct(StringComparer.Ordinal)).ToList();
+        }
     }
 
     private static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

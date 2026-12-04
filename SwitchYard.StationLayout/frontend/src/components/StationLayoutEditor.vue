@@ -2215,7 +2215,7 @@ function getVisibleCanvasBounds() {
 }
 
 function beginInlineRename(event, kind, id) {
-    if (!canInlineRename() || (event.button != null && event.button !== 0)) return;
+    if (!canInlineRename() || isAdditiveSelection(event) || (event.button != null && event.button !== 0)) return;
     const target = getInlineRenameTarget(kind, id);
     if (!target) return;
     event.preventDefault();
@@ -3075,8 +3075,12 @@ function endDrawLine() {
     emitTopologyImpact(topologyImpact);
 }
 
+function isAdditiveSelection(event) {
+    return event?.ctrlKey || event?.metaKey;
+}
+
 function selectElement(kind, id, event) {
-    if (!event?.ctrlKey) {
+    if (!isAdditiveSelection(event)) {
         clearAllSelectedElements({ notify: false });
     }
 
@@ -4751,8 +4755,10 @@ function loadDataFromJson(jsonObj, options = {}) {
     emitSelectedAnnotationChange();
 }
 
-function handleLineClick(event, lineId) {
-    if (editModeCode.value !== 0) return;
+function handleLineMouseDown(event, lineId) {
+    stopMouseDownUnlessPlacingEquipment(event);
+    if (editModeCode.value !== 0 || event.button !== 0) return;
+    // macOS can dispatch contextmenu instead of click for a Ctrl+left press.
     selectElement("link", lineId, event);
 }
 
@@ -5749,7 +5755,7 @@ function onMouseDown(event, targetNode) {
     if (editModeCode.value === 0) {
         if (event.button === 0) {
             event.preventDefault();
-            clearAllSelectedElements();
+            if (!isAdditiveSelection(event)) clearAllSelectedElements();
             startSelectionBox(event);
         }
         return;
@@ -6698,7 +6704,7 @@ defineExpose({
                 :style="trackDisplayStyle(segment.line)"
                 @mouseenter="setHoveredElement('link', segment.line.id)"
                 @mouseleave="clearHoveredElement('link', segment.line.id)"
-                @mousedown="stopMouseDownUnlessPlacingEquipment" @click.stop="handleLineClick($event, segment.line.id)"
+                @mousedown="handleLineMouseDown($event, segment.line.id)" @click.stop
                 @dblclick.stop.prevent="beginInlineRename($event, 'link', segment.line.id)" />
             <text v-for="lineName in lineNameViews" v-show="getLineName(lineName.line)" :key="`line-name-${lineName.id}`"
                 :data-fit-x="lineName.x" :data-fit-y="lineName.y"
@@ -6706,7 +6712,7 @@ defineExpose({
                 :style="textDisplayStyle('lineName', isLineHighlighted(lineName.line.id), elementHighlightColor('link', lineName.line.id))" :x="screenX(lineName.x)"
                 :y="screenY(lineName.y)" @mouseenter="setHoveredElement('link', lineName.line.id)"
                 @mouseleave="clearHoveredElement('link', lineName.line.id)"
-                @mousedown="stopMouseDownUnlessPlacingEquipment" @click.stop="handleLineClick($event, lineName.line.id)"
+                @mousedown="handleLineMouseDown($event, lineName.line.id)" @click.stop
                 @dblclick.stop.prevent="beginInlineRename($event, 'link', lineName.line.id)">
                 {{ getLineName(lineName.line) }}
             </text>

@@ -239,6 +239,66 @@ Other shared types are grouped by feature: `SwitchYard.Capacity/StationLayout` c
 
 The Sketch controller request limit is 8 MiB; DWG import allows up to 20 MiB. A reverse proxy must also permit the corresponding request size; both limits apply.
 
+<a id="process-agent-v1"></a>
+
+## Operation process agent API v1
+
+The generation endpoint reads the authorized scheme and returns the model output. The explicit compile endpoint remains available for callers that need validation.
+
+| Entry point | Input | Result |
+| --- | --- | --- |
+| `GET /OperationProcess/AgentContext` | `instanceID`, `stationSchemeID`, optional `calculationParameterSetID` and `schemaVersion=1` | Returns `catalog`, `layout`, `routeTimings`, `parameterSets`, `references`, registered agent IDs, the default ID and `contextVersion`. |
+| `POST /OperationProcess/GenerateDraft` | Scope, string `schemaVersion: "1"`, `description`, optional `allowMultiple`, `stationType`, `agentID`, `contextVersion` and string array `answers` | Retrieves applicable Markdown memories and runs the selected provider. Returns the actual provider in `agentID`, the call attempt count in `generationAttempts`, memory revisions and the generated draft or batch. One model call serves the entire request. |
+| `POST /OperationProcess/PreviewAgentDraft` | Scope, version, optional parameter set and `contextVersion`, and the provider’s `intent` | Returns `processingMode: "asGenerated"`, the submitted intent, its name and an optional editable `template`. The client can draw activity relationships from `intent` when `template` is null. |
+| `POST /OperationProcess/PreviewAgentBatchOutput` | Station scope, `schemaVersion`, original batch text in `rawOutput`, and optional `contextVersion` | Reads the supplied output and returns individual draft previews in order. Handles surplus closing braces after complete batch items. This read-only endpoint makes no model request. |
+| `POST /OperationProcess/CompileAgentDraft` | Scope, version, optional parameter set and `contextVersion`, and the provider's `intent` | Explicitly compiles the intent and returns the compiler’s draft, questions, diagnostics and feasibility result. |
+| `POST /OperationProcess/CheckFeasibility` | One drawable `template` and the selected `calculationParameterSetID` | The editor’s feasibility button calls this endpoint. It returns `status`, `summary`, `issues` and `schedule` among other fields. |
+| `POST /OperationProcess/SaveGeneratedDrafts` | Authorized scope, a UUID `requestId` and `drafts` | Saves all results from the generation request to the scheme and returns `templates`. |
+| `POST /OperationProcess/CreateTemplate` | User-approved `template` with `revision=0` | Saves the template, assigns persistent IDs and returns revision 1. Subsequent edits use the existing revision-checked update API. |
+
+Send `Accept: application/x-ndjson; previews=1; reasoning=1` to receive draft previews and model reasoning during generation. Each `preview` identifies its one-based `itemIndex` and carries the generated `draft`. Append each `reasoningDelta` to its matching `requestNumber`. The terminal `result` contains the whole receipt. Disconnecting cancels generation.
+
+With `allowMultiple: true`, `drafts` preserves the number and order of processes actually returned. An as-generated receipt and each draft carry `processingMode: "asGenerated"`. The intent is available for inspection, and `template` holds the editable projection when representable. The same entry carries DeepSeek’s original public output in `rawOutput`, including entries that cannot be drawn. The generation receipt contains no feasibility verdict or assignment.
+
+When the final receipt contains multiple entries, the editor submits each returned `template` to `CheckFeasibility` once, in order, using the calculation parameter set selected for the batch. Each entry displays its own status and details. An entry without an editable template retains the original output and gives the reason the check could not run. These checks use the program’s solver without calling DeepSeek. The results are separate from the generation receipt, and `SaveGeneratedDrafts` still saves every original draft.
+
+The layout contains node coordinates, surveyed X coordinates where available, named links and endpoints, cells, signals, route-end tags and per-route paths. To match left and right ends, compare the diagram coordinates (`layout.nodes[].x`) of the relevant throat nodes and check the route paths. Filter arrivals and departures independently using the station’s up/down designations. Use `catalog.routes[].id` for activity resources. Route operation times and cell occupation offsets in `routeTimings` use seconds for the selected parameter set. Intent durations, intervals and fixed event times use relative minutes. Send the `contextVersion` from the read operation to detect changes to the layout, routes, parameters or references. On HTTP 409, fetch and review the current context.
+
+An external agent can submit the following request to `PreviewAgentDraft` to draw its intent. Callers can submit the same request to `CompileAgentDraft` when they need the original feasibility check. Substitute the scope, version and resource IDs returned by the read operation.
+
+```json
+{
+  "schemaVersion": "1",
+  "instanceID": "demo",
+  "stationSchemeID": "east",
+  "contextVersion": "<AgentContext.contextVersion>",
+  "calculationParameterSetID": "passenger",
+  "intent": {
+    "name": "Left-to-right through movement",
+    "activities": [
+      {"key": "pass", "name": "Through", "type": "Through", "routeIDs": ["R-through"],
+       "minDuration": 3, "maxDuration": 3, "sourceText": "Pass through without stopping from the left end to the right end in 3 minutes"}
+    ],
+    "precedences": [],
+    "questions": []
+  }
+}
+```
+
+Each activity has a unique local `key`. Optional `startTime` and `endTime` pin its events. A precedence uses `key.start` or `key.end` in `leadingEvent` and `followingEvent`, an `interval` in minutes and an `isExact` flag to distinguish equality from a minimum. Each activity and precedence carries a source phrase in `sourceText`. `GenerateDraft` supplies the station data, timing parameters and retrieved memories to the model. The model applies business defaults such as dwell duration and describes assumptions in `description`. Movement activities use configured route times from the selected parameter set first. The model fills missing activity duration bounds using an applicable convention or a matching example for the station type and operation stage. It preserves supplied bounds, including zero, and leaves a bound null when it lacks a basis for that value. The host reports its station-type preset in `assumptions`. Calling `CompileAgentDraft` separately returns the compiler's questions, diagnostics and feasibility result.
+
+Each precedence generated by an agent goes from the end of one activity to the start of a different activity (`A.end → B.start`). The `interval` and `isExact` fields describe the time between those events. The optional `eventAnchorBindings` array expresses shared locations. For a locomotive change, `[{"event":"oldFirst.start","dwellingKey":"main"},{"event":"newLast.end","dwellingKey":"main"}]` attaches the two coupling points to the anchor owned by the train’s receiving or departure track dwell, keyed `main`. Both events retain their own times.
+
+**Embed another agent.** Implement `IOperationProcessAgent` with a unique `Id` and register it, for example with `AddScoped<IOperationProcessAgent, MyProcessAgent>()`. Set `OperationProcessAgent__DefaultProvider` to change the default ID. An independent integration can use the user’s JWT to read the station and preview an intent. The editor’s `previewAgentIntent(intent, context)` method uses `PreviewAgentDraft` to draw the intent within the authorized scope and station version. Preview and adoption both skip business validation. [C# provider interface](../../SwitchYard.WebApi/SwitchYard.Service/Services/IOperationProcessAgent.cs) · [Frontend contract](../../switchyard-vue/src/capacity/processAgent.ts)
+
+**Enable DeepSeek.** The API container accepts the same `NSTD_DEEPSEEK_ENABLED`, `NSTD_DEEPSEEK_ENDPOINT`, `NSTD_DEEPSEEK_API_KEY`, `NSTD_DEEPSEEK_MODEL`, `NSTD_DEEPSEEK_REQUIRE_API_KEY` and `NSTD_DEEPSEEK_TIMEOUT_SECONDS` settings as nstd.ui. Set `NSTD_DEEPSEEK_ENABLED=true`, provide the credential in the deployment environment and recreate the API container. Native .NET deployments use the `DurationPredictionAgent__` prefix with `Enabled`, `Endpoint`, `ApiKey`, `Model`, `RequireApiKey` and `TimeoutSeconds`. Defaults are `https://api.deepseek.com/chat/completions` and `deepseek-v4-flash`. The host includes up to three opted-in references from the current scheme with their source revisions. [Deployment example](../../.env.docker.example) · [Context DTO](../../SwitchYard.WebApi/SwitchYard.Service/Models/ProcessAgentContext.cs) · [Intent DTO](../../SwitchYard.WebApi/SwitchYard.Service/Models/ProcessAgentIntent.cs)
+
+`stationType` accepts `high-speed`, `district` (district station), or `other`. When omitted, the host first checks the description and clarifications for an explicit station type, then the scheme’s `LayoutMetadata.stationType`. The built-in DeepSeek provider also supports the `OperationProcessAgent:NamedStopoverStationType` deployment preset for “A到B方向停站列车” requests. Development and Docker Compose default to `high-speed`. All registered providers receive matching procedures and domain rules in `context.Memories`. The generation receipt lists the retrieved `{id, revision, kind}` entries in `memoryUses`. The generation UI displays the model draft and the selected station preset. Independent compilation returns an empty list. The prompt asks for a user quotation in each `sourceText`. The generation receipt retains the supplied text. [Retrieval and publishing](../assets/process-agent-memory/v1/README.md) · [Memory index](../assets/process-agent-memory/v1/index.md)
+
+The built-in provider sends every generation request to DeepSeek, including short requests such as “保定到邯郸方向停站列车”. The model matches both directions to station labels, connects the routes through the physical track and returns the activities, durations and precedences. The generation endpoint returns the proposal as generated. An unavailable model service returns a call error.
+
+Run `dotnet run --project tools/ProcessAgentChecks` locally to compare the same request. In the test station, tracks 3 and 4 are both reachable. Arrival times of 90 and 120 seconds give an arrival range of 1.5–2 minutes. Dwell is 2–30 minutes, and departure times of 150 and 180 seconds give 2.5–3 minutes. For a live station, compare against that scheme’s route IDs and the times in the selected calculation parameter set. [Test case](../../tools/ProcessAgentChecks/NamedStopChecks.cs)
+
 ## Concurrent edits and errors
 
 | Status | Common cause | Client handling |

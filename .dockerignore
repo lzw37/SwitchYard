@@ -30,6 +30,8 @@
 !deploy/
 !deploy/docker/
 !deploy/docker/**
+!docs/assets/process-agent-memory/v1/procedural/*.md
+!docs/assets/process-agent-memory/v1/semantic/*.md
 
 **/bin/
 **/obj/

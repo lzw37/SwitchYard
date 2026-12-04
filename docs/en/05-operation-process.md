@@ -29,7 +29,7 @@ The Through activity (`Through`, added 2026-10-30) selects through routes and ca
 2. Add activities. Set type, name, minimum/maximum duration, and alternative routes of that type.
 3. Select activity endpoints to inspect candidate Nodes and anchors. Candidate Nodes are derived from route endpoints and cannot be edited directly.
 4. Choose Add precedence, select a preceding activity's end event, then another activity's start event. The preview becomes a relationship only when you click the target.
-5. Set a minimum or exact interval in minutes. The default is a minimum interval of zero.
+5. Set a minimum or exact interval in minutes. A new manual connection starts at zero minutes. The editor selects exact equality when either endpoint belongs to a dwell activity.
 6. Review automatic dwelling anchors and per-route endpoint anchors. Add manual anchors for other shared locations where needed.
 7. Save, then preview or generate. Incomplete drafts can be saved; saving does not establish that a process is executable.
 
@@ -38,6 +38,32 @@ Exact precedences use solid lines; minimum precedences use dashed lines. Esc can
 Resize the canvas, properties, and object list with splitters or keyboard controls; the object list can be hidden. Diagram positions only affect presentation. Activities display all alternative route names, and event markers display candidate anchors.
 
 Copy process includes unsaved edits, every object and reference, and diagram positions. The copy has a new ID and independent revision 1, with a copy suffix and sequence number where necessary. Failed saving retains the copy draft. The source and its draft remain unchanged.
+
+## Generate a process with AI
+
+Select an instance and station scheme, open **Generate with AI** in the process editor and choose the calculation parameter set. Describe one or more processes. For example, “Enter from the left end of the station diagram and arrive on track I in 4–6 minutes. Dwell immediately for 8–12 minutes, then depart via the right end in 3–5 minutes.” Left and right refer to the current station diagram. Specify the up or down direction separately for each movement when it matters, and check the routes in the station routes tab. Each generation with the built-in DeepSeek provider sends the description, current station data and retrieved memories to the model. If the deployment registers several providers, select one in the dialog.
+
+During generation, the footer shows elapsed time and output progress. Each completed process appears in its own tab. The diagram shows activities and their stated precedences even when some durations or routes are missing. The cards identify missing values. Expand **View original model output** to inspect the source. When only the original draft could be saved, reopening it shows a read-only diagram of those relationships.
+
+If an older batch left a **Model output** entry, select **Recover processes from original output** in that tab. For a saved original, the same action is available in the template inspector. Review the recovered processes and select **Save all as new drafts** to save them. Recovery reads the original response without another model request.
+
+A single description can request a stopping service from Baoding toward Handan and a non-stop service in the opposite direction. One model request generates the batch. The editor displays each draft as generated, in order.
+
+When generation returns multiple entries, the editor waits for the full batch and runs its **feasibility check** once on each editable template in sequence, using the calculation parameter set selected for generation. Each tab shows the program’s result for that process, including a feasible schedule when found or details about missing parameters when relevant. If an entry has no editable template, its tab explains why the check could not run. Checking continues with the next process. DeepSeek has no role in checking or revising the drafts after generation.
+
+For **Station type**, **Automatic** uses an explicit station type in your description first, then the station type recorded in the scheme. For a short request such as “保定到邯郸方向停站列车” (a stopping train from Baoding toward Handan), the built-in agent can also use the deployment’s stopping-train preset. A manual choice takes precedence. This browser remembers it for your account, instance and scheme. Select **Automatic** again to clear it.
+
+Choose **District station** or specify the current station type in the description. Supported operations include stopping and non-stopping through passenger trains, freight trains changing locomotives in transit, originating freight trains assembled locally, and arriving freight trains for breakup. For a freight train arriving and departing at the same end, the arriving and departing locomotives couple to opposite ends of the consist. Each locomotive movement uses the depot entrance, waiting track or headshunt available in the current layout. [Figure 3-5-2 examples (Chinese)](../assets/process-agent-memory/v1/sources/district-station-figure-3-5-2.md)
+
+For that request at a high-speed station, expect **arrival from Baoding → dwell for 2–30 minutes → departure toward Handan**. If tracks 3 and 4 both connect the two directions, the draft includes both candidates. Arrival and departure durations come from the respective routes in the selected parameter set, converted from seconds to minutes. If all candidate routes lack timing data, the model fills missing duration bounds from a matching example in memory and records its source in the draft description. A bound stays empty when no applicable example is available. An explicit track, duration or extra activity in the request takes precedence. Expand **Retrieved memories** to inspect the rule revisions.
+
+For example, “从左端上行接入，本站立即折返，再从左端下行发出，接车和发车各 3 分钟” requests an up arrival and a down departure via the same left end, taking three minutes each. At a high-speed station, the default turnaround dwell is 12–180 minutes.
+
+**Use as a new draft** saves every generated result to the current scheme’s process template library, including entries containing only the original text. The whole batch is saved regardless of the selected tab or check results. You can edit a saved process and run the feasibility check again. **Allow agents to reference this template** in the inspector makes the saved revision available as an example. Clear the option and save to withdraw it. For integration and model configuration, see [process agent v1](10-api-data-reference.md#process-agent-v1).
+
+![Feasible arrival, dwell and departure schedule in an older teaching template](../assets/capacity/process-agent-preview.png)
+
+The image shows an older teaching template and uses the station’s own names for its west and east throats. Newly generated drafts use **exact equality** for both arrival end → dwell start and dwell end → departure start. Each gap defaults to zero minutes. The dwell activity carries its own duration.
 
 ## Time semantics
 
