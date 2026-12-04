@@ -254,11 +254,20 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
         if (logs ? !name.Equals("capacitysolvejoblog", StringComparison.OrdinalIgnoreCase)
             : name.Equals("capacityinstance", StringComparison.OrdinalIgnoreCase) || !columns.Contains("InstanceID", StringComparer.OrdinalIgnoreCase))
             throw new InvalidDataException($"数据表 {table.Name} 不属于可导入的项目数据。");
-        var unknown = table.Columns.Except(columns, StringComparer.OrdinalIgnoreCase).ToList();
-        var missing = columns.Except(table.Columns, StringComparer.OrdinalIgnoreCase).ToList();
-        if ((unknown.Count > 0 || missing.Count > 0) && table.Rows.Count > 0)
-            throw new InvalidDataException($"数据表 {table.Name} 的字段与当前服务器不兼容，请使用相同数据结构版本后重新导入。");
         if (table.Rows.Count == 0) return null;
+        // These nullable columns appeared in some v1 exports. During rollout either side may still have them.
+        string[] retiredColumns = name.ToLowerInvariant() switch
+        {
+            "annotation" => ["Shape", "Width", "Height", "FillColor", "FillOpacity", "StrokeColor"],
+            "train" => ["TrainOperationSchemeID"],
+            _ => []
+        };
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var archiveOnly = table.Columns.Except(columns, comparer).ToHashSet(comparer);
+        var destinationOnly = columns.Except(table.Columns, comparer);
+        if (archiveOnly.Concat(destinationOnly).Except(retiredColumns, comparer).Any())
+            throw new InvalidDataException($"数据表 {table.Name} 的字段与当前服务器不兼容，请使用相同数据结构版本后重新导入。");
+        var insertColumns = table.Columns.Except(archiveOnly, comparer).ToArray();
         var mysql = DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName);
         var columnTypes = (mysql
             ? db.Query<DatabaseColumn>("SELECT COLUMN_NAME AS Name, DATA_TYPE AS Type FROM information_schema.columns WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME=@name", new { name })
@@ -273,9 +282,20 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
             // SQLite FLOAT, DOUBLE and REAL declarations all use 64-bit floating-point storage.
             return type.Contains("real", StringComparison.Ordinal) || type.Contains("floa", StringComparison.Ordinal) || type.Contains("doub", StringComparison.Ordinal) ? "double" : null;
         }
-        var rows = table.Rows.Select(row => row.ToDictionary(pair => pair.Key, pair => DecodeValue(pair.Value, FloatingPointType(pair.Key)), StringComparer.OrdinalIgnoreCase)).ToList();
-        foreach (var row in rows)
+        var rows = new List<Dictionary<string, object?>>(table.RowCount);
+        foreach (var sourceRow in table.Rows)
         {
+            var row = new Dictionary<string, object?>(comparer);
+            foreach (var (column, value) in sourceRow)
+            {
+                if (archiveOnly.Contains(column))
+                {
+                    if (value.ValueKind != JsonValueKind.Null)
+                        throw new InvalidDataException($"旧项目字段 {name}.{column} 含有数据，当前数据库缺少该字段，无法无损导入。");
+                    continue;
+                }
+                row.Add(column, DecodeValue(value, FloatingPointType(column)));
+            }
             if (!logs && (!row.TryGetValue("InstanceID", out var instance) || instance is not string id || id != sourceID))
                 throw new InvalidDataException($"数据表 {table.Name} 包含不属于源项目的记录。");
             foreach (var column in dateColumns)
@@ -285,8 +305,9 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
                         throw new InvalidDataException($"数据表 {table.Name} 的日期格式无效。");
                     row[column] = date;
                 }
+            rows.Add(row);
         }
-        return new(name.ToLowerInvariant(), table.Columns, rows);
+        return new(name.ToLowerInvariant(), insertColumns, rows);
     }
 
     private static CapacityProjectArchiveTable EncodeTable(string name, string[] columns, List<Dictionary<string, object?>> rows) => new()
