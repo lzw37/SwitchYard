@@ -1,12 +1,4 @@
 {
-    "nav": {
-        "label": "Capacity 模块导航",
-        "home": "返回首页",
-        "features": "功能组成",
-        "workflow": "分析流程",
-        "showcase": "功能说明",
-        "roadmap": "开发计划"
-    },
     "hero": {
         "eyebrow": "SwitchYard / Capacity",
         "label": "铁路站场作业分析模块",
@@ -167,6 +159,5 @@
         "title": "应用条件与数据要求",
         "description": "能力分析需要站场拓扑、进路信息、区段占用参数和列车作业计划。不同方案或计划的比较应采用一致的统计时段与空费系数。",
         "note": "模型求解通过 CapacityAgent 执行。饱和计划求解以已有列车及作业为对象，通过能力估算结果取决于计划数据、占用参数及统计设置。"
-    },
-    "footer": "SwitchYard · 铁路站场与枢纽教学工具包"
+    }
 }

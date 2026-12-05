@@ -16,8 +16,6 @@ writeFileSync('appsettings.json', JSON.stringify(container, null, 2) + '\n');
 JS
 
 # Build from the repository root so the station-layout project reference is available.
-# SDK 10 is needed to restore the station-layout project's net8.0/net10.0 targets;
-# the web service itself is published for .NET 8.
 # Publish portable managed assemblies; the runtime stage selects the target CPU.
 FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:10.0-noble AS build
 WORKDIR /src
@@ -43,9 +41,9 @@ COPY docs/assets/process-agent-memory/v1/procedural/*.md docs/assets/process-age
 COPY docs/assets/process-agent-memory/v1/semantic/*.md docs/assets/process-agent-memory/v1/semantic/
 RUN test ! -e SwitchYard.WebApi/SwitchYard.Service/appsettings.json \
     && dotnet publish SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj \
-    -c Release -f net8.0 --no-restore -p:UseAppHost=false -o /out
+    -c Release -f net10.0 --no-restore -p:UseAppHost=false -o /out
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0-bookworm-slim AS runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble AS runtime
 WORKDIR /app
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \

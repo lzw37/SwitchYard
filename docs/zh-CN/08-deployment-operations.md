@@ -13,7 +13,7 @@
 | 交付物 | 运行位置 / 要求 |
 | --- | --- |
 | `switchyard-vue/dist/` | 静态 Web 服务器，History 路由回退 |
-| API 发布包 | `/opt/switchyard/api`；ASP.NET Core 8 Runtime |
+| API 发布包 | `/opt/switchyard/api`；ASP.NET Core 10 Runtime |
 | 私有 API 配置 | `/etc/switchyard/api.env`，systemd 注入 |
 | 三组数据库 | 驼峰、能力、SketchLayout 分开管理 |
 | API 日志 | `/opt/switchyard/api/logs` |
@@ -21,7 +21,7 @@
 | 课程资料 | API 服务账号可读的目录，示例 `/data/switchyardvid` |
 | 可选 Agent | .NET 10 Runtime，能经 HTTPS/SignalR 访问 API |
 
-构建机使用 .NET 10 SDK 和符合前端 `engines` 的 Node.js。不要因 API 目标为 `net8.0` 而只安装 .NET 8 SDK 构建所有组件。完整解决方案含缺失或未跟踪的测试项目，部署优先发布明确的单项目。
+构建机使用 .NET 10 SDK 和符合前端 `engines` 的 Node.js。完整解决方案含缺失或未跟踪的测试项目，部署优先发布明确的单项目。
 
 仓库的安装脚本不安装 .NET、MySQL、Nginx，也不创建业务数据库、导入模板或生成首个管理员。API 发布包须包含 `Database/*.sql` 与 `scripts/deploy/`。
 
@@ -231,7 +231,7 @@ SQLite 使用数据库备份机制，或停止全部写入后进行一致性复�
 
 ## 7. SQLite → MySQL：现有工具的准确范围
 
-包装脚本为 [`scripts/Migrate-SqliteToMySql.ps1`](../../scripts/Migrate-SqliteToMySql.ps1)，实现为 [.NET 8 Migrator](../../tools/SQLiteToMySqlMigrator/Program.cs)。它固定迁移驼峰库的 20 张表，不迁移能力库或 SketchLayout 库，更换 `SchemaPath` 不能改变这一范围。
+包装脚本为 [`scripts/Migrate-SqliteToMySql.ps1`](../../scripts/Migrate-SqliteToMySql.ps1)，实现为 [.NET 10 Migrator](../../tools/SQLiteToMySqlMigrator/Program.cs)。它固定迁移驼峰库的 20 张表，不迁移能力库或 SketchLayout 库，更换 `SchemaPath` 不能改变这一范围。
 
 表集合为 `user`、`refreshtoken`、`humpinstance`、`slopeline`、`position`、`positionsegment`、`switch`、`retarder`、`wagonconcept`、`operationcondition`、`humpscheme`、`vposition`、`vpositionsegment`、`humpcalculation`、`humpcalculationdata`、`retarderstatus`、`headwaycheckscheme`、`headwaycheckwagon`、`headwaycheckdata`、`headwaycheckresult`。
 

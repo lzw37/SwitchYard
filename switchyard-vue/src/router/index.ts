@@ -8,7 +8,7 @@ const authStore = useAuthStore(pinia);
 const router = createRouter({
     history: createWebHistory(import.meta.env.BASE_URL),
     scrollBehavior(to, from, savedPosition) {
-        if (to.name === "capacity-preview" || (to.name === "home" && from.name === "capacity-preview")) {
+        if (to.meta.modulePreview || (to.name === "home" && from.meta.modulePreview)) {
             if (savedPosition) return savedPosition;
             if (to.hash) return { el: to.hash, top: 100 };
             return { left: 0, top: 0, behavior: "instant" };
@@ -77,9 +77,24 @@ const router = createRouter({
             component: () => import("../views/CreateUser.vue"),
         },
         {
+            path: "/hump-preview",
+            name: "hump-preview",
+            component: () => import("../views/ModuleGuide.vue"),
+            props: { moduleKey: "hump" },
+            meta: { modulePreview: true },
+        },
+        {
             path: "/capacity-preview",
             name: "capacity-preview",
             component: () => import("../views/CapacityPreview.vue"),
+            meta: { modulePreview: true },
+        },
+        {
+            path: "/sketchlayout-preview",
+            name: "sketchlayout-preview",
+            component: () => import("../views/ModuleGuide.vue"),
+            props: { moduleKey: "sketchlayout" },
+            meta: { modulePreview: true },
         },
         {
             path: "/capacity",

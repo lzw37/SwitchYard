@@ -7,10 +7,12 @@ import resultAnalysisZh from "./locales/result-analysis.zh.json";
 import resultAnalysisEn from "./locales/result-analysis.en.json";
 import homepageZh from "./locales/homepage.zh.json";
 import homepageEn from "./locales/homepage.en.json";
+import moduleGuideZh from "./locales/module-guide.zh.json";
+import moduleGuideEn from "./locales/module-guide.en.json";
 
 const messages = {
-    zh: { ...zh, capacityPreview: capacityPreviewZh, resultAnalysis: resultAnalysisZh, homepage: homepageZh },
-    en: { ...en, capacityPreview: capacityPreviewEn, resultAnalysis: resultAnalysisEn, homepage: homepageEn },
+    zh: { ...zh, capacityPreview: capacityPreviewZh, resultAnalysis: resultAnalysisZh, homepage: homepageZh, moduleGuide: moduleGuideZh },
+    en: { ...en, capacityPreview: capacityPreviewEn, resultAnalysis: resultAnalysisEn, homepage: homepageEn, moduleGuide: moduleGuideEn },
 };
 
 function getDefaultLocale(): "en" | "zh" {

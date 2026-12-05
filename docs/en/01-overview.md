@@ -10,7 +10,7 @@ This manual describes the repository implementation as of 11 October 2026. The d
 
 | Entry | Available work | Requirements and boundaries |
 | --- | --- | --- |
-| Home `/` | Enter modules and read feature introductions | `/capacity-preview` introduces the capacity module |
+| Home `/` | Open a module using one of the three entry buttons | The link above each button opens its public guide |
 | Hump `/hump` | Instances, planar and vertical schemes, wagon and weather conditions, energy heights, speed and running time, headway curves, 2D and 3D playback | Business data requires login and instance access; calculations require complete geometry and parameters |
 | Capacity `/capacity` | Station layouts, routes and timing, processes, trains and movements, occupancy charts, bottleneck and capacity summaries, agent solving, and simulation | Solving requires a separate agent; implemented analysis is within the operation plan workspace |
 | Sketch layout `/sketchlayout` | Polygon facilities, entrances, directed operation routes, multiple workflows, SLP, operation conflicts, crossing probabilities, and queue analysis | Uses its own business database and the shared account system; crossing markers and workflows must be configured correctly |
@@ -85,14 +85,14 @@ Agent presence and solve jobs are held in API process memory. After an API resta
 | Directory | Responsibility |
 | --- | --- |
 | `switchyard-vue/` | Main frontend using Vue 3, TypeScript, Vite, Element Plus, Pinia, vue-i18n, and Three.js |
-| `SwitchYard.WebApi/SwitchYard.Service/` | .NET 8 API, authentication, persistence, course resources, and solve coordination |
+| `SwitchYard.WebApi/SwitchYard.Service/` | .NET 10 API, authentication, persistence, course resources, and solve coordination |
 | `SwitchYard.WebApi/SwitchYard.Hump/` | Hump geometry, resistance, energy height, speed, and headway calculations |
 | `SwitchYard.WebApi/SwitchYard.Capacity/` | Shared station, route, occupancy, and agent contracts |
 | `SwitchYard.WebApi/SwitchYard.CapacityAgent/` | .NET 10 communication agent, job scheduling, domain assembly calls, and process resource statistics |
 | `SwitchYard.WebApi/SwitchYard.CapacitySolver/` | .NET 10 typed solver library, model registration, and OR-Tools; published with the Agent and called directly in its process |
 | `SwitchYard.WebApi/SwitchYard.CapacitySolver.Tests/` | Regression tests for shared domain objects, process constraints, and solver models |
 | `SwitchYard.WebApi/SwitchYard.SketchLayout/` | Sketch geometry, validation, conflict, and queue calculations |
-| `SwitchYard.StationLayout/` | Reusable frontend component and backend module targeting both .NET 8 and .NET 10 |
+| `SwitchYard.StationLayout/` | Reusable frontend component and backend module targeting .NET 10 |
 | `scripts/deploy/` | systemd service, example environment file, and setup scripts |
 | `scripts/`, `tools/SQLiteToMySqlMigrator/` | SQLite to MySQL migration entry point and implementation |
 | `docs/README.md`, `docs/MAINTENANCE.md` | Central documentation entry point and maintenance rules |

@@ -25,14 +25,14 @@ The main frontend consumes `../SwitchYard.StationLayout/frontend` as a local dep
 
 | Purpose | Current project requirement |
 | --- | --- |
-| Repository builds | .NET 10 SDK to cover Agent and other `net10.0` projects |
-| API runtime | ASP.NET Core 8 Runtime; Service targets `net8.0` |
+| Repository builds | .NET 10 SDK for all C# projects |
+| API runtime | ASP.NET Core 10 Runtime for the `net10.0` Service |
 | Agent runtime | .NET 10 Runtime; Agent targets `net10.0` |
-| Migration tool runtime | .NET 8 Runtime; `dotnet run` also requires an SDK |
+| Migration tool runtime | .NET 10 Runtime; `dotnet run` also requires an SDK |
 | Frontend builds | Node.js `^20.19.0 || >=22.12.0`, npm |
 | Databases | SQLite or MySQL, selected separately for each database |
 
-Do not assume that installing the .NET 10 SDK also installed ASP.NET Core 8 Runtime. Inspect the environment first:
+Use these commands to check the installed SDK and runtimes. The API host requires `Microsoft.AspNetCore.App 10.0.x`.
 
 ```powershell
 dotnet --list-sdks
@@ -41,7 +41,7 @@ node --version
 npm.cmd --version
 ```
 
-Key declared dependencies include Vue `^3.5.25`, Vite `^7.2.4`, TypeScript `~5.9.0`, API MySqlConnector `2.6.1`, Microsoft.Data.Sqlite `10.0.1`, and the Solver library's Google.OrTools `9.15.6755`. The Agent's project reference includes the Solver and its runtime dependencies. These describe the current project declarations, not recommended latest upstream versions. `package-lock.json` and `npm ci` determine the installed frontend versions.
+Key declared dependencies include Vue `^3.5.25`, Vite `^7.2.4`, TypeScript `~5.9.0`, API MySqlConnector `2.6.1`, Microsoft.Data.Sqlite `10.0.15`, and the Solver library's Google.OrTools `9.15.6755`. The Agent's project reference includes the Solver and its runtime dependencies. These describe the current project declarations, not recommended latest upstream versions. `package-lock.json` and `npm ci` determine the installed frontend versions.
 
 The Solver uses OR-Tools native components. Run the tests in section 7.2 on the target operating system and architecture, then execute representative jobs through the published Agent. Output built for another system is not a verified deployment package.
 

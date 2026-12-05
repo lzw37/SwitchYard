@@ -198,7 +198,7 @@ SwitchYard 保存时为目标方案中的新对象分配雪花字符串 ID，已
 
 ## 7. 后端宿主接入
 
-共享后端目标框架为 `net8.0;net10.0`，依赖 ASP.NET Core 与 ACadSharp `3.4.29`。
+共享后端目标框架为 `net10.0`，依赖 ASP.NET Core 与 ACadSharp `3.4.29`。
 它不直接读取连接串、执行 SQL 或规定宿主表名。
 宿主须实现以下接口，签名以[StationLayoutAbstractions.cs](../../SwitchYard.StationLayout/backend/StationLayoutAbstractions.cs)为准：
 

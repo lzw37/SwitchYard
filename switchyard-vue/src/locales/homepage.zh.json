@@ -23,12 +23,14 @@
     "hump": {
       "label": "Hump Profile",
       "description": "依据平纵断面、车辆参数与运行工况，计算溜放过程中的能量高度、速度、运行时间及相邻钩车间隔。",
+      "overview": "驼峰设计说明",
       "link": "进入驼峰纵断面设计"
     },
     "capacity": {
       "label": "Station Capacity",
       "description": "依据站场拓扑、进路及作业计划，统计区段占用与利用率，识别瓶颈区段，并在给定统计条件下估算通过能力。",
-      "link": "查看车站通过能力计算介绍",
+      "overview": "能力计算说明",
+      "link": "进入车站通过能力计算",
       "diagram": {
         "caption": "图 3-5-2 · 站场布置",
         "platform1": "1站台",
@@ -41,6 +43,7 @@
     "sketchlayout": {
       "label": "Layout Analysis",
       "description": "建立设施、作业进路与流程模型，根据作业量生成 SLP 关系等级，并在设定的时长与到达分布假设下估算占用冲突概率。",
+      "overview": "布置图分析说明",
       "link": "进入车站布置图分析",
       "diagram": {
         "mainLine": "正线",
@@ -96,11 +99,11 @@
       "items": {
         "framework": {
           "label": "服务框架",
-          "value": "ASP.NET Core 8"
+          "value": "ASP.NET Core 10"
         },
         "language": {
           "label": "开发语言",
-          "value": "C#（.NET 8）"
+          "value": "C#（.NET 10）"
         },
         "database": {
           "label": "关系数据库",

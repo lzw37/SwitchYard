@@ -18,7 +18,7 @@ Previous module and integration guides are preserved in `docs/archive/developmen
 
 ## 打包准备 / Prerequisites
 
-- 前端需要符合 Vite 7 要求的 Node.js（`^20.19.0 || >=22.12.0`）及 npm；后端需要 .NET 10 SDK，以构建 `net8.0` 和 `net10.0` 两个目标框架。
+- 前端需要符合 Vite 7 要求的 Node.js（`^20.19.0 || >=22.12.0`）及 npm；后端需要 .NET 10 SDK，目标框架为 `net10.0`。
 - 前后端当前版本均为 `0.1.0-alpha.2`。发布新版本前，同步修改 `frontend/package.json` 的 `version` 和 `backend/SwitchYard.StationLayout.csproj` 的 `Version`；下文产物文件名和安装命令也应使用对应版本。
 - 首次安装或还原依赖需要可用的 npm / NuGet 源；离线环境需提前准备依赖缓存或本地源。以下打包步骤均从源码仓库根目录开始。
 
@@ -63,7 +63,7 @@ Gateway、容器尺寸等接入要求见上方开发与接入文档。
 dotnet pack SwitchYard.StationLayout/backend/SwitchYard.StationLayout.csproj -c Release -o artifacts/nuget
 ```
 
-产物为 `artifacts/nuget/SwitchYard.StationLayout.0.1.0-alpha.2.nupkg`，同一个包内含 `lib/net8.0`、`lib/net10.0` 两套程序集，以及本 README 和许可证。它是可复用类库包，宿主负责提供认证、存储及 ASP.NET Core 运行环境。
+产物为 `artifacts/nuget/SwitchYard.StationLayout.0.1.0-alpha.2.nupkg`，包内含 `lib/net10.0` 程序集，以及本 README 和许可证。它是可复用类库包，宿主负责提供认证、存储及 ASP.NET Core 运行环境。
 
 本地安装时，在宿主后端项目目录执行（将源路径替换为实际的 `artifacts/nuget` 目录）：
 

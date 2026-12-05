@@ -10,20 +10,19 @@
     "This inventory is evidence, not a certification that a binary distribution is ready for release."
   ],
   "summary": {
-    "projects": 7,
+    "projects": 9,
     "projectsWithIssues": 0,
-    "uniquePackageVersions": 81,
-    "packagesWithoutStandaloneLicenseText": 70,
-    "uniqueLocalTextFiles": 6,
+    "uniquePackageVersions": 71,
+    "packagesWithoutStandaloneLicenseText": 68,
+    "uniqueLocalTextFiles": 4,
     "packagesWithNativeAssets": 6
   },
   "projects": [
     {
       "project": "SwitchYard.StationLayout/backend/SwitchYard.StationLayout.csproj",
-      "projectSha256": "5b254584a917c94b1205578979b820f53b3940cbc6b4b1fdec6ad80771c00e8d",
+      "projectSha256": "a8b239ee1aa710dffa004fb3556becff46e6a2751f011d766f424ada2827370d",
       "targetFrameworks": [
-        "net10.0",
-        "net8.0"
+        "net10.0"
       ],
       "directReferences": [
         {
@@ -33,13 +32,11 @@
       ],
       "projectReferences": [],
       "assetsProjectReferences": {
-        "net10.0": [],
-        "net8.0": []
+        "net10.0": []
       },
       "assets": "SwitchYard.StationLayout/backend/obj/project.assets.json",
       "resolvedTargets": [
-        "net10.0",
-        "net8.0"
+        "net10.0"
       ],
       "resolvedPackages": [
         "ACadSharp/3.4.29"
@@ -48,9 +45,9 @@
     },
     {
       "project": "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj",
-      "projectSha256": "55db719914c3e880e8865ebb458295807895e062d5725d7cf814ec2545a04147",
+      "projectSha256": "390477cdd8f8eac553457cf845a3e29bd90df34b02a5a458ae3c236d22ee1277",
       "targetFrameworks": [
-        "net8.0"
+        "net10.0"
       ],
       "directReferences": [
         {
@@ -60,11 +57,11 @@
       ],
       "projectReferences": [],
       "assetsProjectReferences": {
-        "net8.0": []
+        "net10.0": []
       },
       "assets": "SwitchYard.WebApi/SwitchYard.Capacity/obj/project.assets.json",
       "resolvedTargets": [
-        "net8.0"
+        "net10.0"
       ],
       "resolvedPackages": [
         "ACadSharp/3.4.29"
@@ -73,18 +70,14 @@
     },
     {
       "project": "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
-      "projectSha256": "d03821b5def62df143a5bccc03dba419eb4f221ec7f579e8c09ffe6708f3de83",
+      "projectSha256": "6162a872e78f33b59b999a7a0c975ed742b0e4b137f6b15dcfbfc31541f55316",
       "targetFrameworks": [
         "net10.0"
       ],
       "directReferences": [
         {
-          "id": "Google.OrTools",
-          "requestedVersion": "9.15.6755"
-        },
-        {
           "id": "Microsoft.AspNetCore.SignalR.Client",
-          "requestedVersion": "10.0.10"
+          "requestedVersion": "10.0.15"
         },
         {
           "id": "Serilog",
@@ -100,11 +93,13 @@
         }
       ],
       "projectReferences": [
-        "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj"
+        "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "assetsProjectReferences": {
         "net10.0": [
-          "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj"
+          "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj",
+          "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
         ]
       },
       "assets": "SwitchYard.WebApi/SwitchYard.CapacityAgent/obj/project.assets.json",
@@ -120,20 +115,20 @@
         "Google.OrTools.runtime.win-x64/9.15.6755",
         "Google.OrTools/9.15.6755",
         "Google.Protobuf/3.33.1",
-        "Microsoft.AspNetCore.Connections.Abstractions/10.0.10",
-        "Microsoft.AspNetCore.Http.Connections.Client/10.0.10",
-        "Microsoft.AspNetCore.Http.Connections.Common/10.0.10",
-        "Microsoft.AspNetCore.SignalR.Client.Core/10.0.10",
-        "Microsoft.AspNetCore.SignalR.Client/10.0.10",
-        "Microsoft.AspNetCore.SignalR.Common/10.0.10",
-        "Microsoft.AspNetCore.SignalR.Protocols.Json/10.0.10",
-        "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.10",
-        "Microsoft.Extensions.DependencyInjection/10.0.10",
-        "Microsoft.Extensions.Features/10.0.10",
-        "Microsoft.Extensions.Logging.Abstractions/10.0.10",
-        "Microsoft.Extensions.Logging/10.0.10",
-        "Microsoft.Extensions.Options/10.0.10",
-        "Microsoft.Extensions.Primitives/10.0.10",
+        "Microsoft.AspNetCore.Connections.Abstractions/10.0.15",
+        "Microsoft.AspNetCore.Http.Connections.Client/10.0.15",
+        "Microsoft.AspNetCore.Http.Connections.Common/10.0.15",
+        "Microsoft.AspNetCore.SignalR.Client.Core/10.0.15",
+        "Microsoft.AspNetCore.SignalR.Client/10.0.15",
+        "Microsoft.AspNetCore.SignalR.Common/10.0.15",
+        "Microsoft.AspNetCore.SignalR.Protocols.Json/10.0.15",
+        "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.15",
+        "Microsoft.Extensions.DependencyInjection/10.0.15",
+        "Microsoft.Extensions.Features/10.0.15",
+        "Microsoft.Extensions.Logging.Abstractions/10.0.15",
+        "Microsoft.Extensions.Logging/10.0.15",
+        "Microsoft.Extensions.Options/10.0.15",
+        "Microsoft.Extensions.Primitives/10.0.15",
         "Serilog.Sinks.Console/5.0.0",
         "Serilog.Sinks.File/6.0.0",
         "Serilog/4.0.0"
@@ -141,28 +136,69 @@
       "issues": []
     },
     {
-      "project": "SwitchYard.WebApi/SwitchYard.Hump/SwitchYard.Hump.csproj",
-      "projectSha256": "e151f959964eb450a5b86b72765e3f9c505645fa9516eae485743d2b43911c8e",
+      "project": "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj",
+      "projectSha256": "c8456841eaf31a0f9b43b2f4085477f90c54ed9f84b609ee0d67e437468e6eab",
       "targetFrameworks": [
-        "net8.0"
+        "net10.0"
+      ],
+      "directReferences": [
+        {
+          "id": "Google.OrTools",
+          "requestedVersion": "9.15.6755"
+        },
+        {
+          "id": "Serilog",
+          "requestedVersion": "4.0.0"
+        }
+      ],
+      "projectReferences": [
+        "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj"
+      ],
+      "assetsProjectReferences": {
+        "net10.0": [
+          "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj"
+        ]
+      },
+      "assets": "SwitchYard.WebApi/SwitchYard.CapacitySolver/obj/project.assets.json",
+      "resolvedTargets": [
+        "net10.0"
+      ],
+      "resolvedPackages": [
+        "ACadSharp/3.4.29",
+        "Google.OrTools.runtime.linux-arm64/9.15.6755",
+        "Google.OrTools.runtime.linux-x64/9.15.6755",
+        "Google.OrTools.runtime.osx-arm64/9.15.6755",
+        "Google.OrTools.runtime.osx-x64/9.15.6755",
+        "Google.OrTools.runtime.win-x64/9.15.6755",
+        "Google.OrTools/9.15.6755",
+        "Google.Protobuf/3.33.1",
+        "Serilog/4.0.0"
+      ],
+      "issues": []
+    },
+    {
+      "project": "SwitchYard.WebApi/SwitchYard.Hump/SwitchYard.Hump.csproj",
+      "projectSha256": "11c0c110e19c9eaeaef66a0382f7a3e4ff6ab395d99ca6664e1ba378371cc47c",
+      "targetFrameworks": [
+        "net10.0"
       ],
       "directReferences": [],
       "projectReferences": [],
       "assetsProjectReferences": {
-        "net8.0": []
+        "net10.0": []
       },
       "assets": "SwitchYard.WebApi/SwitchYard.Hump/obj/project.assets.json",
       "resolvedTargets": [
-        "net8.0"
+        "net10.0"
       ],
       "resolvedPackages": [],
       "issues": []
     },
     {
       "project": "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj",
-      "projectSha256": "07bd04a86114f8b984c2842e0725e2334a1b77309c3c1822126c875a4eed9d78",
+      "projectSha256": "c56b7385bf3265f8de8508ebc55d60efbd3b9ce5de87928295a11b727cf68663",
       "targetFrameworks": [
-        "net8.0"
+        "net10.0"
       ],
       "directReferences": [
         {
@@ -179,15 +215,11 @@
         },
         {
           "id": "Microsoft.AspNetCore.Authentication.JwtBearer",
-          "requestedVersion": "8.0.11"
+          "requestedVersion": "10.0.15"
         },
         {
           "id": "Microsoft.Data.Sqlite",
-          "requestedVersion": "10.0.1"
-        },
-        {
-          "id": "Microsoft.Extensions.Logging",
-          "requestedVersion": "10.0.1"
+          "requestedVersion": "10.0.15"
         },
         {
           "id": "MySqlConnector",
@@ -195,34 +227,40 @@
         },
         {
           "id": "Serilog.AspNetCore",
-          "requestedVersion": "8.0.3"
+          "requestedVersion": "10.0.0"
         },
         {
           "id": "Serilog.Sinks.File",
-          "requestedVersion": "6.0.0"
+          "requestedVersion": "7.0.0"
         },
         {
           "id": "Swashbuckle.AspNetCore",
           "requestedVersion": "6.6.2"
+        },
+        {
+          "id": "YamlDotNet",
+          "requestedVersion": "16.3.0"
         }
       ],
       "projectReferences": [
         "SwitchYard.StationLayout/backend/SwitchYard.StationLayout.csproj",
         "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj",
         "SwitchYard.WebApi/SwitchYard.Hump/SwitchYard.Hump.csproj",
-        "SwitchYard.WebApi/SwitchYard.SketchLayout/SwitchYard.SketchLayout.csproj"
+        "SwitchYard.WebApi/SwitchYard.SketchLayout/SwitchYard.SketchLayout.csproj",
+        "SwitchYard.WebApi/SwitchYard.SpeedProfile/SwitchYard.SpeedProfile.csproj"
       ],
       "assetsProjectReferences": {
-        "net8.0": [
+        "net10.0": [
           "SwitchYard.StationLayout/backend/SwitchYard.StationLayout.csproj",
           "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj",
           "SwitchYard.WebApi/SwitchYard.Hump/SwitchYard.Hump.csproj",
-          "SwitchYard.WebApi/SwitchYard.SketchLayout/SwitchYard.SketchLayout.csproj"
+          "SwitchYard.WebApi/SwitchYard.SketchLayout/SwitchYard.SketchLayout.csproj",
+          "SwitchYard.WebApi/SwitchYard.SpeedProfile/SwitchYard.SpeedProfile.csproj"
         ]
       },
       "assets": "SwitchYard.WebApi/SwitchYard.Service/obj/project.assets.json",
       "resolvedTargets": [
-        "net8.0"
+        "net10.0"
       ],
       "resolvedPackages": [
         "ACadSharp/3.4.29",
@@ -234,109 +272,115 @@
         "ExcelNumberFormat/1.1.0",
         "Konscious.Security.Cryptography.Argon2/1.3.1",
         "Konscious.Security.Cryptography.Blake2/1.1.1",
-        "Microsoft.AspNetCore.Authentication.JwtBearer/8.0.11",
-        "Microsoft.Data.Sqlite.Core/10.0.1",
-        "Microsoft.Data.Sqlite/10.0.1",
+        "Microsoft.AspNetCore.Authentication.JwtBearer/10.0.15",
+        "Microsoft.Bcl.Cryptography/10.0.2",
+        "Microsoft.Data.Sqlite.Core/10.0.15",
+        "Microsoft.Data.Sqlite/10.0.15",
         "Microsoft.Extensions.ApiDescription.Server/6.0.5",
-        "Microsoft.Extensions.Configuration.Abstractions/8.0.0",
-        "Microsoft.Extensions.Configuration.Binder/8.0.0",
-        "Microsoft.Extensions.DependencyInjection.Abstractions/10.0.1",
-        "Microsoft.Extensions.DependencyInjection/10.0.1",
-        "Microsoft.Extensions.DependencyModel/8.0.2",
-        "Microsoft.Extensions.Diagnostics.Abstractions/8.0.0",
-        "Microsoft.Extensions.FileProviders.Abstractions/8.0.0",
-        "Microsoft.Extensions.Hosting.Abstractions/8.0.0",
-        "Microsoft.Extensions.Logging.Abstractions/10.0.1",
-        "Microsoft.Extensions.Logging/10.0.1",
-        "Microsoft.Extensions.Options/10.0.1",
-        "Microsoft.Extensions.Primitives/10.0.1",
-        "Microsoft.IdentityModel.Abstractions/7.1.2",
-        "Microsoft.IdentityModel.JsonWebTokens/7.1.2",
-        "Microsoft.IdentityModel.Logging/7.1.2",
-        "Microsoft.IdentityModel.Protocols.OpenIdConnect/7.1.2",
-        "Microsoft.IdentityModel.Protocols/7.1.2",
-        "Microsoft.IdentityModel.Tokens/7.1.2",
+        "Microsoft.Extensions.DependencyModel/10.0.0",
+        "Microsoft.IdentityModel.Abstractions/8.19.2",
+        "Microsoft.IdentityModel.JsonWebTokens/8.19.2",
+        "Microsoft.IdentityModel.Logging/8.19.2",
+        "Microsoft.IdentityModel.Protocols.OpenIdConnect/8.19.2",
+        "Microsoft.IdentityModel.Protocols/8.19.2",
+        "Microsoft.IdentityModel.Tokens/8.19.2",
         "Microsoft.OpenApi/1.6.14",
         "MySqlConnector/2.6.1",
         "RBush/4.0.0",
-        "SQLitePCLRaw.bundle_e_sqlite3/2.1.11",
-        "SQLitePCLRaw.core/2.1.11",
-        "SQLitePCLRaw.lib.e_sqlite3/2.1.11",
-        "SQLitePCLRaw.provider.e_sqlite3/2.1.11",
-        "Serilog.AspNetCore/8.0.3",
-        "Serilog.Extensions.Hosting/8.0.0",
-        "Serilog.Extensions.Logging/8.0.0",
-        "Serilog.Formatting.Compact/2.0.0",
-        "Serilog.Settings.Configuration/8.0.4",
-        "Serilog.Sinks.Console/5.0.0",
-        "Serilog.Sinks.Debug/2.0.0",
-        "Serilog.Sinks.File/6.0.0",
-        "Serilog/4.0.0",
+        "SQLitePCLRaw.bundle_e_sqlite3/2.1.13",
+        "SQLitePCLRaw.core/2.1.13",
+        "SQLitePCLRaw.lib.e_sqlite3/2.1.13",
+        "SQLitePCLRaw.provider.e_sqlite3/2.1.13",
+        "Serilog.AspNetCore/10.0.0",
+        "Serilog.Extensions.Hosting/10.0.0",
+        "Serilog.Extensions.Logging/10.0.0",
+        "Serilog.Formatting.Compact/3.0.0",
+        "Serilog.Settings.Configuration/10.0.0",
+        "Serilog.Sinks.Console/6.1.1",
+        "Serilog.Sinks.Debug/3.0.0",
+        "Serilog.Sinks.File/7.0.0",
+        "Serilog/4.3.0",
         "SixLabors.Fonts/1.0.0",
         "Swashbuckle.AspNetCore.Swagger/6.6.2",
         "Swashbuckle.AspNetCore.SwaggerGen/6.6.2",
         "Swashbuckle.AspNetCore.SwaggerUI/6.6.2",
         "Swashbuckle.AspNetCore/6.6.2",
-        "System.Diagnostics.DiagnosticSource/10.0.1",
         "System.IO.Packaging/8.0.1",
-        "System.IdentityModel.Tokens.Jwt/7.1.2",
-        "System.Memory/4.5.4"
+        "System.IdentityModel.Tokens.Jwt/8.19.2",
+        "YamlDotNet/16.3.0"
       ],
       "issues": []
     },
     {
       "project": "SwitchYard.WebApi/SwitchYard.SketchLayout/SwitchYard.SketchLayout.csproj",
-      "projectSha256": "8bfbe2bf0c6036509cacdfd064a59d230c80b49cac589bd8119be4e9f07c9084",
+      "projectSha256": "e1a91ad3b17614202de10e44136c7dbcc5e9cf97d5dea39cdae0418edeb2e8b9",
       "targetFrameworks": [
-        "net8.0"
+        "net10.0"
       ],
       "directReferences": [],
       "projectReferences": [],
       "assetsProjectReferences": {
-        "net8.0": []
+        "net10.0": []
       },
       "assets": "SwitchYard.WebApi/SwitchYard.SketchLayout/obj/project.assets.json",
       "resolvedTargets": [
-        "net8.0"
+        "net10.0"
+      ],
+      "resolvedPackages": [],
+      "issues": []
+    },
+    {
+      "project": "SwitchYard.WebApi/SwitchYard.SpeedProfile/SwitchYard.SpeedProfile.csproj",
+      "projectSha256": "7671374c040e804e41c51102a5a9341a80acce6d386fc4b9fed794ef1793dd9b",
+      "targetFrameworks": [
+        "net10.0"
+      ],
+      "directReferences": [],
+      "projectReferences": [],
+      "assetsProjectReferences": {
+        "net10.0": []
+      },
+      "assets": "SwitchYard.WebApi/SwitchYard.SpeedProfile/obj/project.assets.json",
+      "resolvedTargets": [
+        "net10.0"
       ],
       "resolvedPackages": [],
       "issues": []
     },
     {
       "project": "tools/SQLiteToMySqlMigrator/SQLiteToMySqlMigrator.csproj",
-      "projectSha256": "5016873fb86e6818029499ad8b5c634c70546558bcd2d0a6ed1a378854c22c79",
+      "projectSha256": "bed305a363018d9d5faf446ac3a80411aadbc00c90153000d7c748d656534244",
       "targetFrameworks": [
-        "net8.0"
+        "net10.0"
       ],
       "directReferences": [
         {
           "id": "Microsoft.Data.Sqlite",
-          "requestedVersion": "10.0.1"
+          "requestedVersion": "10.0.15"
         },
         {
           "id": "MySqlConnector",
-          "requestedVersion": "2.4.0"
+          "requestedVersion": "2.6.1"
         }
       ],
       "projectReferences": [],
       "assetsProjectReferences": {
-        "net8.0": []
+        "net10.0": []
       },
       "assets": "tools/SQLiteToMySqlMigrator/obj/project.assets.json",
       "resolvedTargets": [
-        "net8.0"
+        "net10.0"
       ],
       "resolvedPackages": [
-        "Microsoft.Data.Sqlite.Core/10.0.1",
-        "Microsoft.Data.Sqlite/10.0.1",
+        "Microsoft.Data.Sqlite.Core/10.0.15",
+        "Microsoft.Data.Sqlite/10.0.15",
         "Microsoft.Extensions.DependencyInjection.Abstractions/8.0.2",
         "Microsoft.Extensions.Logging.Abstractions/8.0.2",
-        "MySqlConnector/2.4.0",
-        "SQLitePCLRaw.bundle_e_sqlite3/2.1.11",
-        "SQLitePCLRaw.core/2.1.11",
-        "SQLitePCLRaw.lib.e_sqlite3/2.1.11",
-        "SQLitePCLRaw.provider.e_sqlite3/2.1.11",
-        "System.Memory/4.5.3"
+        "MySqlConnector/2.6.1",
+        "SQLitePCLRaw.bundle_e_sqlite3/2.1.13",
+        "SQLitePCLRaw.core/2.1.13",
+        "SQLitePCLRaw.lib.e_sqlite3/2.1.13",
+        "SQLitePCLRaw.provider.e_sqlite3/2.1.13"
       ],
       "issues": []
     }
@@ -373,6 +417,7 @@
         "SwitchYard.StationLayout/backend/SwitchYard.StationLayout.csproj",
         "SwitchYard.WebApi/SwitchYard.Capacity/SwitchYard.Capacity.csproj",
         "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj",
         "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
       ],
       "directIn": [
@@ -702,7 +747,8 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": []
     },
@@ -836,7 +882,8 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": []
     },
@@ -970,7 +1017,8 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": []
     },
@@ -1104,7 +1152,8 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": []
     },
@@ -1148,7 +1197,8 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": []
     },
@@ -1180,10 +1230,11 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ]
     },
     {
@@ -1214,7 +1265,8 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": []
     },
@@ -1286,8 +1338,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.Authentication.JwtBearer",
-      "version": "8.0.11",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.authentication.jwtbearer/8.0.11",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.authentication.jwtbearer/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1297,8 +1349,8 @@
       "copyright": "© Microsoft Corporation. All rights reserved.",
       "repository": {
         "type": "git",
-        "url": "https://github.com/dotnet/aspnetcore",
-        "commit": "47576478939fdd59b4400ad135f47938af486ab3"
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1314,7 +1366,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.authentication.jwtbearer.nuspec",
-        "sha256": "4edec2a537da50d73f71c7edcc04c40d7f10ddfd73df0743fed5f242800ee96f"
+        "sha256": "3d026ebf4ec34487c3796e6d1a75bfa055cf75e4de702c4f36559ebf8bf863da"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1326,8 +1378,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.Connections.Abstractions",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.connections.abstractions/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.connections.abstractions/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1338,7 +1390,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1354,7 +1406,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.connections.abstractions.nuspec",
-        "sha256": "3e8e63431a4d30b9c30713025cb9562888d0ef64c6767de20a6ff255def9e79d"
+        "sha256": "6b8bc01caa16cb104ec20b2cbd7d4422a14512b3423267e121507954bb5f4df1"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1364,8 +1416,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.Http.Connections.Client",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.http.connections.client/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.http.connections.client/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1376,7 +1428,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1392,7 +1444,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.http.connections.client.nuspec",
-        "sha256": "b5ca40a2b10e7c3b356b825abeeab0c900681b2b1f5bc1cc0ef3ae230cc177b4"
+        "sha256": "d40529ee89d77ae882b9d3bd69a4737526e13adc5db4940507bb2d961351d411"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1402,8 +1454,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.Http.Connections.Common",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.http.connections.common/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.http.connections.common/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1414,7 +1466,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1430,7 +1482,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.http.connections.common.nuspec",
-        "sha256": "f784aae8df9dff6261da5a425068a6a12f3bbf886d7c0ed5398c06542fdc9d79"
+        "sha256": "0a30513acb3801a94f0029fd34fb597ab10c57118b554bfd03faa0cec0d52cb7"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1440,8 +1492,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.SignalR.Client.Core",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.client.core/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.client.core/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1452,7 +1504,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1468,7 +1520,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.signalr.client.core.nuspec",
-        "sha256": "517e9db241f914de7f9ad536bc4c96f8b57eb6c4fa834b877a06da6ba935de09"
+        "sha256": "304ecd868082ce2789cf6cc71c34c297b397bc0efb614fb85695f67afa8f6824"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1478,8 +1530,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.SignalR.Client",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.client/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.client/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1490,7 +1542,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1506,7 +1558,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.signalr.client.nuspec",
-        "sha256": "5a822e92b25dfb00fe46f0ffcfba215bd55bd89ea197c8193ebdb999d6d7a3f8"
+        "sha256": "b3b28ed8faf437df645f2f69505c0a73b868435be0bc358e70d6163ccf19ba93"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1518,8 +1570,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.SignalR.Common",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.common/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.common/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1530,7 +1582,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1546,7 +1598,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.signalr.common.nuspec",
-        "sha256": "cacb016c88aea95539021fd098a53fbe2c04fc8b0a01d28d3586797a417f7eb6"
+        "sha256": "172573688f4d98087d31628f22647f311da6ac580710aed959b57ff1bc9b99f7"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1556,8 +1608,8 @@
     },
     {
       "id": "Microsoft.AspNetCore.SignalR.Protocols.Json",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.protocols.json/10.0.10",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.aspnetcore.signalr.protocols.json/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1568,7 +1620,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -1584,7 +1636,7 @@
       ],
       "nuspec": {
         "file": "microsoft.aspnetcore.signalr.protocols.json.nuspec",
-        "sha256": "d691ce9f6eb8c6b3141fb015a195957cb7bb9b27722053d25488e5ec1637ac09"
+        "sha256": "4990e43a8d17e48715a91f679944f322b26150c056fa2879b68914cfaffb5647"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1593,9 +1645,9 @@
       "directIn": []
     },
     {
-      "id": "Microsoft.Data.Sqlite.Core",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.data.sqlite.core/10.0.1",
+      "id": "Microsoft.Bcl.Cryptography",
+      "version": "10.0.2",
+      "cachePath": "<NuGet package folder>/microsoft.bcl.cryptography/10.0.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1606,7 +1658,45 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "44525024595742ebe09023abe709df51de65009b"
+      },
+      "projectUrl": "https://dot.net/",
+      "licenseFiles": [
+        {
+          "file": "THIRD-PARTY-NOTICES.TXT",
+          "kind": "notice",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ],
+      "nativeAssets": [],
+      "issues": [
+        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
+      ],
+      "nuspec": {
+        "file": "microsoft.bcl.cryptography.nuspec",
+        "sha256": "800f66eb2f30b229597ab0d86e497efa8471c6217823e4b74186c4b863361750"
+      },
+      "licenseTextStatus": "not-present-in-local-package",
+      "projects": [
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+      ],
+      "directIn": []
+    },
+    {
+      "id": "Microsoft.Data.Sqlite.Core",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.data.sqlite.core/10.0.15",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "licenseUrl": "https://licenses.nuget.org/MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://docs.microsoft.com/dotnet/standard/data/sqlite/",
       "licenseFiles": [],
@@ -1616,7 +1706,7 @@
       ],
       "nuspec": {
         "file": "microsoft.data.sqlite.core.nuspec",
-        "sha256": "8ff66c36030f075529923224016209e9426458d98622adf26ac934770b1490ab"
+        "sha256": "6690953c65aca660017382f7a55bceaaebacf8a99f309381f0ccd30e0f94b9c0"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1627,8 +1717,8 @@
     },
     {
       "id": "Microsoft.Data.Sqlite",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.data.sqlite/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.data.sqlite/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1639,7 +1729,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://docs.microsoft.com/dotnet/standard/data/sqlite/",
       "licenseFiles": [],
@@ -1649,7 +1739,7 @@
       ],
       "nuspec": {
         "file": "microsoft.data.sqlite.nuspec",
-        "sha256": "fa1481670f445cf590b9ed300275891fff6bf73b437e55bf4d56d003e4566689"
+        "sha256": "f02132cd92d7d9b6dfd77237e871c788220019ef74696f246a391f7b3b952052"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1694,91 +1784,9 @@
       "directIn": []
     },
     {
-      "id": "Microsoft.Extensions.Configuration.Abstractions",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.configuration.abstractions/8.0.0",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/runtime",
-        "commit": "5535e31a712343a63f5d7d796cd874e563e5ac14"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "19c19dcac9f3ee6302cfbc6745bb8e79f08efc4c933eb8dc5509bf14b88347ec"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [],
-      "nuspec": {
-        "file": "microsoft.extensions.configuration.abstractions.nuspec",
-        "sha256": "93dee1a923d8435a77fb5020f0de7c2949b678f65b7d354f82190ad06a084eb1"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Configuration.Binder",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.configuration.binder/8.0.0",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/runtime",
-        "commit": "5535e31a712343a63f5d7d796cd874e563e5ac14"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "19c19dcac9f3ee6302cfbc6745bb8e79f08efc4c933eb8dc5509bf14b88347ec"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [],
-      "nuspec": {
-        "file": "microsoft.extensions.configuration.binder.nuspec",
-        "sha256": "2fb91bbcd9fdba5d6c6d36b5cda06d2767357d4b89ee71332435767c65c35dd3"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
       "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencyinjection.abstractions/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencyinjection.abstractions/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1789,7 +1797,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://dot.net/",
       "licenseFiles": [
@@ -1805,45 +1813,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.dependencyinjection.abstractions.nuspec",
-        "sha256": "e802c1d0db0d23075d2e3007b9161c6ba0c2bd095da6f0ee4e45131c785522bf"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.DependencyInjection.Abstractions",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencyinjection.abstractions/10.0.10",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "microsoft.extensions.dependencyinjection.abstractions.nuspec",
-        "sha256": "0c95e70ef7abddd0120b259dd80f5677c22b4f638fb8c5aa50846c03c65a7569"
+        "sha256": "5274034231a5dfe7761da0eb457f275cad0804312d17bc1bac0b9649150c2ccf"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1894,8 +1864,8 @@
     },
     {
       "id": "Microsoft.Extensions.DependencyInjection",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencyinjection/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencyinjection/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -1906,7 +1876,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://dot.net/",
       "licenseFiles": [
@@ -1922,45 +1892,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.dependencyinjection.nuspec",
-        "sha256": "9cbd3d875ea0f126bd65264159c04e832bacb53eccffeca01d4f72fec382fcb6"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.DependencyInjection",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencyinjection/10.0.10",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "microsoft.extensions.dependencyinjection.nuspec",
-        "sha256": "bddd1cd5168cdcc297ae2609203985005d8da2533f29930b75ea993b2d847e71"
+        "sha256": "a3f512bfc191c1c72c7aee9ef5993b44043a42de1ab8fd87ae2bacf47e796021"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -1970,90 +1902,8 @@
     },
     {
       "id": "Microsoft.Extensions.DependencyModel",
-      "version": "8.0.2",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencymodel/8.0.2",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/runtime",
-        "commit": "81cabf2857a01351e5ab578947c7403a5b128ad1"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "b60b2912da28eaa6518593c9e2efb5334ee062d3c42e80d8fdfa806b3dc52977"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [],
-      "nuspec": {
-        "file": "microsoft.extensions.dependencymodel.nuspec",
-        "sha256": "81e9f8a0fdde2696d2bd27412d70688877b4160cd97391a15bcb5b2385b3b0ad"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Diagnostics.Abstractions",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.diagnostics.abstractions/8.0.0",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/runtime",
-        "commit": "5535e31a712343a63f5d7d796cd874e563e5ac14"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "19c19dcac9f3ee6302cfbc6745bb8e79f08efc4c933eb8dc5509bf14b88347ec"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [],
-      "nuspec": {
-        "file": "microsoft.extensions.diagnostics.abstractions.nuspec",
-        "sha256": "92d994ee380c3621dd1cc9bf71707e46be7b38ffc6f0aa2094efb489c6127b98"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Features",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.features/10.0.10",
+      "version": "10.0.0",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.dependencymodel/10.0.0",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2064,7 +1914,45 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
+        "commit": "b0f34d51fccc69fd334253924abd8d6853fad7aa"
+      },
+      "projectUrl": "https://dot.net/",
+      "licenseFiles": [
+        {
+          "file": "THIRD-PARTY-NOTICES.TXT",
+          "kind": "notice",
+          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
+        }
+      ],
+      "nativeAssets": [],
+      "issues": [
+        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
+      ],
+      "nuspec": {
+        "file": "microsoft.extensions.dependencymodel.nuspec",
+        "sha256": "62cb3bd8666a3d77bae317e7aecd62010cb6cb68c8c486507a3b97f3a8610ab3"
+      },
+      "licenseTextStatus": "not-present-in-local-package",
+      "projects": [
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+      ],
+      "directIn": []
+    },
+    {
+      "id": "Microsoft.Extensions.Features",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.features/10.0.15",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "licenseUrl": "https://licenses.nuget.org/MIT",
+      "authors": "Microsoft",
+      "copyright": "© Microsoft Corporation. All rights reserved.",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/dotnet/dotnet",
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://asp.net/",
       "licenseFiles": [
@@ -2080,7 +1968,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.features.nuspec",
-        "sha256": "c3b7fd6c9f669f89ea43e04da989fffe7ec6b347b9d058b5928690215261fb5a"
+        "sha256": "0687f45d8e70028fadbc6ca87bad9bf2733969ea3735c76075414f144a8cf4e5"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2089,91 +1977,9 @@
       "directIn": []
     },
     {
-      "id": "Microsoft.Extensions.FileProviders.Abstractions",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.fileproviders.abstractions/8.0.0",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/runtime",
-        "commit": "5535e31a712343a63f5d7d796cd874e563e5ac14"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "19c19dcac9f3ee6302cfbc6745bb8e79f08efc4c933eb8dc5509bf14b88347ec"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [],
-      "nuspec": {
-        "file": "microsoft.extensions.fileproviders.abstractions.nuspec",
-        "sha256": "4621946198a9b34631fb3a586c9f2890cc94f3ad9c065d6c0b07ecdd14205ce1"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Hosting.Abstractions",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.hosting.abstractions/8.0.0",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/runtime",
-        "commit": "5535e31a712343a63f5d7d796cd874e563e5ac14"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "19c19dcac9f3ee6302cfbc6745bb8e79f08efc4c933eb8dc5509bf14b88347ec"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [],
-      "nuspec": {
-        "file": "microsoft.extensions.hosting.abstractions.nuspec",
-        "sha256": "18d462f36a825dada426c6f1b72f489583a6461e4cedbff05ceb61a060b2ddd3"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
       "id": "Microsoft.Extensions.Logging.Abstractions",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.logging.abstractions/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.logging.abstractions/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2184,7 +1990,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://dot.net/",
       "licenseFiles": [
@@ -2200,45 +2006,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.logging.abstractions.nuspec",
-        "sha256": "629545146db4bbc7658199c60b08cf9ef1312dd62fcfd4e5784485c0a84123f0"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Logging.Abstractions",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.logging.abstractions/10.0.10",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "microsoft.extensions.logging.abstractions.nuspec",
-        "sha256": "bedb09d9a04ea6d879e6566e886f200ae741a364d1d5b234e09376217a948e56"
+        "sha256": "f4b0da8a935ec1db6bd7b2f2b936c4508edefddd2e53b71a5fa3d5a7b8787795"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2289,8 +2057,8 @@
     },
     {
       "id": "Microsoft.Extensions.Logging",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.logging/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.logging/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2301,7 +2069,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://dot.net/",
       "licenseFiles": [
@@ -2317,47 +2085,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.logging.nuspec",
-        "sha256": "92202412cf89063dbacfd01bb922231cf5fd924a67ca5aaa75c17e3da9119097"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ]
-    },
-    {
-      "id": "Microsoft.Extensions.Logging",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.logging/10.0.10",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "microsoft.extensions.logging.nuspec",
-        "sha256": "48ddb1f3a4421752024d12b2fa1745b46a069acaecfc775677a9c91c8c5129bc"
+        "sha256": "74ac87477302e986ce9f77692c164fd46635385ae0eba7f267e527ad9879bb36"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2367,8 +2095,8 @@
     },
     {
       "id": "Microsoft.Extensions.Options",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.options/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.options/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2379,7 +2107,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://dot.net/",
       "licenseFiles": [
@@ -2395,45 +2123,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.options.nuspec",
-        "sha256": "f5b67afbfc62ae064bc5ceb90d15f7a0f7ca6592d530bcbae9d2c858c2743a94"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Options",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.options/10.0.10",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "microsoft.extensions.options.nuspec",
-        "sha256": "ee55c6f0fca958a27d90d3c9a9d974ff1b8dd7e625565bb8219d84c3bed4e894"
+        "sha256": "4b58306496c229f2aaa6df2ea9a3dc8f3b2d670e65febceffebc965aa7d00fee"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2443,8 +2133,8 @@
     },
     {
       "id": "Microsoft.Extensions.Primitives",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.primitives/10.0.1",
+      "version": "10.0.15",
+      "cachePath": "<NuGet package folder>/microsoft.extensions.primitives/10.0.15",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2455,7 +2145,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
+        "commit": "8e0f8ed2312954727f8919d7d1c2f78b483b4ee7"
       },
       "projectUrl": "https://dot.net/",
       "licenseFiles": [
@@ -2471,45 +2161,7 @@
       ],
       "nuspec": {
         "file": "microsoft.extensions.primitives.nuspec",
-        "sha256": "d6ad3a2a41af30633ab12ff4433ff4bae9bfee0398062819e5f4f37ca80a4f13"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "Microsoft.Extensions.Primitives",
-      "version": "10.0.10",
-      "cachePath": "<NuGet package folder>/microsoft.extensions.primitives/10.0.10",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "f7d90799ce4ef09a0bb257852a57248d2a8fb8dd"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "microsoft.extensions.primitives.nuspec",
-        "sha256": "7c5215df6da89c10f7a9813d8f5c8968a7ac6870afb71129fd045c37f5861bbe"
+        "sha256": "38cf0ee702a1fe070d81004126aed373eb491712afba55a947dd04781d19c254"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2519,8 +2171,8 @@
     },
     {
       "id": "Microsoft.IdentityModel.Abstractions",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/microsoft.identitymodel.abstractions/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/microsoft.identitymodel.abstractions/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2531,7 +2183,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -2541,7 +2193,7 @@
       ],
       "nuspec": {
         "file": "microsoft.identitymodel.abstractions.nuspec",
-        "sha256": "c0488a31c13a8d20f36c7d7a46035881fa5e15e9016a65bcaab89934476f4354"
+        "sha256": "766df156c128e6edda934f6f326634cdd630440b3345c5b03407eae70c9069c8"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2551,8 +2203,8 @@
     },
     {
       "id": "Microsoft.IdentityModel.JsonWebTokens",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/microsoft.identitymodel.jsonwebtokens/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/microsoft.identitymodel.jsonwebtokens/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2563,7 +2215,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -2573,7 +2225,7 @@
       ],
       "nuspec": {
         "file": "microsoft.identitymodel.jsonwebtokens.nuspec",
-        "sha256": "82e1b6b35167d8a278a3db6a621339c7eeea71837cac6b29a539064fc784dea1"
+        "sha256": "c9396ad70e1de4fe6e799406a0d3b759027cbc7c0722fbd789df786208c85120"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2583,8 +2235,8 @@
     },
     {
       "id": "Microsoft.IdentityModel.Logging",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/microsoft.identitymodel.logging/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/microsoft.identitymodel.logging/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2595,7 +2247,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -2605,7 +2257,7 @@
       ],
       "nuspec": {
         "file": "microsoft.identitymodel.logging.nuspec",
-        "sha256": "5f91186a59bbabe7218e85b57474ead2b2547f57e5394026a647e3a493f8a6a3"
+        "sha256": "c301e4aee42dedefaa5389fd7402a126e7b395de765000cc70040deb4a4268ec"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2615,8 +2267,8 @@
     },
     {
       "id": "Microsoft.IdentityModel.Protocols.OpenIdConnect",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/microsoft.identitymodel.protocols.openidconnect/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/microsoft.identitymodel.protocols.openidconnect/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2627,7 +2279,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -2637,7 +2289,7 @@
       ],
       "nuspec": {
         "file": "microsoft.identitymodel.protocols.openidconnect.nuspec",
-        "sha256": "14dc27f45ceff73c38be8d169c97c4f656ea45eb63fb1ef13acc029da0d86f58"
+        "sha256": "2ff853e86300ed83bd8016d83d1ad824e2a6b05e8eff88e90eeae6d8549f2b5e"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2647,8 +2299,8 @@
     },
     {
       "id": "Microsoft.IdentityModel.Protocols",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/microsoft.identitymodel.protocols/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/microsoft.identitymodel.protocols/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2659,7 +2311,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -2669,7 +2321,7 @@
       ],
       "nuspec": {
         "file": "microsoft.identitymodel.protocols.nuspec",
-        "sha256": "1c70fc993408340f5f6757ca1d6f78a1618fb83dec69de0610b6a7b7448214fa"
+        "sha256": "c176a90da6a7f61745daa5bcb3a7d0843235e2bd4a3fee5edab283041b588ab8"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2679,8 +2331,8 @@
     },
     {
       "id": "Microsoft.IdentityModel.Tokens",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/microsoft.identitymodel.tokens/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/microsoft.identitymodel.tokens/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -2691,7 +2343,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -2701,7 +2353,7 @@
       ],
       "nuspec": {
         "file": "microsoft.identitymodel.tokens.nuspec",
-        "sha256": "6f0a3598f4eb5e4e022c685421ff102e00ccb67ffbdb32f624bdf06323ea6028"
+        "sha256": "6dcf230a7f5b2c08ed6b6af4e0b68db65392480f23496a76931848b7272a5a0a"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2743,40 +2395,6 @@
     },
     {
       "id": "MySqlConnector",
-      "version": "2.4.0",
-      "cachePath": "<NuGet package folder>/mysqlconnector/2.4.0",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Bradley Grainger",
-      "copyright": "Copyright 2016–2024 Bradley Grainger",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/mysql-net/MySqlConnector.git",
-        "commit": "76f8c519f746d65b1847a5bf5f168a2744589958"
-      },
-      "projectUrl": "https://mysqlconnector.net/",
-      "licenseFiles": [],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "mysqlconnector.nuspec",
-        "sha256": "5bebd4e8491d37593a3886eeb1f343b9c488e8ec0eeb73e54241ffde5c82c70f"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "tools/SQLiteToMySqlMigrator/SQLiteToMySqlMigrator.csproj"
-      ],
-      "directIn": [
-        "tools/SQLiteToMySqlMigrator/SQLiteToMySqlMigrator.csproj"
-      ]
-    },
-    {
-      "id": "MySqlConnector",
       "version": "2.6.1",
       "cachePath": "<NuGet package folder>/mysqlconnector/2.6.1",
       "license": {
@@ -2803,10 +2421,12 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj",
+        "tools/SQLiteToMySqlMigrator/SQLiteToMySqlMigrator.csproj"
       ],
       "directIn": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj",
+        "tools/SQLiteToMySqlMigrator/SQLiteToMySqlMigrator.csproj"
       ]
     },
     {
@@ -2844,8 +2464,8 @@
     },
     {
       "id": "Serilog.AspNetCore",
-      "version": "8.0.3",
-      "cachePath": "<NuGet package folder>/serilog.aspnetcore/8.0.3",
+      "version": "10.0.0",
+      "cachePath": "<NuGet package folder>/serilog.aspnetcore/10.0.0",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -2856,7 +2476,8 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/serilog/serilog-aspnetcore",
-        "commit": "4522f89cd93771d23c8130efae51140f56e8ee72"
+        "branch": "refs/heads/main",
+        "commit": "0ddce6f80a805da7a982a912f5dde9998644f103"
       },
       "projectUrl": "https://github.com/serilog/serilog-aspnetcore",
       "licenseFiles": [],
@@ -2866,7 +2487,7 @@
       ],
       "nuspec": {
         "file": "serilog.aspnetcore.nuspec",
-        "sha256": "aa2d8a3e46802cb88c949881ac9b43bab2289618004cd499aede2d719c8ce77f"
+        "sha256": "de28f50cd7c2c45719b4dce24178d024237fcca72ca75bd9bb202c823721546c"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2878,8 +2499,8 @@
     },
     {
       "id": "Serilog.Extensions.Hosting",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/serilog.extensions.hosting/8.0.0",
+      "version": "10.0.0",
+      "cachePath": "<NuGet package folder>/serilog.extensions.hosting/10.0.0",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -2890,7 +2511,8 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/serilog/serilog-extensions-hosting",
-        "commit": "11a23e34f1c7aaafa5703dd7639ba6dc1171c7f6"
+        "branch": "refs/heads/main",
+        "commit": "8d44e12b795b5f52231349340ad0d86d5a25a379"
       },
       "projectUrl": "https://github.com/serilog/serilog-extensions-hosting",
       "licenseFiles": [],
@@ -2900,7 +2522,7 @@
       ],
       "nuspec": {
         "file": "serilog.extensions.hosting.nuspec",
-        "sha256": "9fd6dec77a701eae659793d1f5e4e07a2b35d8a2e690291c92aa127783b766e1"
+        "sha256": "127b4d2815c1bb26d9ada7b24b3f8066a32ac04a205c991a1cd97de28797024e"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2910,8 +2532,8 @@
     },
     {
       "id": "Serilog.Extensions.Logging",
-      "version": "8.0.0",
-      "cachePath": "<NuGet package folder>/serilog.extensions.logging/8.0.0",
+      "version": "10.0.0",
+      "cachePath": "<NuGet package folder>/serilog.extensions.logging/10.0.0",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -2921,8 +2543,9 @@
       "copyright": null,
       "repository": {
         "type": "git",
-        "url": "https://github.com/serilog/serilog-extensions-logging.git",
-        "commit": "2138e8cad250ef15369a26ba577d61a8b4f0912e"
+        "url": "https://github.com/serilog/serilog-extensions-logging",
+        "branch": "refs/heads/main",
+        "commit": "538cf2fd64baf760950e202a00dd426c6b76e18c"
       },
       "projectUrl": "https://github.com/serilog/serilog-extensions-logging",
       "licenseFiles": [],
@@ -2932,7 +2555,7 @@
       ],
       "nuspec": {
         "file": "serilog.extensions.logging.nuspec",
-        "sha256": "6ba5e961d01c4f456995072e15c3f6a91c52c59a140bd3008294df97a5f33a58"
+        "sha256": "66df1d930a2694b0499f439ad28feb088706b377974903e2e4418305f6a5472c"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2942,8 +2565,8 @@
     },
     {
       "id": "Serilog.Formatting.Compact",
-      "version": "2.0.0",
-      "cachePath": "<NuGet package folder>/serilog.formatting.compact/2.0.0",
+      "version": "3.0.0",
+      "cachePath": "<NuGet package folder>/serilog.formatting.compact/3.0.0",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -2953,7 +2576,8 @@
       "copyright": null,
       "repository": {
         "type": "git",
-        "url": "https://github.com/serilog/serilog-formatting-compact"
+        "url": "https://github.com/serilog/serilog-formatting-compact",
+        "commit": "8472ad8ccb97432ca7efbe78d8bc0eaf61db5356"
       },
       "projectUrl": "https://github.com/serilog/serilog-formatting-compact",
       "licenseFiles": [],
@@ -2963,7 +2587,7 @@
       ],
       "nuspec": {
         "file": "serilog.formatting.compact.nuspec",
-        "sha256": "6853f660cfa1a0c55c34ab835593e6bd697c3dc14241322564784462dd76a386"
+        "sha256": "ae4ccc1b4a71d372d63af397e740e5c18426aab45cc660486beabb372011b138"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -2973,8 +2597,8 @@
     },
     {
       "id": "Serilog.Settings.Configuration",
-      "version": "8.0.4",
-      "cachePath": "<NuGet package folder>/serilog.settings.configuration/8.0.4",
+      "version": "10.0.0",
+      "cachePath": "<NuGet package folder>/serilog.settings.configuration/10.0.0",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -2984,8 +2608,9 @@
       "copyright": null,
       "repository": {
         "type": "git",
-        "url": "https://github.com/serilog/serilog-settings-configuration.git",
-        "commit": "71ba0e33a2cfb9802be163fcc6438a8104a54d6d"
+        "url": "https://github.com/serilog/serilog-settings-configuration",
+        "branch": "refs/heads/main",
+        "commit": "1c40c46d1a3a988fcce0a595959e31b4fcb1dda0"
       },
       "projectUrl": "https://github.com/serilog/serilog-settings-configuration",
       "licenseFiles": [],
@@ -2995,7 +2620,7 @@
       ],
       "nuspec": {
         "file": "serilog.settings.configuration.nuspec",
-        "sha256": "086ec3ad578793568645a9f46efbdd0b352f8ecc4cf557d45d2cc06141ddcc2a"
+        "sha256": "4b8d31330aeae0de5375c86184de6ae546643fea199954257a859e547106c5b1"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3030,17 +2655,16 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
       ],
       "directIn": [
         "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
       ]
     },
     {
-      "id": "Serilog.Sinks.Debug",
-      "version": "2.0.0",
-      "cachePath": "<NuGet package folder>/serilog.sinks.debug/2.0.0",
+      "id": "Serilog.Sinks.Console",
+      "version": "6.1.1",
+      "cachePath": "<NuGet package folder>/serilog.sinks.console/6.1.1",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -3050,7 +2674,41 @@
       "copyright": null,
       "repository": {
         "type": "git",
-        "url": "https://github.com/serilog/serilog-sinks-debug"
+        "url": "https://github.com/serilog/serilog-sinks-console",
+        "branch": "refs/heads/main",
+        "commit": "b3cb1f042f5636161b831fa8816d70d865a5eec4"
+      },
+      "projectUrl": "https://github.com/serilog/serilog-sinks-console",
+      "licenseFiles": [],
+      "nativeAssets": [],
+      "issues": [
+        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
+      ],
+      "nuspec": {
+        "file": "serilog.sinks.console.nuspec",
+        "sha256": "b3f5b2596a6e183b0a653cec1d53273d32fb341f5dab38554976922fea4dcaf7"
+      },
+      "licenseTextStatus": "not-present-in-local-package",
+      "projects": [
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+      ],
+      "directIn": []
+    },
+    {
+      "id": "Serilog.Sinks.Debug",
+      "version": "3.0.0",
+      "cachePath": "<NuGet package folder>/serilog.sinks.debug/3.0.0",
+      "license": {
+        "type": "expression",
+        "value": "Apache-2.0"
+      },
+      "licenseUrl": "https://licenses.nuget.org/Apache-2.0",
+      "authors": "Serilog Contributors",
+      "copyright": null,
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/serilog/serilog-sinks-debug.git",
+        "commit": "ee5eca4093be269bf3c1b609e6c2088d79a1b132"
       },
       "projectUrl": "https://github.com/serilog/serilog-sinks-debug",
       "licenseFiles": [],
@@ -3060,7 +2718,7 @@
       ],
       "nuspec": {
         "file": "serilog.sinks.debug.nuspec",
-        "sha256": "1e769682ac3eef12f871b7efbaad9c338f52160c4e78f2d577a437459a446e12"
+        "sha256": "eebec5608115eb0cc624288bf2dbb2a211abd368c6bc98e772ed64a7f901a5b3"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3096,11 +2754,44 @@
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+      ],
+      "directIn": [
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+      ]
+    },
+    {
+      "id": "Serilog.Sinks.File",
+      "version": "7.0.0",
+      "cachePath": "<NuGet package folder>/serilog.sinks.file/7.0.0",
+      "license": {
+        "type": "expression",
+        "value": "Apache-2.0"
+      },
+      "licenseUrl": "https://licenses.nuget.org/Apache-2.0",
+      "authors": "Serilog Contributors",
+      "copyright": null,
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/serilog/serilog-sinks-file",
+        "branch": "refs/heads/main",
+        "commit": "23c732a8658a0df2a5434fe69b0011800b14f0da"
+      },
+      "projectUrl": "https://github.com/serilog/serilog-sinks-file",
+      "licenseFiles": [],
+      "nativeAssets": [],
+      "issues": [
+        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
+      ],
+      "nuspec": {
+        "file": "serilog.sinks.file.nuspec",
+        "sha256": "269ff2dccec088353ff0f9a97b1f2636228d83a072a462a74fd6d68177877fbc"
+      },
+      "licenseTextStatus": "not-present-in-local-package",
+      "projects": [
         "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
       ],
       "directIn": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
         "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
       ]
     },
@@ -3133,11 +2824,45 @@
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
         "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ],
       "directIn": [
-        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj"
+        "SwitchYard.WebApi/SwitchYard.CapacityAgent/SwitchYard.CapacityAgent.csproj",
+        "SwitchYard.WebApi/SwitchYard.CapacitySolver/SwitchYard.CapacitySolver.csproj"
       ]
+    },
+    {
+      "id": "Serilog",
+      "version": "4.3.0",
+      "cachePath": "<NuGet package folder>/serilog/4.3.0",
+      "license": {
+        "type": "expression",
+        "value": "Apache-2.0"
+      },
+      "licenseUrl": "https://licenses.nuget.org/Apache-2.0",
+      "authors": "Serilog Contributors",
+      "copyright": "Copyright © Serilog Contributors",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/serilog/serilog",
+        "branch": "refs/heads/main",
+        "commit": "726e29c5b172aa8813285be1ad8cc728fd531eab"
+      },
+      "projectUrl": "https://serilog.net/",
+      "licenseFiles": [],
+      "nativeAssets": [],
+      "issues": [
+        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
+      ],
+      "nuspec": {
+        "file": "serilog.nuspec",
+        "sha256": "287fd0fb5447905a3d0fb2139ad66397d6a2ebc63afcd344410a95233f1d01a9"
+      },
+      "licenseTextStatus": "not-present-in-local-package",
+      "projects": [
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+      ],
+      "directIn": []
     },
     {
       "id": "SixLabors.Fonts",
@@ -3173,8 +2898,8 @@
     },
     {
       "id": "SQLitePCLRaw.bundle_e_sqlite3",
-      "version": "2.1.11",
-      "cachePath": "<NuGet package folder>/sqlitepclraw.bundle_e_sqlite3/2.1.11",
+      "version": "2.1.13",
+      "cachePath": "<NuGet package folder>/sqlitepclraw.bundle_e_sqlite3/2.1.13",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -3194,7 +2919,7 @@
       ],
       "nuspec": {
         "file": "sqlitepclraw.bundle_e_sqlite3.nuspec",
-        "sha256": "f8204aad2733babf578b5935a7c75acac78eafd22eb7467cef25d305b7e06a10"
+        "sha256": "f04f469c99056d21b928d6677ae2cd6db582fa0228ce934741ecefa2fae3c09d"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3205,8 +2930,8 @@
     },
     {
       "id": "SQLitePCLRaw.core",
-      "version": "2.1.11",
-      "cachePath": "<NuGet package folder>/sqlitepclraw.core/2.1.11",
+      "version": "2.1.13",
+      "cachePath": "<NuGet package folder>/sqlitepclraw.core/2.1.13",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -3226,7 +2951,7 @@
       ],
       "nuspec": {
         "file": "sqlitepclraw.core.nuspec",
-        "sha256": "6561e062a5e659ded08feb24f13b70606678c1912bb655a3c24599a75490d4ae"
+        "sha256": "8e410ff52c26114c7c3124cf3e77d663abbd9ec49801324ed1bc1aa7ea1c91ae"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3237,8 +2962,8 @@
     },
     {
       "id": "SQLitePCLRaw.lib.e_sqlite3",
-      "version": "2.1.11",
-      "cachePath": "<NuGet package folder>/sqlitepclraw.lib.e_sqlite3/2.1.11",
+      "version": "2.1.13",
+      "cachePath": "<NuGet package folder>/sqlitepclraw.lib.e_sqlite3/2.1.13",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -3271,7 +2996,6 @@
         "runtimes/maccatalyst-x64/native/libe_sqlite3.dylib",
         "runtimes/osx-arm64/native/libe_sqlite3.dylib",
         "runtimes/osx-x64/native/libe_sqlite3.dylib",
-        "runtimes/win-arm/native/e_sqlite3.dll",
         "runtimes/win-arm64/native/e_sqlite3.dll",
         "runtimes/win-x64/native/e_sqlite3.dll",
         "runtimes/win-x86/native/e_sqlite3.dll"
@@ -3282,7 +3006,7 @@
       ],
       "nuspec": {
         "file": "sqlitepclraw.lib.e_sqlite3.nuspec",
-        "sha256": "fba9ca3b4fc13b6e2c118a898d760750046b099af3a56740c2017005e71ad1e4"
+        "sha256": "5e0800665aeb09107c3b45e1162109efb9b83dbaad987a4eca5d686d34769e86"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3293,8 +3017,8 @@
     },
     {
       "id": "SQLitePCLRaw.provider.e_sqlite3",
-      "version": "2.1.11",
-      "cachePath": "<NuGet package folder>/sqlitepclraw.provider.e_sqlite3/2.1.11",
+      "version": "2.1.13",
+      "cachePath": "<NuGet package folder>/sqlitepclraw.provider.e_sqlite3/2.1.13",
       "license": {
         "type": "expression",
         "value": "Apache-2.0"
@@ -3314,7 +3038,7 @@
       ],
       "nuspec": {
         "file": "sqlitepclraw.provider.e_sqlite3.nuspec",
-        "sha256": "55c4de0d90d48c4b2365ff63ce939a7d87346dcb4d932830d28fc2c316439f07"
+        "sha256": "d31fbb24bed1097f15170bc81b1de4832213f9d50deab423ec8c7aa16995b1c7"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3453,47 +3177,9 @@
       ]
     },
     {
-      "id": "System.Diagnostics.DiagnosticSource",
-      "version": "10.0.1",
-      "cachePath": "<NuGet package folder>/system.diagnostics.diagnosticsource/10.0.1",
-      "license": {
-        "type": "expression",
-        "value": "MIT"
-      },
-      "licenseUrl": "https://licenses.nuget.org/MIT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": {
-        "type": "git",
-        "url": "https://github.com/dotnet/dotnet",
-        "commit": "fad253f51b461736dfd3cd9c15977bb7493becef"
-      },
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "6d15e10a101c6bfff2ab4429ed061bf76c456fc4b23ad6b03e0d0f8377148a21"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
-      ],
-      "nuspec": {
-        "file": "system.diagnostics.diagnosticsource.nuspec",
-        "sha256": "43fe9f31603495d047289ed96664f8d707071dfa4edc61f8ac91b062e025dc57"
-      },
-      "licenseTextStatus": "not-present-in-local-package",
-      "projects": [
-        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
-      ],
-      "directIn": []
-    },
-    {
       "id": "System.IdentityModel.Tokens.Jwt",
-      "version": "7.1.2",
-      "cachePath": "<NuGet package folder>/system.identitymodel.tokens.jwt/7.1.2",
+      "version": "8.19.2",
+      "cachePath": "<NuGet package folder>/system.identitymodel.tokens.jwt/8.19.2",
       "license": {
         "type": "expression",
         "value": "MIT"
@@ -3504,7 +3190,7 @@
       "repository": {
         "type": "git",
         "url": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
-        "commit": "a607fa5e0005a6178cf1d2fed4fa0f8179cdb186"
+        "commit": "25d90ed3f48854036d444541a049089ccd198707"
       },
       "projectUrl": "https://github.com/AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet",
       "licenseFiles": [],
@@ -3514,7 +3200,7 @@
       ],
       "nuspec": {
         "file": "system.identitymodel.tokens.jwt.nuspec",
-        "sha256": "adf7283d61b4127df0941c7a78f1f61601532b8441d5bae421e3a3d2987c3aab"
+        "sha256": "eb8d8d16aa5d2da73b62d0f77281cf54d29854fca29b3515b0e1405e7874daec"
       },
       "licenseTextStatus": "not-present-in-local-package",
       "projects": [
@@ -3564,76 +3250,38 @@
       "directIn": []
     },
     {
-      "id": "System.Memory",
-      "version": "4.5.3",
-      "cachePath": "<NuGet package folder>/system.memory/4.5.3",
-      "license": null,
-      "licenseUrl": "https://github.com/dotnet/corefx/blob/master/LICENSE.TXT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": null,
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "7864a01e2fdef7e8fdf81b906efb1466f083206affea7ba7e6dadea429754765"
-        }
-      ],
+      "id": "YamlDotNet",
+      "version": "16.3.0",
+      "cachePath": "<NuGet package folder>/yamldotnet/16.3.0",
+      "license": {
+        "type": "expression",
+        "value": "MIT"
+      },
+      "licenseUrl": "https://licenses.nuget.org/MIT",
+      "authors": "Antoine Aubry",
+      "copyright": "Copyright (c) Antoine Aubry and contributors",
+      "repository": {
+        "type": "git",
+        "url": "https://github.com/aaubry/YamlDotNet",
+        "commit": "ae480660f4fb26f3eb0b41c1d1fcf21c0e9d9e73"
+      },
+      "projectUrl": "https://github.com/aaubry/YamlDotNet/wiki",
+      "licenseFiles": [],
       "nativeAssets": [],
       "issues": [
-        "No modern nuspec license declaration; inspect local text and upstream version."
+        "No standalone license/copyright text found; nuspec expressions and URLs are not license texts."
       ],
       "nuspec": {
-        "file": "system.memory.nuspec",
-        "sha256": "d38da361a4741fa4f1ad0c6d83489f450affdea4caefe3bcd3d3e19290b235c4"
+        "file": "yamldotnet.nuspec",
+        "sha256": "f1573d3b0c83844d8ed3ae016240cb18cd3674b8f5d82b40fcccbe49ff97774e"
       },
-      "licenseTextStatus": "local-text-found-review-scope",
-      "projects": [
-        "tools/SQLiteToMySqlMigrator/SQLiteToMySqlMigrator.csproj"
-      ],
-      "directIn": []
-    },
-    {
-      "id": "System.Memory",
-      "version": "4.5.4",
-      "cachePath": "<NuGet package folder>/system.memory/4.5.4",
-      "license": null,
-      "licenseUrl": "https://github.com/dotnet/corefx/blob/master/LICENSE.TXT",
-      "authors": "Microsoft",
-      "copyright": "© Microsoft Corporation. All rights reserved.",
-      "repository": null,
-      "projectUrl": "https://dot.net/",
-      "licenseFiles": [
-        {
-          "file": "LICENSE.TXT",
-          "kind": "license-or-copyright",
-          "sha256": "d7a68596ab69b06f51ca278a6545148e4269a9381c26d597c13df5d88e08cf5b"
-        },
-        {
-          "file": "THIRD-PARTY-NOTICES.TXT",
-          "kind": "notice",
-          "sha256": "7864a01e2fdef7e8fdf81b906efb1466f083206affea7ba7e6dadea429754765"
-        }
-      ],
-      "nativeAssets": [],
-      "issues": [
-        "No modern nuspec license declaration; inspect local text and upstream version."
-      ],
-      "nuspec": {
-        "file": "system.memory.nuspec",
-        "sha256": "b58115244a5d8817c65017d55b2d3a4ede57feb1a0f55ab4a70493a23460ea89"
-      },
-      "licenseTextStatus": "local-text-found-review-scope",
+      "licenseTextStatus": "not-present-in-local-package",
       "projects": [
         "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
       ],
-      "directIn": []
+      "directIn": [
+        "SwitchYard.WebApi/SwitchYard.Service/SwitchYard.Service.csproj"
+      ]
     }
   ]
 }

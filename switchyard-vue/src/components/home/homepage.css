@@ -35,6 +35,9 @@
 .hero h1 { font-size: clamp(38px, 4.6vw, 66px); font-weight: 600; letter-spacing: -2.8px; line-height: 1.18; }
 .hero-description { max-width: 780px; margin-top: 26px !important; font-size: 20px; line-height: 1.8; color: var(--muted); }
 .hero-module-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; max-width: 900px; margin-top: 34px; }
+.hero-module { display: grid; grid-template-rows: 1fr auto; gap: 8px; }
+.hero-module .module-overview { align-self: end; justify-self: start; color: #56634d; text-decoration: underline; text-decoration-color: #b9c1b2; text-underline-offset: 4px; }
+.hero-module .module-overview:hover { text-decoration-color: currentColor; }
 .homepage .hero-module-links .button { justify-content: space-between; white-space: normal; text-align: left; background: #ededed; color: var(--ink); border-color: #dedede; }
 .homepage .hero-module-links .button:hover { background: #e1e1e1; border-color: #cfcfcf; }
 .hero-tech-link { margin-top: 20px; }
@@ -152,7 +155,7 @@
     .footer-team { grid-column: 1 / -1; }.footer-bottom { margin-top: 33px; flex-wrap: wrap; font-size: 10px; }
 }
 @media (max-width: 600px) {
-    .hero-module-links { grid-template-columns: 1fr; }
+    .hero-module-links { grid-template-columns: 1fr; gap: 18px; }
 }
 @media (prefers-reduced-motion: reduce) {
     .homepage *, .homepage *::before, .homepage *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }

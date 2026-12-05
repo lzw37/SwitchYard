@@ -1,6 +1,6 @@
 # SwitchYard.SpeedProfile
 
-独立的 .NET 8 列车牵引/制动速度曲线计算库，无第三方运行时依赖。已加入后端解决方案，并由 SwitchYard.Service 引用。类库调用入口为 `SpeedProfileCalculator.Calculate`。后端 Service 另提供带 JWT 认证的 `POST /api/SpeedProfile/calculate`，前端牵引模块已通过该接口计算；契约和单位转换见 [API.md](API.md)。
+独立的 .NET 10 列车牵引/制动速度曲线计算库，无第三方运行时依赖。已加入后端解决方案，并由 SwitchYard.Service 引用。类库调用入口为 `SpeedProfileCalculator.Calculate`。后端 Service 另提供带 JWT 认证的 `POST /api/SpeedProfile/calculate`，前端牵引模块已通过该接口计算；契约和单位转换见 [API.md](API.md)。
 
 本组件选择性移植 [TrainRuns.jl v1.0.4](https://github.com/railtoolkit/TrainRuns.jl/tree/529cdd1d2a158077440ce4e3093a8b875a1191fb) 的反向制动递推、牵引力插值与运动学关系，并实现 C# 距离网格前向求解。不是完整 Julia 包的移植；候选项目、固定版本、算法边界见 [RESEARCH.md](RESEARCH.md)。
 

@@ -198,7 +198,7 @@ A repair displayed during readonly loading or a local import does not mean the d
 
 ## 7. Backend host integration
 
-The shared backend targets `net8.0;net10.0` and depends on ASP.NET Core and ACadSharp `3.4.29`.
+The shared backend targets `net10.0` and depends on ASP.NET Core and ACadSharp `3.4.29`.
 It does not read connection strings, execute SQL or prescribe host table names.
 Implement these interfaces, using [StationLayoutAbstractions.cs](../../SwitchYard.StationLayout/backend/StationLayoutAbstractions.cs) for exact signatures:
 

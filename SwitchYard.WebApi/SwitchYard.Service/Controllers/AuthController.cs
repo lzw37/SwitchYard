@@ -458,7 +458,7 @@ namespace SwitchYard.Service.Controllers
         {
             // Only trust HttpContext.Connection.RemoteIpAddress. The ASP.NET Core
             // ForwardedHeaders middleware (configured in Program.cs with an explicit
-            // KnownProxies / KnownNetworks list) is responsible for safely replacing
+            // KnownProxies / KnownIPNetworks list) is responsible for safely replacing
             // this value from X-Forwarded-For when requests come from trusted proxies.
             // User-controllable headers MUST NOT be read directly here because they
             // can be spoofed, allowing audit / rate-limit bypass.

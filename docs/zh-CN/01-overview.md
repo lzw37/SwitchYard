@@ -10,7 +10,7 @@ SwitchYard 面向铁路站场与枢纽课程教学、站场方案编制和计算
 
 | 入口 | 可以完成的工作 | 使用条件与边界 |
 | --- | --- | --- |
-| 首页 `/` | 进入各模块，查看功能介绍 | `/capacity-preview` 是能力模块介绍页 |
+| 首页 `/` | 通过三个入口按钮进入对应模块 | 每个按钮上方的链接可公开浏览该模块说明 |
 | 驼峰 `/hump` | 实例、平面和纵断面方案，车辆及气象条件，能量高度、速度与运行时间，间隔曲线，二维和三维播放 | 业务数据需要登录及实例权限；计算依赖完整几何和参数 |
 | 通过能力 `/capacity` | 站场图、进路和时间参数、作业过程、列车与移动、占用图表、瓶颈与能力汇总、代理求解及仿真 | 求解需单独运行计算代理；实际分析位于作业计划相关界面 |
 | 布置图分析 `/sketchlayout` | 多边形设施、出入口、有方向的作业进路、多套流程、SLP、作业冲突、交叉点概率及排队分析 | 使用独立业务数据库，共用账号；几何交叉标记与流程需正确设置 |
@@ -85,14 +85,14 @@ flowchart LR
 | 目录 | 职责 |
 | --- | --- |
 | `switchyard-vue/` | Vue 3、TypeScript、Vite、Element Plus、Pinia、vue-i18n、Three.js 主前端 |
-| `SwitchYard.WebApi/SwitchYard.Service/` | .NET 8 API、认证、数据访问、课程资源接口及求解调度 |
+| `SwitchYard.WebApi/SwitchYard.Service/` | .NET 10 API、认证、数据访问、课程资源接口及求解调度 |
 | `SwitchYard.WebApi/SwitchYard.Hump/` | 驼峰几何、阻力、能量高度、速度及间隔计算 |
 | `SwitchYard.WebApi/SwitchYard.Capacity/` | 站场、进路、占用与代理共享契约 |
 | `SwitchYard.WebApi/SwitchYard.CapacityAgent/` | .NET 10 通信代理、任务调度、对象组装调用和进程资源统计 |
 | `SwitchYard.WebApi/SwitchYard.CapacitySolver/` | .NET 10 强类型求解类库、模型注册与 OR-Tools，随 Agent 发布，由 Agent 直接调用 |
 | `SwitchYard.WebApi/SwitchYard.CapacitySolver.Tests/` | 共享领域对象、过程约束和求解模型回归 |
 | `SwitchYard.WebApi/SwitchYard.SketchLayout/` | 布置图几何、校验、冲突与排队计算 |
-| `SwitchYard.StationLayout/` | 可复用前端控件及同时面向 .NET 8 和 .NET 10 的后端模块 |
+| `SwitchYard.StationLayout/` | 可复用前端控件及面向 .NET 10 的后端模块 |
 | `scripts/deploy/` | systemd 服务、环境变量示例和配置脚本 |
 | `scripts/`、`tools/SQLiteToMySqlMigrator/` | SQLite 到 MySQL 的迁移入口及实现 |
 | `docs/README.md`、`docs/MAINTENANCE.md` | 统一文档入口和维护规则 |

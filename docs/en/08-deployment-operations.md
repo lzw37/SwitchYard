@@ -13,7 +13,7 @@ The example places the frontend at `https://app.example.com` and the API at `htt
 | Artifact | Location / requirement |
 | --- | --- |
 | `switchyard-vue/dist/` | Static Web server with History-route fallback |
-| API publish output | `/opt/switchyard/api`; ASP.NET Core 8 Runtime |
+| API publish output | `/opt/switchyard/api`; ASP.NET Core 10 Runtime |
 | Private API configuration | `/etc/switchyard/api.env`, loaded by systemd |
 | Three databases | Hump, capacity, and SketchLayout managed separately |
 | API logs | `/opt/switchyard/api/logs` |
@@ -21,7 +21,7 @@ The example places the frontend at `https://app.example.com` and the API at `htt
 | Course assets | Readable by the API service account, e.g. `/data/switchyardvid` |
 | Optional Agent | .NET 10 Runtime and HTTPS/SignalR access to the API |
 
-Use .NET 10 SDK and a Node.js version matching frontend `engines` on the build machine. The API's `net8.0` target does not mean the whole repository builds with only .NET 8 SDK. The solution includes missing or untracked test projects; publish explicit application projects for deployment.
+Use .NET 10 SDK and a Node.js version matching frontend `engines` on the build machine. The solution includes missing or untracked test projects; publish explicit application projects for deployment.
 
 The installer does not install .NET, MySQL, or Nginx, create business databases, import templates, or create the first administrator. API output must contain `Database/*.sql` and `scripts/deploy/`.
 
@@ -231,7 +231,7 @@ Rehearse restoration into separate directories/databases: startup, existing logi
 
 ## 7. SQLite to MySQL: exact scope of the supplied tool
 
-The wrapper is [`scripts/Migrate-SqliteToMySql.ps1`](../../scripts/Migrate-SqliteToMySql.ps1), implemented by the [.NET 8 migrator](../../tools/SQLiteToMySqlMigrator/Program.cs). It migrates a fixed set of 20 hump tables. It does not migrate capacity or SketchLayout; replacing `SchemaPath` does not change that scope.
+The wrapper is [`scripts/Migrate-SqliteToMySql.ps1`](../../scripts/Migrate-SqliteToMySql.ps1), implemented by the [.NET 10 migrator](../../tools/SQLiteToMySqlMigrator/Program.cs). It migrates a fixed set of 20 hump tables. It does not migrate capacity or SketchLayout; replacing `SchemaPath` does not change that scope.
 
 The tables are `user`, `refreshtoken`, `humpinstance`, `slopeline`, `position`, `positionsegment`, `switch`, `retarder`, `wagonconcept`, `operationcondition`, `humpscheme`, `vposition`, `vpositionsegment`, `humpcalculation`, `humpcalculationdata`, `retarderstatus`, `headwaycheckscheme`, `headwaycheckwagon`, `headwaycheckdata`, and `headwaycheckresult`.
 

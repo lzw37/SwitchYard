@@ -17,13 +17,13 @@
 
 | 文件 / 服务 | 用途 |
 | --- | --- |
-| [根 Dockerfile](../../Dockerfile) | .NET 10 SDK 构建指定 Service 项目，发布 `net8.0`，使用 ASP.NET Core 8 Debian bookworm-slim 运行镜像和非 root `app` 用户 |
+| [根 Dockerfile](../../Dockerfile) | .NET 10 SDK 构建指定 Service 项目，发布 `net10.0`，使用基于 Ubuntu 24.04（Noble）的 ASP.NET Core 10 运行镜像和非 root `app` 用户 |
 | [前端 Dockerfile](../../switchyard-vue/Dockerfile) | Node.js 24 多阶段构建 Vue 与本地站场前端依赖，使用 Nginx 提供静态页面和反向代理 |
 | [compose.yaml](../../compose.yaml) | 编排 `api`、`frontend`、网络、健康检查和持久化挂载 |
 | [.env.docker.example](../../.env.docker.example) | 部署环境变量模板；复制后填写私有配置 |
 | [容器 API 基础配置](../../deploy/docker/api.appsettings.json) | 容器专用的干净配置，实际凭据通过环境变量注入 |
 
-构建上下文是**仓库根目录**，必须保留 `SwitchYard.StationLayout` 等被引用的项目。站场后端包含多目标框架，构建阶段采用 .NET 10 SDK；运行 API 的镜像仍是 ASP.NET Core 8。Compose 不启动 MySQL，也不启动交互式 CapacityAgent。需要模型求解时，按[Agent 安装说明](07-installation.md#7-安装-capacityagent)在可访问本站的计算机单独运行 Agent，API 根地址填写浏览器访问本站所用的地址。
+构建上下文是**仓库根目录**，必须保留 `SwitchYard.StationLayout` 等被引用的项目。Compose 不启动 MySQL，也不启动交互式 CapacityAgent。需要模型求解时，按[Agent 安装说明](07-installation.md#7-安装-capacityagent)在可访问本站的计算机单独运行 Agent，API 根地址填写浏览器访问本站所用的地址。
 
 ## 2. 部署前准备
 

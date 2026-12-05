@@ -17,13 +17,13 @@ Browser → host port 8080 (Docker port forwarding) → frontend:80 (Nginx)
 
 | File / service | Purpose |
 | --- | --- |
-| [Root Dockerfile](../../Dockerfile) | Builds the specific Service project with .NET 10 SDK, publishes `net8.0`, and runs ASP.NET Core 8 Debian bookworm-slim as the non-root `app` user |
+| [Root Dockerfile](../../Dockerfile) | Builds the specific Service project with .NET 10 SDK, publishes `net10.0`, and runs ASP.NET Core 10 on Ubuntu 24.04 (Noble) as the non-root `app` user |
 | [Frontend Dockerfile](../../switchyard-vue/Dockerfile) | Builds Vue and the local station frontend dependency using Node.js 24 stages, then serves assets and proxies requests with Nginx |
 | [compose.yaml](../../compose.yaml) | Defines `api`, `frontend`, networking, health checks, and persistent mounts |
 | [.env.docker.example](../../.env.docker.example) | Template to copy and populate with private deployment values |
 | [Container API base configuration](../../deploy/docker/api.appsettings.json) | Clean container-specific configuration; real credentials are injected through the environment |
 
-The build context is the **repository root**. Keep referenced projects such as `SwitchYard.StationLayout` in place. The station backend targets multiple frameworks, so the build uses .NET 10 SDK while the API runtime remains ASP.NET Core 8. Compose does not start MySQL or the interactive CapacityAgent. For model solving, follow the [Agent installation instructions](07-installation.md#7-install-capacityagent) on a computer that can reach this site, using the same API root address that browsers use to access the site.
+The build context is the **repository root**. Keep referenced projects such as `SwitchYard.StationLayout` in place. Compose does not start MySQL or the interactive CapacityAgent. For model solving, follow the [Agent installation instructions](07-installation.md#7-install-capacityagent) on a computer that can reach this site, using the same API root address that browsers use to access the site.
 
 ## 2. Prerequisites
 

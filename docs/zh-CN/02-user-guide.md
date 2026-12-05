@@ -13,7 +13,7 @@
 | 首页 | `/` | 进入各模块、选择语言 |
 | 驼峰 | `/hump` | 平面、纵断面、计算、检算与溜放仿真 |
 | 通过能力 | `/capacity` | 站场、进路、作业计划、求解与仿真 |
-| 能力介绍 | `/capacity-preview` | 浏览能力模块介绍，不是正式求解工作区 |
+| 模块说明 | `/hump-preview`、`/capacity-preview`、`/sketchlayout-preview` | 从首页对应入口按钮上方的链接查看功能和使用流程，无需登录 |
 | 课程 | `/courses` | 教学视频、PDF 和填空练习 |
 | 布置图分析 | `/sketchlayout` | 设施、作业流程、关系与冲突分析，需登录 |
 | 登录 / 注册 | `/login` / `/createuser` | 建立登录会话或申请账号 |

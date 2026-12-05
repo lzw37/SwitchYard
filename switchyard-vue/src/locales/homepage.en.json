@@ -23,12 +23,14 @@
     "hump": {
       "label": "Hump Profile",
       "description": "Calculate energy heights, speed, elapsed time and headways between successive cuts from track geometry, longitudinal profiles, vehicle parameters and operating conditions.",
+      "overview": "Hump design guide",
       "link": "Open hump profile design"
     },
     "capacity": {
       "label": "Station Capacity",
       "description": "Use station topology, routes and operation plans to calculate section occupancy and utilization, identify bottlenecks and estimate capacity under specified statistical conditions.",
-      "link": "View station capacity overview",
+      "overview": "Capacity guide",
+      "link": "Open station capacity analysis",
       "diagram": {
         "caption": "Fig. 3-5-2 · Station layout",
         "platform1": "Platform 1",
@@ -41,6 +43,7 @@
     "sketchlayout": {
       "label": "Layout Analysis",
       "description": "Model facilities, links and workflows, classify SLP relationships by flow volume and estimate occupancy conflict probabilities under specified duration and arrival distribution assumptions.",
+      "overview": "Layout analysis guide",
       "link": "Open station layout analysis",
       "diagram": {
         "mainLine": "Main lines",
@@ -96,11 +99,11 @@
       "items": {
         "framework": {
           "label": "Framework",
-          "value": "ASP.NET Core 8"
+          "value": "ASP.NET Core 10"
         },
         "language": {
           "label": "Language",
-          "value": "C# (.NET 8)"
+          "value": "C# (.NET 10)"
         },
         "database": {
           "label": "Database",

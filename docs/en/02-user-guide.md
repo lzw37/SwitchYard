@@ -13,7 +13,7 @@ Opening a page and obtaining API authorization are separate checks; a visible pa
 | Home | `/` | Open modules and select a language |
 | Hump | `/hump` | Plan, profile, calculations, checks and rolling simulation |
 | Capacity | `/capacity` | Station layouts, routes, operation plans, solving and simulation |
-| Capacity introduction | `/capacity-preview` | Module introduction, separate from the working solver page |
+| Module guides | `/hump-preview`, `/capacity-preview`, `/sketchlayout-preview` | Follow the link above each module button on Home to read about its features and workflow. The guides are public. |
 | Courses | `/courses` | Teaching videos, PDFs and fill-in-the-blank exercises |
 | Sketch layout analysis | `/sketchlayout` | Facilities, workflows, relationships and conflicts; authentication required |
 | Login / registration | `/login` / `/createuser` | Start a session or request an account |

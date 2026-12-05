@@ -25,14 +25,14 @@
 
 | 用途 | 当前工程要求 |
 | --- | --- |
-| 仓库构建 | .NET 10 SDK，覆盖 Agent 等 `net10.0` 项目 |
-| API 运行 | ASP.NET Core 8 Runtime；Service 目标为 `net8.0` |
+| 仓库构建 | .NET 10 SDK，适用于全部 C# 项目 |
+| API 运行 | ASP.NET Core 10 Runtime，Service 目标为 `net10.0` |
 | Agent 运行 | .NET 10 Runtime；目标为 `net10.0` |
-| 迁移工具运行 | .NET 8 Runtime；通过 `dotnet run` 时需要 SDK |
+| 迁移工具运行 | .NET 10 Runtime，通过 `dotnet run` 时需要 SDK |
 | 前端构建 | Node.js `^20.19.0 || >=22.12.0`，npm |
 | 数据库 | SQLite 或 MySQL；各业务库可分别选择 |
 
-安装 .NET 10 SDK 不应被当作已经安装 ASP.NET Core 8 Runtime。先检查：
+可用以下命令查看已安装的 SDK 和运行时。API 主机需要 `Microsoft.AspNetCore.App 10.0.x`。
 
 ```powershell
 dotnet --list-sdks
@@ -41,7 +41,7 @@ node --version
 npm.cmd --version
 ```
 
-工程声明的关键依赖包括 Vue `^3.5.25`、Vite `^7.2.4`、TypeScript `~5.9.0`、API MySqlConnector `2.6.1`、Microsoft.Data.Sqlite `10.0.1`，以及 Solver 类库的 Google.OrTools `9.15.6755`。Agent 通过项目引用携带 Solver 及其运行依赖。这些是当前工程声明，不是对上游最新版本的推荐；前端实际安装版本由 `package-lock.json` 与 `npm ci` 决定。
+工程声明的关键依赖包括 Vue `^3.5.25`、Vite `^7.2.4`、TypeScript `~5.9.0`、API MySqlConnector `2.6.1`、Microsoft.Data.Sqlite `10.0.15`，以及 Solver 类库的 Google.OrTools `9.15.6755`。Agent 通过项目引用携带 Solver 及其运行依赖。这些是当前工程声明，不是对上游最新版本的推荐；前端实际安装版本由 `package-lock.json` 与 `npm ci` 决定。
 
 Solver 使用 OR-Tools 的原生组件。应在目标操作系统及架构上运行第 7.2 节的测试，并用发布后的 Agent 执行代表性任务；不要把其他系统的构建输出直接当作已验证的可用包。
 

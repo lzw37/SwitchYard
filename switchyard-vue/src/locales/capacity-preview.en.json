@@ -1,12 +1,4 @@
 {
-    "nav": {
-        "label": "Capacity module navigation",
-        "home": "Back to home",
-        "features": "Features",
-        "workflow": "Workflow",
-        "showcase": "Function details",
-        "roadmap": "Development plan"
-    },
     "hero": {
         "eyebrow": "SwitchYard / Capacity",
         "label": "Railway station operation analysis",
@@ -167,6 +159,5 @@
         "title": "Application conditions and data requirements",
         "description": "Capacity analysis requires station topology, route definitions, section occupancy parameters and train operation plans. Comparisons between schemes or plans require a consistent observation period and allowance coefficient.",
         "note": "Model solving is performed through CapacityAgent. Saturated plan solving applies to existing trains and operations. Capacity estimates depend on plan data, occupancy parameters and statistical settings."
-    },
-    "footer": "SwitchYard · Rail yard & hub teaching toolkit"
+    }
 }

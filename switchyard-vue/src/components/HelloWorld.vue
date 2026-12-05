@@ -7,6 +7,7 @@ import { ElMessage } from 'element-plus'
 import { useAuthStore } from '@/stores/auth'
 import config from '@/config'
 import HomeDiagram from './home/HomeDiagram.vue'
+import { moduleFeatures } from './home/moduleFeatures'
 
 const router = useRouter()
 const { t, locale } = useI18n({ useScope: 'global' })
@@ -14,11 +15,6 @@ const authStore = useAuthStore()
 const appVersion = ref('')
 const menuOpen = ref(false)
 const versionController = new AbortController()
-const featureModules = [
-    { key: 'hump', href: '/hump', items: ['profile', 'energy', 'headway', 'simulation'] },
-    { key: 'capacity', href: '/capacity-preview', items: ['layout', 'planning', 'analysis', 'playback'] },
-    { key: 'sketchlayout', href: '/sketchlayout', items: ['layout', 'process', 'slp', 'conflicts'] },
-] as const
 const technologyGroups = [
     { key: 'frontend', icon: Monitor, items: ['framework', 'build', 'ui', 'router', 'http'] },
     { key: 'backend', icon: Cpu, items: ['framework', 'language', 'database', 'access', 'solver'] },
@@ -126,9 +122,14 @@ onUnmounted(() => versionController.abort())
                     <h1 id="hero-title">{{ t('homepage.hero.title') }}</h1>
                     <p class="hero-description">{{ t('homepage.hero.description') }}</p>
                     <div class="hero-module-links">
-                        <RouterLink v-for="module in featureModules" :key="module.key" :to="module.href" class="button">
-                            <span>{{ t(`home.features.modules.${module.key}.title`) }}</span><ArrowRight aria-hidden="true" />
-                        </RouterLink>
+                        <div v-for="(_, module) in moduleFeatures" :key="module" class="hero-module">
+                            <RouterLink :to="{ name: `${module}-preview` }" class="text-link module-overview">
+                                {{ t(`homepage.tools.${module}.overview`) }}
+                            </RouterLink>
+                            <RouterLink :to="{ name: module }" class="button">
+                                <span>{{ t(`home.features.modules.${module}.title`) }}</span><ArrowRight aria-hidden="true" />
+                            </RouterLink>
+                        </div>
                     </div>
                     <a class="text-link hero-tech-link" href="#about" @click="scrollToSection($event, 'about')">{{ t('homepage.hero.secondary') }}<TopRight aria-hidden="true" /></a>
                 </div>
@@ -141,21 +142,21 @@ onUnmounted(() => versionController.abort())
                     <p class="section-description">{{ t('homepage.tools.description') }}</p>
                 </div>
                 <div class="tools-grid">
-                    <article v-for="(module, index) in featureModules" :key="module.key" class="tool-card" :aria-labelledby="`tool-${module.key}`">
-                        <RouterLink :to="module.href" class="tool-visual" :class="`visual-${module.key}`" :aria-label="t(`homepage.tools.${module.key}.link`)">
-                            <div class="visual-label"><span>0{{ index + 1 }} / {{ t(`homepage.tools.${module.key}.label`) }}</span><TopRight aria-hidden="true" /></div>
-                            <HomeDiagram :kind="module.key" />
+                    <article v-for="(items, module, index) in moduleFeatures" :key="module" class="tool-card" :aria-labelledby="`tool-${module}`">
+                        <RouterLink :to="{ name: `${module}-preview` }" class="tool-visual" :class="`visual-${module}`" :aria-label="t(`homepage.tools.${module}.overview`)">
+                            <div class="visual-label"><span>0{{ index + 1 }} / {{ t(`homepage.tools.${module}.label`) }}</span><TopRight aria-hidden="true" /></div>
+                            <HomeDiagram :kind="module" />
                         </RouterLink>
-                        <div class="tool-heading"><h3 :id="`tool-${module.key}`">{{ t(`home.features.modules.${module.key}.title`) }}</h3><span v-if="module.key === 'capacity'" class="preview-badge">{{ t('homepage.tools.preview') }}</span></div>
-                        <p class="tool-description">{{ t(`homepage.tools.${module.key}.description`) }}</p>
-                        <details class="tool-details">
+                        <div class="tool-heading"><h3 :id="`tool-${module}`">{{ t(`home.features.modules.${module}.title`) }}</h3><span v-if="module === 'capacity'" class="preview-badge">{{ t('homepage.tools.preview') }}</span></div>
+                        <p class="tool-description">{{ t(`homepage.tools.${module}.description`) }}</p>
+                        <details class="tool-details" open>
                             <summary>{{ t('homepage.tools.details') }}<span aria-hidden="true">+</span></summary>
                             <ul>
-                                <li v-for="item in module.items" :key="item"><h4>{{ t(`home.features.modules.${module.key}.items.${item}.title`) }}</h4><p>{{ t(`home.features.modules.${module.key}.items.${item}.description`) }}</p></li>
+                                <li v-for="item in items" :key="item"><h4>{{ t(`home.features.modules.${module}.items.${item}.title`) }}</h4><p>{{ t(`home.features.modules.${module}.items.${item}.description`) }}</p></li>
                             </ul>
-                            <p v-if="module.key === 'capacity'" class="preview-note">{{ t('home.features.modules.capacity.preview') }}</p>
+                            <p v-if="module === 'capacity'" class="preview-note">{{ t('home.features.modules.capacity.preview') }}</p>
                         </details>
-                        <RouterLink :to="module.href" class="text-link tool-link">{{ t(`homepage.tools.${module.key}.link`) }}<ArrowRight aria-hidden="true" /></RouterLink>
+                        <RouterLink :to="{ name: module }" class="text-link tool-link">{{ t(`homepage.tools.${module}.link`) }}<ArrowRight aria-hidden="true" /></RouterLink>
                     </article>
                 </div>
             </section>
@@ -222,7 +223,7 @@ onUnmounted(() => versionController.abort())
         <footer id="contact" class="site-footer page-width" tabindex="-1">
             <div class="footer-grid">
                 <div class="footer-brand"><a class="wordmark" href="#home" @click="scrollToSection($event, 'home')">SwitchYard<span class="wordmark-dot">.</span></a><p>{{ t('home.footer.tagline') }}</p><p class="footer-tagline">{{ t('homepage.footer.tagline') }}</p></div>
-                <div class="footer-column"><h3>{{ t('homepage.footer.tools') }}</h3><RouterLink v-for="module in featureModules" :key="module.key" :to="module.href">{{ t(`home.features.modules.${module.key}.title`) }}</RouterLink></div>
+                <div class="footer-column"><h3>{{ t('homepage.footer.tools') }}</h3><RouterLink v-for="(_, module) in moduleFeatures" :key="module" :to="{ name: module }">{{ t(`home.features.modules.${module}.title`) }}</RouterLink></div>
                 <div class="footer-column"><h3>{{ t('homepage.footer.project') }}</h3><a :href="sourceUrl" target="_blank" rel="noopener noreferrer">GitHub<TopRight aria-hidden="true" /></a><a :href="mirrorUrl" target="_blank" rel="noopener noreferrer">Gitee<TopRight aria-hidden="true" /></a><a :href="docsUrl" target="_blank" rel="noopener noreferrer">{{ t('homepage.footer.docs') }}<TopRight aria-hidden="true" /></a></div>
                 <div class="footer-column footer-team"><h3>{{ t('homepage.footer.team') }}</h3><p>{{ t('home.contact.maintainer.organization') }}</p><p>{{ t('home.contact.maintainer.authors') }}</p></div>
             </div>

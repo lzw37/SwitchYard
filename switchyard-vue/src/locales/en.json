@@ -982,7 +982,7 @@
                 "capacity": {
                     "title": "Station Capacity Calculation",
                     "description": "Develop station operation plans, estimate capacity and analyze bottlenecks using track topology, operation timing and section occupancy.",
-                    "preview": "The module is being developed in phases. This homepage links to the module overview; constraint solving requires a separately deployed calculation agent.",
+                    "preview": "The module is being developed in phases. Constraint solving requires a separately deployed calculation agent.",
                     "link": "View capacity module overview",
                     "items": {
                         "layout": {

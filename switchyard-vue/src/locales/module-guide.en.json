@@ -1,0 +1,37 @@
+{
+  "nav": {
+    "home": "Back to home",
+    "features": "Features",
+    "workflow": "Workflow",
+    "showcase": "Function details",
+    "roadmap": "Development plan",
+    "results": "Reading the results"
+  },
+  "footer": "SwitchYard · Rail yard & hub teaching toolkit",
+  "hump": {
+    "caption": "Longitudinal hump profile. Distance runs along the release track, with a control point at each change of gradient.",
+    "steps": [
+      { "title": "Lay out the release track", "description": "Open the plan view in a calculation instance, draw the release track and place its turnouts and retarders." },
+      { "title": "Set up wagons and conditions", "description": "Enter wagon mass, axle count and frontal area, then set the crest speed, wind speed and temperature." },
+      { "title": "Design the profile", "description": "Set the distance and elevation at each change of gradient. Link the profile to a track, wagon and operating conditions, set retarder states and calculate energy heights." },
+      { "title": "Check successive cuts", "description": "Set the pushing speed, arrange the cuts in release order and run the headway check. Follow each cut on the time curves and in the simulation." }
+    ],
+    "results": [
+      { "title": "Energy height and speed", "description": "At a given distance, compare track elevation with cumulative resistance and braking energy heights. Kinetic energy height gives the wagon speed at that point and shows the effect of a change in gradient or braking." },
+      { "title": "Running time and headway", "description": "Read each cut’s arrival time at the same location on the time–distance curves. At a turnout or retarder, the marked interval is the time the following cut enters minus the time the leading cut clears the section. A negative value indicates overlapping occupancy." }
+    ]
+  },
+  "sketchlayout": {
+    "caption": "Facilities and routes. Colors distinguish passenger, freight, locomotive and shunting movements. Circles mark route crossings.",
+    "steps": [
+      { "title": "Draw facilities and routes", "description": "Place facilities and entrances on the canvas and connect them with directed routes. Generate crossing markers and check which routes meet at each one." },
+      { "title": "Define the workflows", "description": "Select the facilities in visit order. Enter dwell times at facilities and travel times along routes, then set the number of operations for each plan." },
+      { "title": "Set analysis conditions", "description": "Choose the departure window, relationship thresholds and crossing arrival model. Set the crossing occupancy time for individual routes where needed." },
+      { "title": "Save and analyze", "description": "Save the scheme and run the analysis across all workflows. Read facility flows on the relationship chart and locate busy crossings using the conflict table and canvas." }
+    ],
+    "results": [
+      { "title": "Facility relationships", "description": "The relationship chart shows the two-way flow and the A, E, I, O or U rating for each pair of facilities. The rating uses the pair’s share relative to the busiest pair and the thresholds you set." },
+      { "title": "Crossing conflicts and queues", "description": "Crossing conflict probability is the chance that a single passage overlaps with traffic on another route. Read it alongside utilization, mean waiting time and mean queue length to identify crossings where work may accumulate." }
+    ]
+  }
+}

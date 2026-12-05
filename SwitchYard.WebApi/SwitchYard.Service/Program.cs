@@ -17,7 +17,7 @@ using SwitchYard.Capacity;
 using SwitchYard.Service.Hubs;
 using SwitchYard.Service.StationLayout;
 
-using IPNetwork = Microsoft.AspNetCore.HttpOverrides.IPNetwork;
+using IPNetwork = System.Net.IPNetwork;
 static string[] GetDisplayAddresses(string address)
 {
     if (!Uri.TryCreate(address, UriKind.Absolute, out var uri))
@@ -157,7 +157,7 @@ try
     builder.Services.Configure<ForwardedHeadersOptions>(options =>
     {
         // 清除默认的已知网络和代理
-        options.KnownNetworks.Clear();
+        options.KnownIPNetworks.Clear();
         options.KnownProxies.Clear();
         
         // 配置要处理的头部
@@ -170,7 +170,7 @@ try
         
         // 如果在容器或云环境中，可能需要添加特定的网络
         // 例如 Docker 的默认网络
-        // options.KnownNetworks.Add(new IPNetwork(IPAddress.Parse("172.17.0.0"), 16));
+        // options.KnownIPNetworks.Add(new IPNetwork(IPAddress.Parse("172.17.0.0"), 16));
         
         // 在生产环境中，为了安全考虑，应该限制已知代理
         // 在开发环境中，可以允许所有代理
@@ -178,7 +178,7 @@ try
         {
             // 开发环境：允许任何代理
             options.KnownProxies.Clear();
-            options.KnownNetworks.Clear();
+            options.KnownIPNetworks.Clear();
         }
         else
         {
@@ -187,9 +187,9 @@ try
             // options.KnownProxies.Add(IPAddress.Parse("nginx_server_ip"));
             
             // 或者添加整个内网网段
-            options.KnownNetworks.Add(new IPNetwork(IPAddress.Parse("10.0.0.0"), 8));
-            options.KnownNetworks.Add(new IPNetwork(IPAddress.Parse("172.16.0.0"), 12));
-            options.KnownNetworks.Add(new IPNetwork(IPAddress.Parse("192.168.0.0"), 16));
+            options.KnownIPNetworks.Add(new IPNetwork(IPAddress.Parse("10.0.0.0"), 8));
+            options.KnownIPNetworks.Add(new IPNetwork(IPAddress.Parse("172.16.0.0"), 12));
+            options.KnownIPNetworks.Add(new IPNetwork(IPAddress.Parse("192.168.0.0"), 16));
         }
         
         // 设置转发限制（防止头部欺骗）
