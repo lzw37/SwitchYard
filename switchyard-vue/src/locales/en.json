@@ -2165,6 +2165,11 @@
             "minutes": "{value} min",
             "subTables": {
                 "label": "Table {index}",
+                "left": "Left-side sections",
+                "tracks": "Track sections",
+                "right": "Right-side sections",
+                "restore": "Restore station layout tables",
+                "restorePrompt": "Replace this plan’s table settings with the default left-side, track, and right-side tables?",
                 "add": "Add Table",
                 "edit": "Edit Table",
                 "createTitle": "Create Operation Occupancy Time Table",

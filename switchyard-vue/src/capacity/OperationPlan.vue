@@ -994,6 +994,14 @@
                             <ActionButton
                                 :icon="Plus"
                                 @click="openCreateOperationOccupationTimeSubTableDialog" :label="t('operationPlan.operationOccupationTimeTable.subTables.add')" />
+                            <el-popconfirm v-if="hasCustomOccupationTimeTables"
+                                :title="t('operationPlan.operationOccupationTimeTable.subTables.restorePrompt')"
+                                @confirm="restoreDefaultOccupationTimeSubTables">
+                                <template #reference>
+                                    <ActionButton :icon="Refresh" variant="icon-text" :disabled="loadingOperationPlanChart || savingOperationOccupationTimeSubTableSettings"
+                                        :label="t('operationPlan.operationOccupationTimeTable.subTables.restore')" />
+                                </template>
+                            </el-popconfirm>
                         </div>
 
                         <OperationAnalysisRouteFilters v-model="occupationAnalysisRouteFilters" :routes="occupationAnalysisRouteRows" show-summary-hint>
@@ -1731,6 +1739,7 @@ import { editStationPlanSegment, editStationPlanTrack, StationPlanEditingError, 
 import { alignStationPlanEvents, StationPlanAlignmentError } from './components/stationPlanAlignment'
 import { operationPlanCellTracks, resolveOperationPlanTrackSource, planOperationPlanTrackEdit, OperationPlanTrackEditingError, type OperationPlanTrackSource } from './components/operationPlanTrackEditing'
 import { namedTrackCellNames } from './components/chartRowKinds'
+import { buildStationChartOrder, occupationTableSections } from './stationChartOrder'
 import { editStationPlanDwelling, type StationPlanDwellingTarget } from './components/stationPlanDwelling'
 import { isDwellingRoute } from './simulationDwelling'
 import { ActionStack } from '@/utils/actionStack'
@@ -2094,7 +2103,7 @@ const emit = defineEmits<{ 'model-solve': [scope: PlanNavigationScope]; 'view-pl
 const { t } = useI18n()
 
 const defaultOperationPlanID = 'default'
-const operationOccupationTimeDefaultSubTableCount = 3
+const operationOccupationTimeDefaultSubTableCount = occupationTableSections.length
 const capacityStore = useCapacityStore()
 const currentStationSchemeId = useStationSchemeSelection(() => props.selectedInstanceId)
 watch(() => capacityStore.operationPlanUpdate, update => {
@@ -2170,6 +2179,7 @@ const trainOperationPlanMovements = ref<TrainOperationPlanMovement[]>([])
 const stationRouteTimesByKey = ref<Record<string, StationRouteTimeOption[]>>({})
 const stationPlanNodeNames = ref<Record<string, string>>({})
 const stationPlanTracks = ref<StationPlanTrack[]>([])
+const stationChartOrder = shallowRef(buildStationChartOrder([], [], []))
 const stationPlanCreationScope = ref('')
 const stationPlanCreationDialogVisible = ref(false)
 const stationPlanCreationSaving = ref(false)
@@ -2253,10 +2263,9 @@ const deletingTrainOperationPlanTrains = ref(false)
 const operationOccupationTotalTimeSeconds = ref<number | null>(86400)
 const operationOccupationEmptyWasteFactor = ref(0.2)
 const operationOccupationTimeUnit = ref<OperationOccupationTimeUnit>('seconds')
-const operationOccupationTimeSubTableSequence = ref(operationOccupationTimeDefaultSubTableCount)
-const operationOccupationTimeSubTables = ref<OperationOccupationTimeSubTable[]>(
-    Array.from({ length: operationOccupationTimeDefaultSubTableCount }, (_, index) => createOperationOccupationTimeSubTable(index + 1)),
-)
+const operationOccupationTimeSubTableSequence = ref<number>(operationOccupationTimeDefaultSubTableCount)
+const operationOccupationTimeSubTables = ref(createDefaultOccupationTimeSubTables())
+const hasCustomOccupationTimeTables = computed(() => operationOccupationTimeSubTables.value.some(table => table.hasCustomSelection))
 const activeOperationOccupationTimeSubTableId = ref(operationOccupationTimeSubTables.value[0]?.id || '')
 const loadingOperationOccupationTimeSubTableSettings = ref(false)
 const operationOccupationTimeSubTableSettingsError = ref(false)
@@ -2530,7 +2539,7 @@ async function exportCapacityReport() {
         const activeFigure = stationPlanViewRef.value?.exportReportFigure(stationPlanCharts.value.find(chart => chart.chartID === activeStationPlanChartID.value)?.chartName || '', planLabels)
         const charts = stationPlanChartsConfigured.value ? stationPlanCharts.value.map(chart => {
             const selected = new Set(chart.endpointNodeIDs)
-            const available = buildStationPlanAxisGroups(stationPlanNodeOptions.value, stationPlanTracks.value, chart.endpointNodeIDs)
+            const available = orderedStationPlanAxis(stationPlanNodeOptions.value, chart.endpointNodeIDs)
             const rows = includeStationPlanThroughRows(available.filter(row => stationPlanRowNodeIDs(row).some(id => selected.has(id))), available, stationPlanTrains.value)
             return { name: chart.chartName, rows, chartID: chart.chartID }
         }) : [{ name: stationPlanCharts.value[0]?.chartName || t('operationPlan.stationPlanCharts.defaultName'), rows: stationPlanRows.value, chartID: activeStationPlanChartID.value }]
@@ -2869,6 +2878,21 @@ const operationPlanConflictMarkers = computed(() => {
     operationPlanConflicts.value.occupations.forEach((conflict, key) => occupations.set(key, marker(conflict)))
     return { movements, occupations }
 })
+const orderedPlanCells = computed<OperationPlanChartCell[]>(() => {
+    const cellsByID = new Map<string, OperationPlanChartCell>()
+    operationPlanChartCells.value.forEach((cell) => {
+        if (cell.id && !cellsByID.has(cell.id)) cellsByID.set(cell.id, cell)
+    })
+    operationPlanChartBars.value.forEach((bar) => {
+        if (bar.cellID && !cellsByID.has(bar.cellID)) {
+            cellsByID.set(bar.cellID, { id: bar.cellID, name: bar.cellID })
+        }
+    })
+    return orderChartCells([...cellsByID.values()])
+})
+function orderChartCells(cells: OperationPlanChartCell[]) {
+    return cells.sort((a, b) => stationChartOrder.value.compare('cell:' + a.id, 'cell:' + b.id))
+}
 const operationPlanChartRows = computed<OperationPlanChartRow[]>(() => {
     const barsByCellID = new Map<string, OperationPlanChartBar[]>()
     operationPlanChartBars.value.forEach((bar) => {
@@ -2877,13 +2901,7 @@ const operationPlanChartRows = computed<OperationPlanChartRow[]>(() => {
         barsByCellID.set(bar.cellID, bars)
     })
 
-    const sourceCells = new Map(operationPlanChartCells.value.map(cell => [cell.id, cell]))
-    // A server recalculation can return cells that were added since the layout was loaded.
-    barsByCellID.forEach((_, cellID) => {
-        if (!sourceCells.has(cellID)) sourceCells.set(cellID, { id: cellID, name: cellID })
-    })
-
-    return Array.from(sourceCells.values())
+    return orderedPlanCells.value
         .map((cell) => {
             const bars = assignOperationPlanChartBarLanes(barsByCellID.get(cell.id) || [])
             return {
@@ -2909,18 +2927,6 @@ const resourceOccupancyChartRows = computed<OperationPlanChartRow[]>(() => {
 const resourceOccupancyChartCellOptions = computed(() => (
     operationPlanChartRows.value.map(row => ({ id: row.cellID, name: row.cellName }))
 ))
-const operationOccupationTimeTableCells = computed<OperationPlanChartCell[]>(() => {
-    const cellsByID = new Map<string, OperationPlanChartCell>()
-    operationPlanChartCells.value.forEach((cell) => {
-        if (cell.id && !cellsByID.has(cell.id)) cellsByID.set(cell.id, cell)
-    })
-    operationPlanChartBars.value.forEach((bar) => {
-        if (bar.cellID && !cellsByID.has(bar.cellID)) {
-            cellsByID.set(bar.cellID, { id: bar.cellID, name: bar.cellID })
-        }
-    })
-    return Array.from(cellsByID.values())
-})
 const stationPlanNodeOptions = computed<StationPlanAxisRow[]>(() => {
     const nodes = new Map<string, StationPlanAxisRow>()
     const names = new Map((processConstraintCatalog.value.nodes || []).map(node => [node.id, node.name]))
@@ -2940,8 +2946,12 @@ const stationPlanNodeOptions = computed<StationPlanAxisRow[]>(() => {
     stationPlanTracks.value.forEach(track => { add(track.fromNodeID); add(track.toNodeID) })
     return [...nodes.values()]
 })
-const stationPlanAxisOptions = computed(() => buildStationPlanAxisGroups(
-    stationPlanNodeOptions.value, stationPlanTracks.value, stationPlanSettings.value.nodeIDs,
+function orderedStationPlanAxis(nodes: StationPlanAxisRow[], savedOrder: string[] | null) {
+    const rows = buildStationPlanAxisGroups(nodes, stationPlanTracks.value, savedOrder)
+    return savedOrder?.length ? rows : rows.sort((a, b) => stationChartOrder.value.compare(a.key, b.key))
+}
+const stationPlanAxisOptions = computed(() => orderedStationPlanAxis(
+    stationPlanNodeOptions.value, stationPlanSettings.value.nodeIDs,
 ))
 function stationPlanRowNodeIDs(row: StationPlanAxisRow) {
     return row.nodeIDs || [row.sourceID]
@@ -2965,7 +2975,7 @@ const stationPlanAxisDraft = computed(() => {
             knownIDs.add(id)
         }
     })
-    const rows = buildStationPlanAxisGroups(nodes, stationPlanTracks.value, stationPlanSettings.value.nodeIDs)
+    const rows = orderedStationPlanAxis(nodes, stationPlanEditingChartID.value ? stationPlanSettings.value.nodeIDs : null)
     return rows.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity))
 })
 const stationPlanActions = shallowReactive(new ActionStack())
@@ -3296,8 +3306,8 @@ const operationBottleneckSummaryRows = computed<OperationBottleneckSummaryRow[]>
 ))
 const displayOperationOccupationTimeTableCells = computed<OperationPlanChartCell[]>(() => (
     usingOperationAnalysisSnapshot.value
-        ? operationAnalysisSnapshot.value?.cells || []
-        : operationOccupationTimeTableCells.value
+        ? orderChartCells([...(operationAnalysisSnapshot.value?.cells || [])])
+        : orderedPlanCells.value
 ))
 const activeOperationOccupationTimeSubTable = computed(() => (
     operationOccupationTimeSubTables.value.find((subTable) => subTable.id === activeOperationOccupationTimeSubTableId.value) ||
@@ -3308,8 +3318,8 @@ const activeOperationOccupationTimeSubTableCellIds = computed(() => (
     normalizeOperationOccupationTimeSubTableCellIds(activeOperationOccupationTimeSubTable.value?.cellIds || [])
 ))
 const activeOperationOccupationTimeSubTableCells = computed<OperationPlanChartCell[]>(() => {
-    const selectedCellIds = new Set(activeOperationOccupationTimeSubTableCellIds.value)
-    return displayOperationOccupationTimeTableCells.value.filter((cell) => selectedCellIds.has(cell.id))
+    const cells = new Map(displayOperationOccupationTimeTableCells.value.map(cell => [cell.id, cell]))
+    return activeOperationOccupationTimeSubTableCellIds.value.flatMap(id => cells.get(id) ?? [])
 })
 const activeOperationOccupationTimeSubTableSummaryText = computed(() => (
     t('operationPlan.operationOccupationTimeTable.subTables.selectedCount', {
@@ -4145,6 +4155,11 @@ function createOperationOccupationTimeSubTable(index: number, name?: string): Op
     }
 }
 
+function createDefaultOccupationTimeSubTables() {
+    return occupationTableSections.map((section, index) => createOperationOccupationTimeSubTable(
+        index + 1, t(`operationPlan.operationOccupationTimeTable.subTables.${section}`)))
+}
+
 function formatOperationOccupationTimeSubTableLabel(subTable: OperationOccupationTimeSubTable, index: number) {
     return subTable.name?.trim() || getOperationOccupationTimeSubTableFallbackName(index + 1)
 }
@@ -4171,43 +4186,21 @@ function runWithoutOperationOccupationTimeSubTableSave(action: () => void) {
 
 function resetOperationOccupationTimeSubTables() {
     operationOccupationTimeSubTableSequence.value = operationOccupationTimeDefaultSubTableCount
-    operationOccupationTimeSubTables.value = Array.from(
-        { length: operationOccupationTimeDefaultSubTableCount },
-        (_, index) => createOperationOccupationTimeSubTable(index + 1),
-    )
+    operationOccupationTimeSubTables.value = createDefaultOccupationTimeSubTables()
     activeOperationOccupationTimeSubTableId.value = operationOccupationTimeSubTables.value[0]?.id || ''
 }
 
+function restoreDefaultOccupationTimeSubTables() {
+    resetOperationOccupationTimeSubTables()
+    syncOperationOccupationTimeSubTables(displayOperationOccupationTimeTableCells.value)
+}
+
 function syncOperationOccupationTimeSubTables(cells: OperationPlanChartCell[]) {
-    if (operationOccupationTimeSubTables.value.length === 0) {
-        operationOccupationTimeSubTables.value = [createOperationOccupationTimeSubTable(1)]
-        operationOccupationTimeSubTableSequence.value = 1
-    }
+    if (hasCustomOccupationTimeTables.value) return
 
-    const cellIds = cells.map((cell) => cell.id).filter(Boolean)
-    const availableCellIds = new Set(cellIds)
-    if (cellIds.length === 0) {
-        return
-    }
-
-    operationOccupationTimeSubTables.value = operationOccupationTimeSubTables.value.map((subTable) => ({
-        ...subTable,
-        cellIds: subTable.cellIds.filter((cellID) => availableCellIds.has(cellID)),
-    }))
-
-    if (!operationOccupationTimeSubTables.value.some((subTable) => subTable.id === activeOperationOccupationTimeSubTableId.value)) {
-        activeOperationOccupationTimeSubTableId.value = operationOccupationTimeSubTables.value[0]?.id || ''
-    }
-
-    const hasCustomSelection = operationOccupationTimeSubTables.value.some((subTable) => subTable.hasCustomSelection)
-    if (hasCustomSelection) return
-
-    const tableCount = Math.max(1, operationOccupationTimeSubTables.value.length)
-    const chunkSize = Math.max(1, Math.ceil(cellIds.length / tableCount))
-    operationOccupationTimeSubTables.value = operationOccupationTimeSubTables.value.map((subTable, index) => ({
-        ...subTable,
-        cellIds: cellIds.slice(index * chunkSize, (index + 1) * chunkSize),
-        hasCustomSelection: false,
+    const sections = stationChartOrder.value.groupCells(cells)
+    operationOccupationTimeSubTables.value = operationOccupationTimeSubTables.value.map((table, index) => ({
+        ...table, cellIds: sections[index]!,
     }))
 }
 
@@ -4308,7 +4301,7 @@ function removeOperationOccupationTimeSubTable(name: string | number) {
     if (removedIndex < 0) return
 
     const nextSubTables = operationOccupationTimeSubTables.value.filter((subTable) => subTable.id !== subTableId)
-    operationOccupationTimeSubTables.value = nextSubTables
+    operationOccupationTimeSubTables.value = nextSubTables.map(table => ({ ...table, hasCustomSelection: true }))
     if (activeOperationOccupationTimeSubTableId.value === subTableId) {
         activeOperationOccupationTimeSubTableId.value = nextSubTables[Math.min(removedIndex, nextSubTables.length - 1)]?.id || ''
     }
@@ -4336,15 +4329,8 @@ function normalizeOperationOccupationTimeSubTableSetting(item: any): OperationOc
 
 function applyOperationOccupationTimeSubTableSettings(settings: OperationOccupationTimeSubTable[]) {
     const selectedID = activeOperationOccupationTimeSubTableId.value
-    const nextSettings = settings.length > 0
-        ? settings
-        : Array.from(
-            { length: operationOccupationTimeDefaultSubTableCount },
-            (_, index) => createOperationOccupationTimeSubTable(index + 1),
-        )
-
     runWithoutOperationOccupationTimeSubTableSave(() => {
-        operationOccupationTimeSubTables.value = nextSettings.map((setting, index) => ({
+        operationOccupationTimeSubTables.value = settings.map((setting, index) => ({
             ...setting,
             name: setting.name?.trim() || getOperationOccupationTimeSubTableFallbackName(index + 1),
             cellIds: normalizeOperationOccupationTimeSubTableStoredCellIds(setting.cellIds),
@@ -4356,11 +4342,11 @@ function applyOperationOccupationTimeSubTableSettings(settings: OperationOccupat
         )
         activeOperationOccupationTimeSubTableId.value = operationOccupationTimeSubTables.value.some(item => item.id === selectedID)
             ? selectedID : operationOccupationTimeSubTables.value[0]?.id || ''
-        syncOperationOccupationTimeSubTables(displayOperationOccupationTimeTableCells.value)
     })
 }
 
 function buildOperationOccupationTimeSubTableSettingsPayload(): OperationOccupationTimeSubTableSettingPayload[] {
+    if (!hasCustomOccupationTimeTables.value) return []
     return operationOccupationTimeSubTables.value.map((subTable, index) => ({
         subTableID: subTable.id,
         subTableName: subTable.name?.trim() || getOperationOccupationTimeSubTableFallbackName(index + 1),
@@ -4877,7 +4863,7 @@ function buildOperationAnalysisSnapshotPayload() {
         stationSchemeID,
         operationPlanID,
         totalTimeSeconds,
-        cells: operationOccupationTimeTableCells.value.map((cell) => ({
+        cells: orderedPlanCells.value.map((cell) => ({
             id: cell.id,
             name: cell.name || cell.id,
         })),
@@ -6254,6 +6240,7 @@ function clearOperationPlanChart() {
     }
     stationLayoutCells.value = []
     stationPlanTracks.value = []
+    stationChartOrder.value = buildStationChartOrder([], [], [])
     stationPlanNodeNames.value = {}
     stationRouteTimesByKey.value = {}
     stationRouteEndOptions.value = []
@@ -6581,6 +6568,12 @@ async function loadTrainOperationPlan(options: PlanRefreshOptions = {}) {
             clearOperationAnalysisSnapshotState()
             const fallbackLoaded = await loadOperationAnalysisSnapshotFallback(instanceID, stationSchemeID, fallbackVersion)
             if (fallbackLoaded && fallbackVersion === operationPlanChartLoadVersion) {
+                // Historical analysis has Cell IDs but no coordinates or saved page settings.
+                await Promise.allSettled([
+                    loadOperationPlanChartResources(instanceID, stationSchemeID, fallbackVersion),
+                    loadOperationOccupationTimeSubTableSettings(instanceID, stationSchemeID, fallbackVersion),
+                ])
+                if (fallbackVersion !== operationPlanChartLoadVersion) return
                 if (activeOperationPlanTab.value === 'stationPlanView') await loadStationPlanSettings()
                 if (fallbackVersion === operationPlanChartLoadVersion) capacityReportLoadedScope.value = operationPlanScopeKey.value
             }
@@ -6636,12 +6629,19 @@ async function loadOperationPlanChartResources(instanceID: string, stationScheme
         id: readString(cell, 'id', 'ID'), name: readString(cell, 'name', 'Name') || readString(cell, 'id', 'ID'),
         linkIDs: parseRouteReferenceList(readString(cell, 'linkIDList', 'LinkIDList')),
     })).filter(cell => cell.id)
-    stationPlanNodeNames.value = Object.fromEntries(readArray(data, 'nodes', 'Nodes').map((node: any) =>
-        [readString(node, 'id', 'ID'), readString(node, 'name', 'Name')]))
-    stationPlanTracks.value = readArray(data, 'tracks', 'Tracks').map((track: any) => ({
+    const nodes = readArray(data, 'nodes', 'Nodes').map(node => ({
+        id: readString(node, 'id', 'ID'), name: readString(node, 'name', 'Name'),
+        x: readOptionalNumber(node, 'x', 'X'), y: readOptionalNumber(node, 'y', 'Y'),
+    }))
+    const links = readArray(data, 'tracks', 'Tracks').map(track => ({
         id: readString(track, 'id', 'ID'), name: readString(track, 'name', 'Name'),
         fromNodeID: readString(track, 'fromNodeID', 'FromNodeID'), toNodeID: readString(track, 'toNodeID', 'ToNodeID'),
-    })).filter(track => track.id && track.name && track.fromNodeID && track.toNodeID)
+        x1: readOptionalNumber(track, 'x1', 'X1'), y1: readOptionalNumber(track, 'y1', 'Y1'),
+        x2: readOptionalNumber(track, 'x2', 'X2'), y2: readOptionalNumber(track, 'y2', 'Y2'),
+    })).filter(track => track.id)
+    stationPlanNodeNames.value = Object.fromEntries(nodes.map(node => [node.id, node.name]))
+    stationPlanTracks.value = links.filter(track => track.name.trim() && track.fromNodeID && track.toNodeID)
+    stationChartOrder.value = buildStationChartOrder(nodes, links, stationLayoutCells.value)
     stationRouteTimesByKey.value = Object.fromEntries(readArray(data, 'routeTimes', 'RouteTimes').map((pair: any) => {
         const routeID = readString(pair, 'routeID', 'RouteID'), trainTypeID = readString(pair, 'trainTypeID', 'TrainTypeID')
         const rows = readArray(pair, 'rows', 'Rows').map(normalizeStationRouteTimeOption)
@@ -6723,22 +6723,13 @@ async function loadOperationOccupationTimeSubTableSettings(
             return
         }
 
-        runWithoutOperationOccupationTimeSubTableSave(() => {
-            resetOperationOccupationTimeSubTables()
-            syncOperationOccupationTimeSubTables(displayOperationOccupationTimeTableCells.value)
-        })
-        void nextTick(() => {
-            scheduleSaveOperationOccupationTimeSubTableSettings(0)
-        })
+        runWithoutOperationOccupationTimeSubTableSave(restoreDefaultOccupationTimeSubTables)
     } catch (error) {
         if (loadVersion !== operationPlanChartLoadVersion) return
         console.error('Failed to load operation occupation time sub table settings:', error)
         operationOccupationTimeSubTableSettingsError.value = true
         if (preserveData) return
-        runWithoutOperationOccupationTimeSubTableSave(() => {
-            resetOperationOccupationTimeSubTables()
-            syncOperationOccupationTimeSubTables(displayOperationOccupationTimeTableCells.value)
-        })
+        runWithoutOperationOccupationTimeSubTableSave(restoreDefaultOccupationTimeSubTables)
     } finally {
         if (loadVersion === operationPlanChartLoadVersion) {
             loadingOperationOccupationTimeSubTableSettings.value = false
@@ -6748,6 +6739,7 @@ async function loadOperationOccupationTimeSubTableSettings(
 
 async function saveOperationOccupationTimeSubTableSettingsNow() {
     if (
+        !occupationSubTablesDirty.value ||
         suppressOperationOccupationTimeSubTableSave ||
         loadingOperationOccupationTimeSubTableSettings.value ||
         savingOperationOccupationTimeSubTableSettings.value
@@ -6759,7 +6751,6 @@ async function saveOperationOccupationTimeSubTableSettingsNow() {
     if (!instanceID || !stationSchemeID || !operationPlanID) return
 
     const subTables = buildOperationOccupationTimeSubTableSettingsPayload()
-    if (subTables.length === 0) return
 
     const savingRevision = operationOccupationTimeSubTableSaveRevision
     occupationSubTablesDirty.value = true
@@ -6782,7 +6773,9 @@ async function saveOperationOccupationTimeSubTableSettingsNow() {
         const settings = (Array.isArray(response.data) ? response.data : [])
             .map(normalizeOperationOccupationTimeSubTableSetting)
             .filter((item): item is OperationOccupationTimeSubTable => item !== null)
-        if (settings.length > 0 && settings.length === subTables.length) {
+        if (Array.isArray(response.data) && response.data.length === 0 && subTables.length === 0) {
+            if (savingRevision === operationOccupationTimeSubTableSaveRevision) occupationSubTablesDirty.value = false
+        } else if (settings.length > 0 && settings.length === subTables.length) {
             const oldIDs = subTables.map(item => item.subTableID), newIDs = settings.map(item => item.id)
             const selectedID = savedSelectionID(oldIDs, newIDs, activeOperationOccupationTimeSubTableId.value)
             operationOccupationTimeSubTableDialogTargetId.value = savedSelectionID(oldIDs, newIDs, operationOccupationTimeSubTableDialogTargetId.value)
@@ -7489,7 +7482,10 @@ async function loadOperationPlanChartData(options: PlanRefreshOptions = {}) {
         console.error('Failed to load operation plan chart:', error)
         if (options.preserveData) { ElMessage.error(t('operationPlan.trainOperationChart.messages.loadFailed')); return }
         const fallbackLoaded = await loadOperationAnalysisSnapshotFallback(instanceID, stationSchemeID, loadVersion)
-        if (fallbackLoaded && loadVersion === operationPlanChartLoadVersion) capacityReportLoadedScope.value = operationPlanScopeKey.value
+        if (fallbackLoaded && isCurrent()) {
+            await loadOperationOccupationTimeSubTableSettings(instanceID, stationSchemeID, loadVersion)
+            if (isCurrent()) capacityReportLoadedScope.value = operationPlanScopeKey.value
+        }
         if (!fallbackLoaded) {
             stationLayoutCells.value = []
             stationRouteTimesByKey.value = {}
@@ -8037,6 +8033,7 @@ watch(operationPlanScopeKey, () => {
     stationPlanSettingsVisible.value = false
     stationPlanNodeNames.value = {}
     stationPlanTracks.value = []
+    stationChartOrder.value = buildStationChartOrder([], [], [])
     stationPlanNodeDraft.value = []
     stationPlanAxisOrderDraft.value = []
     cancelOperationPlanChartDrag()
@@ -8087,8 +8084,8 @@ watch([operationOccupationTotalTimeSeconds, operationOccupationEmptyWasteFactor]
 })
 
 watch(
-    displayOperationOccupationTimeTableCells,
-    (cells) => {
+    [displayOperationOccupationTimeTableCells, stationChartOrder],
+    ([cells]) => {
         // Resource reloads also replace this computed list. Its derived layout is not a user edit.
         runWithoutOperationOccupationTimeSubTableSave(() => syncOperationOccupationTimeSubTables(cells))
     },

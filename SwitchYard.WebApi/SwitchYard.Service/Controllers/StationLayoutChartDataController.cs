@@ -21,13 +21,13 @@ public partial class StationLayoutController
             db.BeginTransaction();
             const string filter = "InstanceID=@InstanceID AND StationSchemeID=@StationSchemeID";
             var cells = db.Query<StationCellRow>($"SELECT ID,Name,LinkIDList FROM cell WHERE {filter}", request) ?? [];
-            var nodes = (db.Query<ChartNodeRow>($"SELECT ID,ExtraProperties FROM node WHERE {filter}", request) ?? []).Select(row =>
+            var nodes = (db.Query<ChartNodeRow>($"SELECT ID,X,Y,ExtraProperties FROM node WHERE {filter}", request) ?? []).Select(row =>
             {
                 var extra = string.IsNullOrWhiteSpace(row.ExtraProperties) ? null : JsonNode.Parse(row.ExtraProperties);
-                return new { row.ID, Name = (extra?["name"] ?? extra?["Name"] ?? extra?["description"] ?? extra?["Description"])?.GetValue<string>() ?? "" };
+                return new { row.ID, row.X, row.Y, Name = (extra?["name"] ?? extra?["Name"] ?? extra?["description"] ?? extra?["Description"])?.GetValue<string>() ?? "" };
             }).ToList();
-            var tracks = (db.Query<StationLinkRow>($"SELECT ID,Name,FromNodeID,ToNodeID FROM link WHERE {filter}", request) ?? [])
-                .Select(row => new { row.ID, row.Name, row.FromNodeID, row.ToNodeID }).ToList();
+            var tracks = (db.Query<StationCapacityLayoutLinkRow>($"SELECT ID,Name,FromNodeID,ToNodeID,X1,Y1,X2,Y2 FROM link WHERE {filter}", request) ?? [])
+                .Select(row => new { ID = row.Id, row.Name, FromNodeID = row.FromNodeId, ToNodeID = row.ToNodeId, row.X1, row.Y1, row.X2, row.Y2 }).ToList();
             var pairs = request.Pairs.DistinctBy(pair => (pair.RouteID, pair.TrainTypeID ?? "", pair.CalculationParameterSetID ?? "")).ToList();
             var routeIDs = pairs.Select(pair => pair.RouteID).Distinct(StringComparer.Ordinal).ToArray();
             var parameters = new { request.InstanceID, request.StationSchemeID, routeIDs };
@@ -54,5 +54,11 @@ public partial class StationLayoutController
         public List<ChartRoutePair> Pairs { get; set; } = [];
     }
     public sealed class ChartRoutePair { public string? CalculationParameterSetID { get; set; } public string RouteID { get; set; } = ""; public string? TrainTypeID { get; set; } }
-    private sealed class ChartNodeRow { public string ID { get; set; } = ""; public string? ExtraProperties { get; set; } }
+    private sealed class ChartNodeRow
+    {
+        public string ID { get; set; } = "";
+        public double? X { get; set; }
+        public double? Y { get; set; }
+        public string? ExtraProperties { get; set; }
+    }
 }

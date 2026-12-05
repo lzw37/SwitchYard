@@ -2165,6 +2165,11 @@
             "minutes": "{value} 分钟",
             "subTables": {
                 "label": "子表{index}",
+                "left": "左侧区段",
+                "tracks": "股道区段",
+                "right": "右侧区段",
+                "restore": "恢复站场默认分表",
+                "restorePrompt": "将当前计划的分表配置替换为左侧、股道、右侧三张默认子表？",
                 "add": "新增子表",
                 "edit": "编辑子表",
                 "createTitle": "新建作业占用时间子表",

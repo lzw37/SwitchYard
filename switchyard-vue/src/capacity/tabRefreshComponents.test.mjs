@@ -93,7 +93,8 @@ function componentFixture(filename, overrides = {}, componentProps = {}, { usern
         new Function('require', 'module', 'exports', compiled)(localRequire, mod, mod.exports)
         return mod.exports
     }
-    globalThis.window ??= { setTimeout, clearTimeout, addEventListener() {}, removeEventListener() {} }
+    globalThis.window ??= { setTimeout, clearTimeout, requestAnimationFrame: callback => setTimeout(callback, 0),
+        cancelAnimationFrame: clearTimeout, addEventListener() {}, removeEventListener() {} }
     const scope = vue.effectScope()
     const props = vue.reactive({ selectedInstanceId: 'i', instanceID: 'i', stationSchemeID: 's', active: true, preview: false, ...componentProps })
     const component = load(fileURLToPath(new URL(filename, import.meta.url))).default
@@ -414,6 +415,86 @@ test('nonempty chart resource reloads do not autosave derived subtable layouts o
     assert.equal(f.state.planRefreshBlocked.value, false)
     assert.equal(f.requests.filter(request => request.url.endsWith('/GetTrainOperationPlan')).length, before + 1)
     assert.equal(f.requests.filter(request => request.method === 'put').length, 0)
+})
+
+test('plan charts share station geometry and preserve explicit page order across resource reloads', async t => {
+    const nodes = [
+        ['east', 110, 6], ['westLow', 10, 80], ['b2', 70, 60], ['a2', 50, 60],
+        ['westHigh', 10, 10], ['b1', 70, 30], ['a1', 50, 30], ['center', 60, 4],
+    ].map(([id, x, y]) => ({ id, x, y }))
+    const tracks = [
+        { id: 'two', name: 'II', fromNodeID: 'a2', toNodeID: 'b2' },
+        { id: 'one', name: 'I', fromNodeID: 'a1', toNodeID: 'b1' },
+        { id: 'west2', fromNodeID: 'westLow', toNodeID: 'a2' },
+        { id: 'west1', x1: 10, y1: 10, x2: 50, y2: 30 },
+        { id: 'east1', fromNodeID: 'b1', toNodeID: 'east' },
+    ]
+    const cells = [
+        ['E', 'east1'], ['U', 'unavailable'], ['T2', 'two'], ['WL', 'west2'],
+        ['T1', 'one,east1'], ['WH', 'west1'],
+    ].map(([id, linkIDList]) => ({ id, linkIDList }))
+    const f = componentFixture('./OperationPlan.vue', { chartResources: { nodes, tracks, cells }, subTables: [] })
+    t.after(f.stop); await settle()
+    f.intercept((_method, url) => {
+        if (url.endsWith('/GetStationPlanCharts')) return Promise.resolve({ data: { isConfigured: false, charts: [] } })
+        if (url.endsWith('/GetTrainOperationPlan')) return Promise.resolve({ data: {
+            trains: f.backend.trains, movements: [['east', 'westLow'], ['a2', 'westHigh'], ['center', 'b1']]
+                .map(([startNodeID, endNodeID], i) => ({ trainID: 'train', movementID: String(i), startNodeID, endNodeID,
+                    earliestStartTime: '00:01', latestEndTime: '00:02' })),
+        } })
+    })
+    f.state.activeOperationPlanTab.value = 'stationPlanView'; await settle()
+    await f.state.loadTrainOperationPlan(); await settle()
+    const axis = () => f.state.stationPlanRows.value.map(row => row.sourceID)
+    const occupancy = () => f.state.resourceOccupancyChartRows.value.map(row => row.cellID)
+    const tables = () => f.state.operationOccupationTimeSubTables.value.map(table => [...table.cellIds])
+    assert.deepEqual(axis(), ['westHigh', 'westLow', 'one', 'two', 'center', 'east'])
+    assert.deepEqual(occupancy(), ['WH', 'WL', 'T1', 'T2', 'E', 'U'])
+    assert.deepEqual(tables(), [['WH', 'WL'], ['T1', 'T2'], ['E', 'U']])
+    assert.equal(f.state.occupationSubTablesDirty.value, false)
+    assert.equal(f.requests.some(request => request.url.endsWith('/SaveOperationOccupationTimeSubTables')), false)
+
+    f.state.applyStationPlanCharts([{ chartID: 's1', chartName: 'Saved', endpointNodeIDs: ['east', 'b2', 'westHigh'] }], 's1')
+    f.state.selectResourceOccupancyChartCells(['U', 'WH', 'E'])
+    f.backend.subTables = [{ subTableID: 'old', subTableName: 'Manual', cellIDs: ['T2', 'WH', 'E'] }]
+    f.backend.chartResources.cells.reverse()
+    await f.state.loadOperationPlanChartResources('i', 's', f.state.operationPlanChartLoadVersion)
+    await f.state.loadOperationOccupationTimeSubTableSettings('i', 's')
+    assert.deepEqual(axis(), ['east', 'two', 'westHigh'])
+    assert.deepEqual(occupancy(), ['U', 'WH', 'E'])
+    assert.deepEqual(f.state.activeOperationOccupationTimeSubTableCells.value.map(cell => cell.id), ['T2', 'WH', 'E'])
+    await settle()
+    f.state.restoreDefaultOccupationTimeSubTables(); await settle()
+    assert.deepEqual(tables(), [['WH', 'WL'], ['T1', 'T2'], ['E', 'U']])
+    assert.equal(f.state.occupationSubTablesDirty.value, true)
+    f.backend.subTables = []
+    await f.state.saveOperationOccupationTimeSubTableSettingsNow()
+    assert.deepEqual(f.requests.findLast(request => request.url.endsWith('/SaveOperationOccupationTimeSubTables')).config.subTables, [])
+    assert.equal(f.state.occupationSubTablesDirty.value, false)
+
+    f.state.operationAnalysisSnapshot.value = { cells: [{ id: 'T2' }, { id: 'T1' }] }
+    f.state.usingOperationAnalysisSnapshot.value = true; await settle()
+    assert.deepEqual(tables(), [[], ['T1', 'T2'], []])
+})
+
+test('simulation derives the shared default tables without saving over the plan', async t => {
+    const layout = {
+        nodes: [{ id: 'w', x: -60, y: 10 }, { id: 'a', x: -10, y: 20 },
+            { id: 'b', x: 10, y: 20 }, { id: 'e', x: 60, y: 30 }],
+        tracks: [{ id: 'exit', fromNodeID: 'b', toNodeID: 'e' },
+            { id: 'track', name: 'I', fromNodeID: 'a', toNodeID: 'b' }, { id: 'entry', fromNodeID: 'w', toNodeID: 'a' }],
+        cells: [{ id: 'E', linkIDList: 'exit' }, { id: 'T', linkIDList: 'track' }, { id: 'W', linkIDList: 'entry' }],
+    }
+    const f = componentFixture('./OperationSimulation.vue', { layout, subTables: [] })
+    t.after(f.stop); await settle()
+    await f.state.refreshSimulationData(); await settle()
+    assert.deepEqual(f.errors, [])
+    assert.deepEqual(f.state.ganttSubTables.value.map(table => table.cellIds), [['W'], ['T'], ['E']])
+    assert.equal(f.state.ganttSubTableSaveRevision, 0)
+    assert.equal(f.state.ganttSubTableSaveTimer, null)
+    f.backend.subTables = [{ subTableID: 'custom', subTableName: 'Custom', cellIDs: ['E', 'W'] }]
+    await f.state.loadGanttSubTableSettings()
+    assert.deepEqual(f.state.activeGanttSubTableCells.value.map(cell => cell.id), ['E', 'W'])
 })
 
 test('a remotely deleted shared station selection remains unchanged on return', async t => {

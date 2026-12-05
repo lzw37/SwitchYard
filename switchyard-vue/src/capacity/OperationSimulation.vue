@@ -395,6 +395,7 @@ import ActionButton from '@/components/ui/ActionButton.vue'
 import TrackOccupancyGantt from './components/TrackOccupancyGantt.vue'
 import { trackOccupancyGanttMetrics, type TrackOccupancyGanttRow } from './components/trackOccupancyGantt'
 import { namedTrackCellNames } from './components/chartRowKinds'
+import { buildStationChartOrder, occupationTableSections } from './stationChartOrder'
 import { normalizeMovementCellOccupations } from './movementCellOccupation'
 import { savedSelectionID } from './persistedIdentity'
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
@@ -572,7 +573,7 @@ const ganttSidebarWidth = trackOccupancyGanttMetrics.sidebarWidth
 const ganttMinTimelineWidth = 860
 const ganttMaxTimelineWidth = 6400
 const ganttTargetPixelsPerSecond = 0.08
-const ganttDefaultSubTableCount = 3
+const ganttDefaultSubTableCount = occupationTableSections.length
 const defaultGanttPanelHeight = 260
 const minGanttPanelHeight = 160
 const minLayoutPanelHeight = 220
@@ -661,10 +662,8 @@ const maxSimulationSideWidth = ref(640)
 const maxGanttPanelHeight = ref(defaultGanttPanelHeight * 2)
 let panelResizeObserver: ResizeObserver | null = null
 const ganttPanelHeight = ref(defaultGanttPanelHeight)
-const ganttSubTableSequence = ref(ganttDefaultSubTableCount)
-const ganttSubTables = ref<GanttSubTable[]>(
-    Array.from({ length: ganttDefaultSubTableCount }, (_, index) => createGanttSubTable(index + 1)),
-)
+const ganttSubTableSequence = ref<number>(ganttDefaultSubTableCount)
+const ganttSubTables = ref(createDefaultGanttSubTables())
 const activeGanttSubTableId = ref(ganttSubTables.value[0]?.id || '')
 const loadingGanttSubTableSettings = ref(false)
 const savingGanttSubTableSettings = ref(false)
@@ -778,7 +777,14 @@ const simulationGanttPanelStyle = computed(() => ({
     flexBasis: `${ganttPanelHeight.value}px`,
 }))
 const ganttTicks = computed<GanttTick[]>(() => buildGanttTicks())
-const ganttAvailableCells = computed<LayoutCell[]>(() => getGanttAvailableCells())
+const ganttChartOrder = computed(() => buildStationChartOrder(
+    getLayoutNodes(layoutData.value), getLayoutTracks(layoutData.value, false),
+    layoutCells.value.map(cell => ({ id: cell.id, linkIDs: parseRouteReferenceList(cell.linkIDList) })),
+))
+const ganttAvailableCells = computed<LayoutCell[]>(() => {
+    const order = ganttChartOrder.value
+    return [...getGanttAvailableCells()].sort((a, b) => order.compare('cell:' + a.id, 'cell:' + b.id))
+})
 const activeGanttSubTable = computed(() => (
     ganttSubTables.value.find((subTable) => subTable.id === activeGanttSubTableId.value) ||
     ganttSubTables.value[0] ||
@@ -786,8 +792,8 @@ const activeGanttSubTable = computed(() => (
 ))
 const activeGanttSubTableCellIds = computed(() => normalizeGanttSubTableCellIds(activeGanttSubTable.value?.cellIds || []))
 const activeGanttSubTableCells = computed<LayoutCell[]>(() => {
-    const selectedCellIds = new Set(activeGanttSubTableCellIds.value)
-    return ganttAvailableCells.value.filter((cell) => selectedCellIds.has(cell.id))
+    const cells = new Map(ganttAvailableCells.value.map(cell => [cell.id, cell]))
+    return activeGanttSubTableCellIds.value.flatMap(id => cells.get(id) ?? [])
 })
 // Both renderers use the original cell times, independent of Gantt clipping/minimum widths.
 const trackOccupancyTimeline = computed(() => createTrackOccupancyTimeline(
@@ -1139,41 +1145,21 @@ function runWithoutGanttSubTableSave(action: () => void) {
 
 function resetGanttSubTables() {
     ganttSubTableSequence.value = ganttDefaultSubTableCount
-    ganttSubTables.value = Array.from(
-        { length: ganttDefaultSubTableCount },
-        (_, index) => createGanttSubTable(index + 1),
-    )
+    ganttSubTables.value = createDefaultGanttSubTables()
     activeGanttSubTableId.value = ganttSubTables.value[0]?.id || ''
 }
 
+function createDefaultGanttSubTables() {
+    return occupationTableSections.map((section, index) => createGanttSubTable(
+        index + 1, t(`operationPlan.operationOccupationTimeTable.subTables.${section}`)))
+}
+
 function syncGanttSubTables(cells: LayoutCell[]) {
-    if (ganttSubTables.value.length === 0) {
-        ganttSubTables.value = [createGanttSubTable(1)]
-        ganttSubTableSequence.value = 1
-    }
-
-    const cellIds = cells.map((cell) => cell.id).filter(Boolean)
-    const availableCellIds = new Set(cellIds)
-    if (cellIds.length === 0) return
-
-    ganttSubTables.value = ganttSubTables.value.map((subTable) => ({
-        ...subTable,
-        cellIds: subTable.cellIds.filter((cellID) => availableCellIds.has(cellID)),
-    }))
-
-    if (!ganttSubTables.value.some((subTable) => subTable.id === activeGanttSubTableId.value)) {
-        activeGanttSubTableId.value = ganttSubTables.value[0]?.id || ''
-    }
-
-    const hasCustomSelection = ganttSubTables.value.some((subTable) => subTable.hasCustomSelection)
-    if (hasCustomSelection) return
-
-    const tableCount = Math.max(1, ganttSubTables.value.length)
-    const chunkSize = Math.max(1, Math.ceil(cellIds.length / tableCount))
+    if (ganttSubTables.value.some(table => table.hasCustomSelection)) return
+    const sections = ganttChartOrder.value.groupCells(cells)
     ganttSubTables.value = ganttSubTables.value.map((subTable, index) => ({
         ...subTable,
-        cellIds: cellIds.slice(index * chunkSize, (index + 1) * chunkSize),
-        hasCustomSelection: false,
+        cellIds: sections[index]!,
     }))
 }
 
@@ -1274,7 +1260,7 @@ function removeGanttSubTable(name: string | number) {
     if (removedIndex < 0) return
 
     const nextSubTables = ganttSubTables.value.filter((subTable) => subTable.id !== subTableId)
-    ganttSubTables.value = nextSubTables
+    ganttSubTables.value = nextSubTables.map(table => ({ ...table, hasCustomSelection: true }))
     if (activeGanttSubTableId.value === subTableId) {
         activeGanttSubTableId.value = nextSubTables[Math.min(removedIndex, nextSubTables.length - 1)]?.id || ''
     }
@@ -1513,7 +1499,7 @@ function getLayoutNodes(data: unknown): LayoutNode[] {
         .filter((node) => node.id && Number.isFinite(node.x) && Number.isFinite(node.y))
 }
 
-function getLayoutTracks(data: unknown): LayoutTrack[] {
+function getLayoutTracks(data: unknown, requireCoordinates = true): LayoutTrack[] {
     const tracks = Array.isArray(readRecord(data).tracks) ? readRecord(data).tracks as unknown[] : []
     return tracks
         .map((track) => {
@@ -1530,13 +1516,8 @@ function getLayoutTracks(data: unknown): LayoutTrack[] {
                 toNodeID: readString(track, 'toNodeID', 'ToNodeID').trim(),
             }
         })
-        .filter((track) => (
-            track.id &&
-            Number.isFinite(track.x1) &&
-            Number.isFinite(track.y1) &&
-            Number.isFinite(track.x2) &&
-            Number.isFinite(track.y2)
-        ))
+        .filter(track => track.id && (!requireCoordinates ||
+            [track.x1, track.y1, track.x2, track.y2].every(Number.isFinite)))
 }
 
 function readRecord(value: unknown): Record<string, unknown> {
@@ -2479,9 +2460,6 @@ async function loadGanttSubTableSettings() {
             resetGanttSubTables()
             syncGanttSubTables(ganttAvailableCells.value)
         })
-        void nextTick(() => {
-            scheduleSaveGanttSubTableSettings(0)
-        })
     } catch (error) {
         if (loadVersion !== ganttSubTableLoadVersion) return
         console.error('Failed to load simulation gantt sub table settings:', error)
@@ -2834,7 +2812,7 @@ watch(
     ganttAvailableCells,
     (cells) => {
         if (refreshingSimulation.value || ganttSubTableDialogVisible.value) return
-        syncGanttSubTables(cells)
+        runWithoutGanttSubTableSave(() => syncGanttSubTables(cells))
     },
     { immediate: true },
 )
