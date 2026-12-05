@@ -105,11 +105,13 @@ function surfaceTexture(kind: 'ground' | 'paving') {
     return texture
 }
 
+export const stationGroundTints = { neutral: 0xc7c9b6, meadow: 0x99aa83 }
+
 export function createStationGround(width: number, depth: number) {
     const texture = surfaceTexture('ground')
     texture.repeat.set(width / 12, depth / 12)
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(width, depth),
-        new THREE.MeshStandardMaterial({ map: texture, color: 0xc7c9b6, roughness: 1 }))
+        new THREE.MeshStandardMaterial({ map: texture, color: stationGroundTints.neutral, roughness: 1 }))
     ground.rotation.x = -Math.PI / 2
     ground.position.y = -0.012
     ground.receiveShadow = true

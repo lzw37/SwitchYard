@@ -2698,6 +2698,7 @@
             "displayRatio": "X:Y 坐标比例",
             "showOccupancy": "占用显示",
             "trainModel": "车型",
+            "environment": "环境场景",
             "operationPlan": "作业计划",
             "playbackScope": "范围",
             "train": "列车",
@@ -2715,6 +2716,11 @@
         "playbackModes": {
             "single": "单列车",
             "all": "全站"
+        },
+        "environments": {
+            "city": "城市车站",
+            "countryside": "野外车站",
+            "off": "关闭"
         },
         "trainModels": {
             "auto": "自动 · 按列车类型",

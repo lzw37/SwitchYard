@@ -2698,6 +2698,7 @@
             "displayRatio": "X:Y coordinate ratio",
             "showOccupancy": "Show occupancy",
             "trainModel": "Train model",
+            "environment": "Environment",
             "operationPlan": "Operation plan",
             "playbackScope": "Scope",
             "train": "Train",
@@ -2715,6 +2716,11 @@
         "playbackModes": {
             "single": "Single train",
             "all": "Station"
+        },
+        "environments": {
+            "city": "City station",
+            "countryside": "Countryside",
+            "off": "Off"
         },
         "trainModels": {
             "auto": "Auto · by train type",

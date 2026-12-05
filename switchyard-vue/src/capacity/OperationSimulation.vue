@@ -116,6 +116,7 @@
                 <StationLayout3D
                     v-if="hasScheme && show3D && active"
                     v-model:train-model="selectedTrainModel"
+                    v-model:environment="stationEnvironment"
                     v-model:display-ratio="displayRatio3D"
                     v-model:show-labels="showLabels3D"
                     v-model:show-track-occupancy="showTrackOccupancy3D"
@@ -411,6 +412,7 @@ import type {
     RouteGeometry, RouteRun,
 } from './simulationTypes'
 import type { RollingStockModelSelection } from './three/emuModelSelection'
+import type { StationEnvironmentMode } from './three/stationScenery'
 import { createTrackOccupancyTimeline } from './trackOccupancy'
 import { buildSimulationRouteGeometry } from './simulationRouteGeometry'
 import { useSimulationTraction } from './useSimulationTraction'
@@ -621,6 +623,7 @@ const viewToolbarDensity = ref('compact')
 const show3D = ref(false)
 const trainClearance3D = shallowRef<{ runs: RouteRun[]; endSeconds: number } | null>(null)
 const selectedTrainModel = ref<RollingStockModelSelection>('auto')
+const stationEnvironment = ref<StationEnvironmentMode>('city')
 const displayRatio3D = ref(1)
 const showLabels3D = ref(true)
 const showTrackOccupancy3D = ref(true)

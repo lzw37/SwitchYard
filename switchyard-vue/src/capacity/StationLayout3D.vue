@@ -21,6 +21,19 @@
                     />
                 </el-select>
             </div>
+            <div class="layout3d-scheme-control">
+                <span class="layout3d-control-label">{{ t('stationLayout3d.labels.environment') }}</span>
+                <el-select
+                    v-model="environment"
+                    size="small"
+                    class="layout3d-environment-select"
+                    :aria-label="t('stationLayout3d.labels.environment')"
+                >
+                    <el-option v-for="(_, mode) in sceneryBuilders" :key="mode"
+                        :value="mode" :label="t(`stationLayout3d.environments.${mode}`)" />
+                    <el-option value="off" :label="t('stationLayout3d.environments.off')" />
+                </el-select>
+            </div>
             <div class="layout3d-ratio-control">
                 <span class="layout3d-control-label">{{ t('stationLayout3d.labels.displayRatio') }}</span>
                 <el-slider
@@ -87,7 +100,10 @@ import { RollingStockTemplates, type RollingStockTemplateSpec } from './three/ro
 import { getRollingStockConsistForRun, type RollingStockModelSelection } from './three/emuModelSelection'
 import { getEmuConsistSizing, getLongestRouteLinkLength, getShortestTrainConsistSizing } from './three/trainSizing'
 import { createRailway, getRailwayDimensions, prepareRailwayPaths } from './three/railway'
-import { createStationGround, createStationPlatform, fitStationLighting, lightStationScene } from './three/stationEnvironment'
+import { createStationGround, createStationPlatform, fitStationLighting, lightStationScene, stationGroundTints } from './three/stationEnvironment'
+import { createCityStationEnvironment } from './three/cityStationEnvironment'
+import { createCountrysideStationEnvironment } from './three/countrysideStationEnvironment'
+import type { StationEnvironmentMode } from './three/stationScenery'
 import { sampleCurveCoordinates, transformLayoutCoordinates } from './three/layoutCoordinates'
 import { insertRouteCurves, followRenderedPaths } from './three/trainPath'
 import { buildTrainMotionProfiles, getTrainMotionClearanceEndSeconds, sampleTrainMotion, selectTrainMotionRuns } from './three/trainMotion'
@@ -262,6 +278,7 @@ interface LayoutMapper {
     scale: number
     worldWidth: number
     worldDepth: number
+    footprint: { width: number; depth: number }
     mapPoint: (point: Position2D, y?: number) => THREE.Vector3
     mapLength: (value: number) => number
 }
@@ -293,6 +310,8 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ renderError: []; playbackEndSeconds: [seconds: number] }>()
 const selectedTrainModel = defineModel<RollingStockModelSelection>('trainModel', { default: 'auto' })
+const environment = defineModel<StationEnvironmentMode>('environment', { required: true })
+const sceneryBuilders = { city: createCityStationEnvironment, countryside: createCountrysideStationEnvironment }
 const displayRatio = defineModel<number>('displayRatio', { default: 1 })
 const showLabels = defineModel<boolean>('showLabels', { default: true })
 const showTrackOccupancy = defineModel<boolean>('showTrackOccupancy', { default: false })
@@ -331,6 +350,8 @@ let disposeSceneLighting: (() => void) | null = null
 let camera: THREE.PerspectiveCamera | null = null
 let controls: OrbitControls | null = null
 let layoutGroup: THREE.Group | null = null
+let activeScenery: { mode: StationEnvironmentMode; group: THREE.Group } | null = null
+let stationGround: ReturnType<typeof createStationGround> | null = null
 let trainGroup: THREE.Group | null = null
 let trackOccupancyOverlay: ReturnType<typeof createTrackOccupancyOverlay> | null = null
 let lastTrackOccupancyState: ReadonlyMap<string, readonly string[]> | null = null
@@ -841,6 +862,7 @@ function createMapper(layout: StationLayoutData): LayoutMapper | null {
         scale,
         worldWidth: Math.max(MIN_WORLD_SPAN, width / scale),
         worldDepth: Math.max(MIN_WORLD_SPAN, depth / scale),
+        footprint: { width: width / scale, depth: depth / scale },
         // Keep the 3D plan view aligned with the 2D editor: +x is right, +y is down.
         mapPoint: (point: Position2D, y = 0) =>
             new THREE.Vector3((point.x - centerX) / scale, y, (point.y - centerY) / scale),
@@ -1181,10 +1203,29 @@ function setShadow(mesh: THREE.Object3D, cast = true, receive = true) {
     mesh.receiveShadow = receive
 }
 
-function addGround(mapper: LayoutMapper) {
-    if (!layoutGroup) return
-    const size = Math.max(mapper.worldWidth, mapper.worldDepth, MIN_WORLD_SPAN) + 80
-    layoutGroup.add(createStationGround(size, size))
+function updateStationEnvironment() {
+    if (!lastMapper || !stationGround || !layoutGroup) return
+    const mode = environment.value
+    if (activeScenery?.mode === mode) return
+    if (activeScenery) {
+        layoutGroup.remove(activeScenery.group)
+        clearGroup(activeScenery.group)
+        activeScenery = null
+    }
+    const baseSize = stationGround.geometry.parameters.width
+    let width = baseSize, depth = baseSize
+    if (mode !== 'off') {
+        const { footprint } = lastMapper
+        const group = sceneryBuilders[mode](footprint.width, footprint.depth, getWorldTrackGauge(lastMapper))
+        layoutGroup.add(group)
+        activeScenery = { mode, group }
+        const bounds = new THREE.Box3().setFromObject(group)
+        width = Math.max(baseSize, 2 * Math.max(-bounds.min.x, bounds.max.x) + 24)
+        depth = Math.max(baseSize, 2 * Math.max(-bounds.min.z, bounds.max.z) + 24)
+    }
+    stationGround.scale.set(width / baseSize, depth / baseSize, 1)
+    stationGround.material.color.setHex(mode === 'countryside' ? stationGroundTints.meadow : stationGroundTints.neutral)
+    stationGround.material.map?.repeat.set(width / 12, depth / 12)
 }
 
 function getLayoutTrackGaugeUnits() {
@@ -1608,6 +1649,8 @@ function rebuildScene() {
     trackOccupancyOverlay = null
     lastTrackOccupancyState = null
     clearGroup(layoutGroup)
+    stationGround = null
+    activeScenery = null
     lastMapper = null
 
     const layout = displayLayoutData.value
@@ -1620,7 +1663,10 @@ function rebuildScene() {
 
     lastMapper = mapper
     const materials = createMaterials()
-    addGround(mapper)
+    const groundSize = Math.max(mapper.worldWidth, mapper.worldDepth) + 80
+    stationGround = createStationGround(groundSize, groundSize)
+    layoutGroup.add(stationGround)
+    updateStationEnvironment()
 
     const paths = displayRailwayPaths.value.map(path => ({
         id: path.id,
@@ -1749,6 +1795,7 @@ function onResize() {
 }
 
 watch([displayLayoutData, layoutGridSpacing], rebuildScene, { flush: 'post' })
+watch(environment, updateStationEnvironment, { flush: 'post' })
 watch(trainConsistByRun, () => {
     clearTrainCarAngleMemory()
     void prepareTrainModels()
@@ -1796,6 +1843,8 @@ onBeforeUnmount(() => {
     trackOccupancyOverlay = null
     lastTrackOccupancyState = null
     clearGroup(layoutGroup)
+    stationGround = null
+    activeScenery = null
     if (layoutGroup && scene) scene.remove(layoutGroup)
     layoutGroup = null
     if (controls) {
@@ -1827,6 +1876,7 @@ onBeforeUnmount(() => {
 .layout3d-scheme-control, .layout3d-ratio-control, .station-toolbar-switch-control { display:flex; align-items:center; gap:6px; min-width:0; font-size:12px; }
 .layout3d-control-label, .station-toolbar-switch-control__label { white-space:nowrap; color:var(--sy-text-muted); }
 .layout3d-model-select { width:170px; }
+.layout3d-environment-select { width:110px; }
 .layout3d-ratio-slider { width:100px; }
 .layout3d-ratio-value { min-width:46px; font-variant-numeric:tabular-nums; }
 .layout3d-body {
