@@ -8,6 +8,7 @@ using System.Text.RegularExpressions;
 using SwitchYard.Capacity;
 using SwitchYard.Service.Utils;
 using SwitchYard.Service.Services;
+using SwitchYard.Service.StationLayout;
 
 namespace SwitchYard.Service.Controllers
 {
@@ -237,6 +238,7 @@ namespace SwitchYard.Service.Controllers
                     var routeEnds = LoadStationRouteEnds(dbConnector, normalizedInstanceID, normalizedStationSchemeID);
                     var routeSearcher = new StationRouteSearcher(nodes, links, routeEnds, signals);
                     var routes = routeSearcher.Search(startNode, endNode);
+                    var equipment = new RouteEquipmentIndex(switches, signals, cells);
                     var response = new StationRouteSearchResponse
                     {
                         InstanceID = normalizedInstanceID,
@@ -245,63 +247,12 @@ namespace SwitchYard.Service.Controllers
                         EndNodeId = request.EndNodeId,
                         Routes = routes.Select(route =>
                         {
-                            var routeNodeIndexByID = route.Nodes
-                                .Select((node, index) => new { NodeID = ToInvariantString(node.ID), index })
-                                .ToDictionary(item => item.NodeID, item => item.index, StringComparer.Ordinal);
-                            var routeNodeIDSet = routeNodeIndexByID.Keys.ToHashSet(StringComparer.Ordinal);
-                            var routeLinkIndexByID = route.Links
-                                .Select((link, index) => new { LinkID = ToInvariantString(link.ID), index })
-                                .GroupBy(item => item.LinkID, StringComparer.Ordinal)
-                                .ToDictionary(group => group.Key, group => group.Min(item => item.index), StringComparer.Ordinal);
-                            var routeSwitches = switches
-                                .Where(sw => !string.IsNullOrWhiteSpace(sw.BindingNodeID) && routeNodeIDSet.Contains(sw.BindingNodeID.Trim()))
-                                .OrderBy(sw => routeNodeIndexByID.TryGetValue(sw.BindingNodeID!.Trim(), out var index) ? index : int.MaxValue)
-                                .ThenBy(sw => sw.ID ?? string.Empty, StringComparer.Ordinal)
-                                .ToList();
-                            var routeSignals = signals
-                                .Where(signal => !string.IsNullOrWhiteSpace(signal.BindingNodeID) && routeNodeIDSet.Contains(signal.BindingNodeID.Trim()))
-                                .OrderBy(signal => routeNodeIndexByID.TryGetValue(signal.BindingNodeID!.Trim(), out var index) ? index : int.MaxValue)
-                                .ThenBy(signal => signal.ID ?? string.Empty, StringComparer.Ordinal)
-                                .ToList();
-                            var routeCells = cells
-                                .Select(cell => new
-                                {
-                                    Cell = cell,
-                                    FirstLinkIndex = GetFirstMatchingRouteLinkIndex(cell, routeLinkIndexByID)
-                                })
-                                .Where(item => item.FirstLinkIndex < int.MaxValue)
-                                .OrderBy(item => item.FirstLinkIndex)
-                                .ThenBy(item => item.Cell.ID ?? string.Empty, StringComparer.Ordinal)
-                                .Select(item => item.Cell)
-                                .ToList();
-
-                            return new StationRouteSearchResult
-                            {
-                                Type = route.Type.ToString(),
-                                Direction = route.Direction.ToString(),
-                                NodeIds = route.Nodes.Select(node => node.ID).ToList(),
-                                LinkIds = route.Links.Select(link => link.ID).ToList(),
-                                SwitchIds = routeSwitches
-                                    .Select(sw => sw.ID?.Trim())
-                                    .Where(id => !string.IsNullOrWhiteSpace(id))
-                                    .Select(id => id!)
-                                    .ToList(),
-                                CellIds = routeCells
-                                    .Select(cell => cell.ID?.Trim())
-                                    .Where(id => !string.IsNullOrWhiteSpace(id))
-                                    .Select(id => id!)
-                                    .ToList(),
-                                SignalIds = routeSignals
-                                    .Select(signal => signal.ID?.Trim())
-                                    .Where(id => !string.IsNullOrWhiteSpace(id))
-                                    .Select(id => id!)
-                                    .ToList(),
-                                Nodes = route.Nodes,
-                                Links = route.Links,
-                                Switches = routeSwitches,
-                                Cells = routeCells,
-                                Signals = routeSignals
-                            };
+                            var result = equipment.Match(route.Nodes.Select(node => node.ID).ToList(), route.Links.Select(link => link.ID).ToList());
+                            result.Type = route.Type.ToString();
+                            result.Direction = route.Direction.ToString();
+                            result.Nodes = route.Nodes;
+                            result.Links = route.Links;
+                            return result;
                         })
                         .OrderBy(result => result.CellIds.Count)
                         .ThenBy(result => result.LinkIds.Count)
@@ -440,76 +391,7 @@ namespace SwitchYard.Service.Controllers
         }
 
         [HttpPost(Name = "CreateStationRoute")]
-        public IActionResult CreateStationRoute([FromBody] StationRouteRequest? request)
-        {
-            try
-            {
-                var dbConnector = GetCapacityDbConnector();
-                var normalized = NormalizeStationRouteRequest(
-                    request,
-                    allowMissingID: true);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                var route = normalized.Route!;
-                var authResult = ValidateCapacityInstanceOwnershipOrFail(dbConnector, route.InstanceID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!StationSchemeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!))
-                {
-                    return NotFound("Station scheme not found.");
-                }
-
-                route.ID = GenerateStationRouteID(dbConnector, route.InstanceID!, route.StationSchemeID!);
-
-                if (!StationNodeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.StartNodeID!) ||
-                    !StationNodeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.EndNodeID!))
-                {
-                    return BadRequest("StartNodeID and EndNodeID must reference existing nodes in the selected station scheme.");
-                }
-
-                var dwellingError = ValidateStationDwellingRoute(dbConnector, route);
-                if (dwellingError != null) return dwellingError;
-
-                var throughError = ValidateStationThroughRoute(dbConnector, route);
-                if (throughError != null) return throughError;
-
-                EnsureStationRouteDescription(dbConnector, route);
-
-                if (StationRouteIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.ID!))
-                {
-                    return BadRequest("Station route ID already exists in the selected station scheme.");
-                }
-
-                var tableName = QuoteIdentifier("stationroute");
-                var result = dbConnector.ExecuteNonQuery(
-                    $@"INSERT INTO {tableName} (
-                           InstanceID, StationSchemeID, ID, {QuoteIdentifier("Type")}, Description,
-                           NodeList, LinkList, SwitchList, CellList, InterruptCellList, SignalList,
-                           AllowanceTags, ForbiddenTags, TrainTypes, StartNodeID, EndNodeID)
-                       VALUES (
-                           @InstanceID, @StationSchemeID, @ID, @Type, @Description,
-                           @NodeList, @LinkList, @SwitchList, @CellList, @InterruptCellList, @SignalList,
-                           @AllowanceTags, @ForbiddenTags, @TrainTypes, @StartNodeID, @EndNodeID)",
-                    route);
-                if (result <= 0)
-                {
-                    return StatusCode(500, "Failed to create station route.");
-                }
-
-                return Ok(route);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to create station route.");
-                return StatusCode(500, "Failed to create station route.");
-            }
-        }
+        public IActionResult CreateStationRoute([FromBody] StationRouteRequest? request) => SaveStationRoute(request, create: true);
 
         [HttpGet(Name = "GetStationRouteTimes")]
         public IActionResult GetStationRouteTimes(
@@ -820,111 +702,7 @@ namespace SwitchYard.Service.Controllers
         }
 
         [HttpPut(Name = "EditStationRoute")]
-        public IActionResult EditStationRoute([FromBody] StationRouteRequest? request)
-        {
-            try
-            {
-                var dbConnector = GetCapacityDbConnector();
-                var normalized = NormalizeStationRouteRequest(
-                    request,
-                    allowMissingID: false);
-                if (normalized.ErrorResult != null)
-                {
-                    return normalized.ErrorResult;
-                }
-
-                var route = normalized.Route!;
-                var originalID = request?.OriginalID?.Trim();
-                if (string.IsNullOrWhiteSpace(originalID))
-                {
-                    originalID = route.ID;
-                }
-
-                var authResult = ValidateCapacityInstanceOwnershipOrFail(dbConnector, route.InstanceID!);
-                if (authResult != null)
-                {
-                    return authResult;
-                }
-
-                if (!StationRouteIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, originalID!))
-                {
-                    return NotFound("Station route not found.");
-                }
-
-                if (!StationNodeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.StartNodeID!) ||
-                    !StationNodeIDExists(dbConnector, route.InstanceID!, route.StationSchemeID!, route.EndNodeID!))
-                {
-                    return BadRequest("StartNodeID and EndNodeID must reference existing nodes in the selected station scheme.");
-                }
-
-                if (string.IsNullOrWhiteSpace(request?.TrainTypes))
-                {
-                    var existing = FindStationRouteByID(dbConnector, route.InstanceID!, route.StationSchemeID!, originalID!);
-                    if (StationRouteTrainTypes.AllowedFor(existing?.Type).SequenceEqual(StationRouteTrainTypes.AllowedFor(route.Type)))
-                        route.TrainTypes = StationRouteTrainTypes.Normalize(existing?.TrainTypes, route.Type);
-                }
-
-                var dwellingError = ValidateStationDwellingRoute(dbConnector, route);
-                if (dwellingError != null) return dwellingError;
-
-                var throughError = ValidateStationThroughRoute(dbConnector, route);
-                if (throughError != null) return throughError;
-
-                EnsureStationRouteDescription(dbConnector, route);
-
-                if (!string.Equals(originalID, route.ID, StringComparison.Ordinal))
-                {
-                    return BadRequest("Station route ID cannot be changed.");
-                }
-
-                var tableName = QuoteIdentifier("stationroute");
-                dbConnector.ExecuteNonQuery(
-                    $@"UPDATE {tableName}
-                       SET {QuoteIdentifier("Type")} = @Type,
-                           Description = @Description,
-                           NodeList = @NodeList,
-                           LinkList = @LinkList,
-                           SwitchList = @SwitchList,
-                           CellList = @CellList,
-                           InterruptCellList = @InterruptCellList,
-                           SignalList = @SignalList,
-                           AllowanceTags = @AllowanceTags,
-                           ForbiddenTags = @ForbiddenTags,
-                           TrainTypes = @TrainTypes,
-                           StartNodeID = @StartNodeID,
-                           EndNodeID = @EndNodeID
-                       WHERE InstanceID = @InstanceID
-                         AND StationSchemeID = @StationSchemeID
-                         AND ID = @OriginalID",
-                    new
-                    {
-                        route.InstanceID,
-                        route.StationSchemeID,
-                        route.ID,
-                        route.Type,
-                        route.Description,
-                        route.NodeList,
-                        route.LinkList,
-                        route.SwitchList,
-                        route.CellList,
-                        route.InterruptCellList,
-                        route.SignalList,
-                        route.AllowanceTags,
-                        route.ForbiddenTags,
-                        route.TrainTypes,
-                        route.StartNodeID,
-                        route.EndNodeID,
-                        OriginalID = originalID
-                    });
-
-                return Ok(route);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to update station route.");
-                return StatusCode(500, "Failed to update station route.");
-            }
-        }
+        public IActionResult EditStationRoute([FromBody] StationRouteRequest? request) => SaveStationRoute(request, create: false);
 
         [HttpPost(Name = "GenerateStationRouteDescription")]
         public IActionResult GenerateStationRouteDescription([FromBody] StationRouteRequest? request)
@@ -941,6 +719,8 @@ namespace SwitchYard.Service.Controllers
                 }
 
                 var route = normalized.Route!;
+                if (string.IsNullOrWhiteSpace(route.StartNodeID) || string.IsNullOrWhiteSpace(route.EndNodeID))
+                    return BadRequest("StartNodeID and EndNodeID are required when generating a station route description.");
                 if (string.IsNullOrWhiteSpace(route.Type))
                 {
                     return BadRequest("Type is required when generating a station route description.");
@@ -1991,6 +1771,76 @@ namespace SwitchYard.Service.Controllers
             db.ExecuteNonQuery($"DELETE FROM {QuoteIdentifier(tableName)} WHERE InstanceID=@instanceID AND StationSchemeID=@stationSchemeID", new { instanceID, stationSchemeID });
         }
 
+        private IActionResult SaveStationRoute(StationRouteRequest? request, bool create)
+        {
+            try
+            {
+                var (route, error) = NormalizeStationRouteRequest(request, allowMissingID: create);
+                if (error != null) return error;
+                var draft = route!;
+                if (create) draft.ID = null;
+                var db = GetCapacityDbConnector();
+                var denied = ValidateCapacityInstanceOwnershipOrFail(db, draft.InstanceID!);
+                if (denied != null) return denied;
+                if (!StationSchemeIDExists(db, draft.InstanceID!, draft.StationSchemeID!)) return NotFound("Station scheme not found.");
+                if (!create && !string.IsNullOrEmpty(request!.OriginalID?.Trim()) && request.OriginalID.Trim() != draft.ID)
+                    return BadRequest("Station route ID cannot be changed.");
+
+                db.BeginTransaction();
+                try
+                {
+                    LegacyStationLayoutRepository.EnsureRevisionRowLocked(db, draft.InstanceID!, draft.StationSchemeID!);
+                    var existing = create ? null : FindStationRouteByID(db, draft.InstanceID!, draft.StationSchemeID!, draft.ID!, forUpdate: true);
+                    if (!create && existing == null) return NotFound("Station route not found.");
+                    if (existing != null && string.IsNullOrWhiteSpace(request!.TrainTypes) &&
+                        StationRouteTrainTypes.AllowedFor(existing.Type).SequenceEqual(StationRouteTrainTypes.AllowedFor(draft.Type)))
+                        draft.TrainTypes = StationRouteTrainTypes.Normalize(existing.TrainTypes, draft.Type);
+
+                    var review = ValidateRouteDraftForSave(db, draft, existing, request!.CorrectionToken, create);
+                    if (review != null) return review;
+
+                    if (create) draft.ID = GenerateStationRouteID(db, draft.InstanceID!, draft.StationSchemeID!);
+                    EnsureStationRouteDescription(db, draft);
+                    var tableName = QuoteIdentifier("stationroute");
+                    var sql = create
+                        ? $@"INSERT INTO {tableName} (
+                           InstanceID, StationSchemeID, ID, {QuoteIdentifier("Type")}, Description,
+                           NodeList, LinkList, SwitchList, CellList, InterruptCellList, SignalList,
+                           AllowanceTags, ForbiddenTags, TrainTypes, StartNodeID, EndNodeID)
+                       VALUES (
+                           @InstanceID, @StationSchemeID, @ID, @Type, @Description,
+                           @NodeList, @LinkList, @SwitchList, @CellList, @InterruptCellList, @SignalList,
+                           @AllowanceTags, @ForbiddenTags, @TrainTypes, @StartNodeID, @EndNodeID)"
+                        : $@"UPDATE {tableName}
+                       SET {QuoteIdentifier("Type")} = @Type,
+                           Description = @Description,
+                           NodeList = @NodeList,
+                           LinkList = @LinkList,
+                           SwitchList = @SwitchList,
+                           CellList = @CellList,
+                           InterruptCellList = @InterruptCellList,
+                           SignalList = @SignalList,
+                           AllowanceTags = @AllowanceTags,
+                           ForbiddenTags = @ForbiddenTags,
+                           TrainTypes = @TrainTypes,
+                           StartNodeID = @StartNodeID,
+                           EndNodeID = @EndNodeID
+                       WHERE InstanceID = @InstanceID
+                         AND StationSchemeID = @StationSchemeID
+                         AND ID = @ID";
+                    if (db.ExecuteNonQuery(sql, draft) != 1) throw new InvalidOperationException("Expected to save one station route.");
+                    db.Commit();
+                    return Ok(draft);
+                }
+                finally { db.Rollback(); }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to save station route.");
+                return StatusCode(500, "Failed to save station route.");
+            }
+        }
+
         private (StationRouteRow? Route, IActionResult? ErrorResult) NormalizeStationRouteRequest(
             StationRouteRequest? request,
             bool allowMissingID)
@@ -2010,13 +1860,6 @@ namespace SwitchYard.Service.Controllers
             if (string.IsNullOrWhiteSpace(stationSchemeID))
             {
                 return (null, BadRequest("stationSchemeID is required when saving a station route."));
-            }
-
-            var startNodeID = request.StartNodeID?.Trim();
-            var endNodeID = request.EndNodeID?.Trim();
-            if (string.IsNullOrWhiteSpace(startNodeID) || string.IsNullOrWhiteSpace(endNodeID))
-            {
-                return (null, BadRequest("StartNodeID and EndNodeID are required when saving a station route."));
             }
 
             var id = request.ID?.Trim();
@@ -2048,8 +1891,8 @@ namespace SwitchYard.Service.Controllers
                 SignalList = NormalizeNullableRouteEndField(request.SignalList),
                 AllowanceTags = NormalizeNullableRouteEndField(request.AllowanceTags),
                 ForbiddenTags = NormalizeNullableRouteEndField(request.ForbiddenTags),
-                StartNodeID = startNodeID,
-                EndNodeID = endNodeID
+                StartNodeID = request.StartNodeID?.Trim(),
+                EndNodeID = request.EndNodeID?.Trim()
             }, null);
         }
 
@@ -2121,7 +1964,7 @@ namespace SwitchYard.Service.Controllers
             DBConnector dbConnector,
             string instanceID,
             string stationSchemeID,
-            string id)
+            string id, bool forUpdate = false)
         {
 
             var tableName = QuoteIdentifier("stationroute");
@@ -2133,7 +1976,7 @@ namespace SwitchYard.Service.Controllers
                    WHERE InstanceID = @instanceID
                      AND StationSchemeID = @stationSchemeID
                      AND ID = @id
-                   LIMIT 1",
+                   LIMIT 1" + (forUpdate && DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName) ? " FOR UPDATE" : ""),
                 new { instanceID, stationSchemeID, id }) ?? new List<StationRouteRow>()).FirstOrDefault();
         }
 
@@ -2145,23 +1988,23 @@ namespace SwitchYard.Service.Controllers
                 return new List<string>();
             }
 
-            try
+            if (text.StartsWith('['))
             {
-                var parsed = JsonSerializer.Deserialize<List<string>>(text);
-                if (parsed != null)
+                try
                 {
-                    return parsed
-                        .Select(id => id?.Trim())
-                        .Where(id => !string.IsNullOrWhiteSpace(id))
-                        .Select(id => id!)
+                    using var json = JsonDocument.Parse(text);
+                    return json.RootElement.EnumerateArray()
+                        .Select(id => id.ToString().Trim())
+                        .Where(id => id.Length > 0)
                         .ToList();
                 }
-            }
-            catch (JsonException)
-            {
+                catch (JsonException)
+                {
+                    // Legacy fields can also contain plain delimited IDs.
+                }
             }
 
-            return Regex.Split(text, @"(?:\s*->\s*)|(?:\s*[,;\r\n]\s*)|\s+")
+            return Regex.Split(text, @"(?:\s*->\s*)|[\s,，;；]+")
                 .Select(id => id.Trim())
                 .Where(id => !string.IsNullOrWhiteSpace(id))
                 .ToList();
@@ -2507,28 +2350,6 @@ namespace SwitchYard.Service.Controllers
                 new { instanceID, stationSchemeID, routeID, trainTypeID, parameterSetID }) ?? new List<StationRouteTimeRow>();
         }
 
-        private static bool StationNodeIDExists(
-            DBConnector dbConnector,
-            string instanceID,
-            string stationSchemeID,
-            string nodeID)
-        {
-            if (string.IsNullOrWhiteSpace(nodeID))
-            {
-                return false;
-            }
-
-            var nodeTable = QuoteIdentifier("node");
-            return (dbConnector.Query<StationNodeRow>(
-                $@"SELECT ID
-                   FROM {nodeTable}
-                   WHERE InstanceID = @instanceID
-                     AND StationSchemeID = @stationSchemeID
-                     AND ID = @nodeID
-                   LIMIT 1",
-                new { instanceID, stationSchemeID, nodeID }) ?? new List<StationNodeRow>()).Any();
-        }
-
         private (StationRouteEndRow? RouteEnd, IActionResult? ErrorResult) NormalizeStationRouteEndRequest(
             StationRouteEndRequest? request,
             bool allowMissingID)
@@ -2766,36 +2587,6 @@ namespace SwitchYard.Service.Controllers
                 "DWELLING" => "停留",
                 _ => normalizedRouteType
             };
-        }
-
-        private static int GetFirstMatchingRouteLinkIndex(
-            StationCellRow cell,
-            IReadOnlyDictionary<string, int> routeLinkIndexByID)
-        {
-            var firstIndex = int.MaxValue;
-            foreach (var linkID in ParseDelimitedIDList(cell.LinkIDList))
-            {
-                if (routeLinkIndexByID.TryGetValue(linkID, out var linkIndex))
-                {
-                    firstIndex = Math.Min(firstIndex, linkIndex);
-                }
-            }
-
-            return firstIndex;
-        }
-
-        private static List<string> ParseDelimitedIDList(string? idList)
-        {
-            if (string.IsNullOrWhiteSpace(idList))
-            {
-                return new List<string>();
-            }
-
-            return Regex.Split(idList.Trim(), @"[\s,，;；]+")
-                .Select(id => id.Trim())
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
         }
 
         private IActionResult? ValidateCapacityInstanceOwnershipOrFail(DBConnector dbConnector, string instanceID)

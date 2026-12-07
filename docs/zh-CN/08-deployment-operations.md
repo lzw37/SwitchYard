@@ -153,6 +153,11 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 3600s;
+
+        location ~* ^/Capacity/ImportProject/?$ {
+            client_max_body_size 101m;
+            proxy_pass http://127.0.0.1:7297;
+        }
     }
 }
 ```
@@ -163,7 +168,7 @@ server {
 
 Agent 需要长连接的 WebSocket 升级头及合适超时；课程视频/PDF 需要保留 Range 请求与响应。前端 History 路由刷新须回退 `index.html`。部署到 `/switchyard/` 等子路径需同时调整 Vite `base`、路由基地址和静态回退，再重新构建。
 
-有上传需求时核对代理的请求体上限。应用当前限制 SketchLayout 请求为 8 MiB、DWG 导入为 20 MiB；代理限制也会独立生效，不能只提高应用侧参数。multipart 请求还包含表单开销。
+能力项目归档（`.capacity`）的文件上限为 100 MiB。示例为 `/Capacity/ImportProject` 设置 101 MiB 请求体上限，给 multipart 表单留出空间。修改实际 API 站点配置后，执行 `sudo nginx -t && sudo systemctl reload nginx`。若仍返回 413，在 Nginx 错误日志中查找 `client intended to send too large body`，核对记录的请求路径和大小；有多层反向代理时逐层检查。其他接口有各自的上限，例如 SketchLayout 请求为 8 MiB，DWG 导入请求为 20 MiB。
 
 ## 5. 课程资料管理
 
@@ -309,6 +314,7 @@ API 文件日志为 `logs/switchyard-*.log`，按日及 10 MB 分卷，保留最
 | 浏览器访问旧 API | 构建期 `VITE_API_BASE_URL`、旧静态缓存，重新构建部署 |
 | CORS/重定向问题 | 完整前端 origin、数组合并、转发协议和 HTTPS 配置 |
 | 上传返回 413 | 应用与代理两层请求体上限，表单开销及实际文件大小 |
+| Agent 握手断开，Nginx 报连接 `[::1]:7297` 被拒绝 | 在 Nginx 与 API 同机时，执行 `ss -ltnp` 查看监听地址，并以 `curl --noproxy "*" http://127.0.0.1:7297/api/System/version` 验证直连。如果 IPv4 能返回版本，用 `sudo nginx -T` 找到 Agent 访问的域名和端口，将 Hub 的 `proxy_pass` 或上游组中的地址改为 `127.0.0.1:7297`。检查配置、重载 Nginx，再重连 Agent。若直连也失败，先检查 API 服务和 `WebApi__Hosts__0`。 |
 | Agent 认证失败 | 激活、强制改密、正确 API 根 URL、认证限流 |
 | Agent 在线却不可用 | 共享权限、空槽、CPU 配额、模型最低版本、名称/用户名 ID 冲突；内存不限制提交 |
 | 任务完成却无结果可用 | 求解器 `hasSolution` / `status`，任务完成不等于可行 |

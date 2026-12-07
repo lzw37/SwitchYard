@@ -56,6 +56,14 @@
                 </div>
                 <ActionButton
                     variant="text"
+                    :label="t('routeDesign.validation.title')"
+                    :icon="Check"
+                    :loading="validatingRoutes"
+                    :disabled="!canValidateRoutes"
+                    @click="validateStationRoutes()"
+                />
+                <ActionButton
+                    variant="text"
                     :label="t('routeDesign.toolbar.generateDwellingRoutes')"
                     :icon="MagicStick"
                     :loading="generatingDwellingRoutes"
@@ -72,6 +80,47 @@
                 />
             </template>
         </StationLayoutViewToolbar>
+
+        <el-dialog v-model="validationDialogVisible" :title="t(saveReview ? 'routeDesign.validation.saveTitle' : 'routeDesign.validation.title')"
+            width="min(880px, 94vw)" :close-on-click-modal="false" :show-close="!validatingRoutes && !savingRoute" :close-on-press-escape="!validatingRoutes && !savingRoute">
+            <p v-if="saveReview" role="alert">{{ t(saveReview.changed ? 'routeDesign.validation.changed' : 'routeDesign.validation.saveIssues') }}</p>
+            <template v-else-if="validationReport">
+                <p role="status">{{ t('routeDesign.validation.summary', {
+                    total: validationReport.routes.length, invalid: validationReport.issues.length,
+                }) }}</p>
+                <p v-if="validationReport.changed" role="alert">{{ t('routeDesign.validation.changed') }}</p>
+                <p v-if="validationReport.corrected">{{ t('routeDesign.validation.corrected', { count: validationReport.corrected }) }}</p>
+            </template>
+            <el-table v-if="displayedIssues.length" :data="displayedIssues" row-key="id" max-height="380" size="small">
+                <el-table-column prop="id" :label="t('routeDesign.sidebar.routeInfo')" min-width="150">
+                    <template #default="{ row }">
+                        <strong>{{ row.description || row.id || t('routeDesign.stationRoute.form.newTitle') }}</strong>
+                        <div v-if="row.description">{{ row.id }}</div>
+                        <div>{{ row.start || '—' }} → {{ row.end || '—' }}</div>
+                    </template>
+                </el-table-column>
+                <el-table-column :label="t('routeDesign.validation.problems')" min-width="240">
+                    <template #default="{ row }">
+                        <span v-if="row.blocker">{{ t('routeDesign.validation.' + row.blocker) }}</span>
+                        <div v-for="difference in row.differences" :key="difference.field" class="validation-difference">
+                            <strong>{{ t('routeDesign.stationRoute.fields.' + difference.field) }}</strong>
+                            <div>{{ t(saveReview ? 'routeDesign.validation.draft' : 'routeDesign.validation.saved', { ids: difference.actual.join(' → ') || '—' }) }}</div>
+                            <div>{{ t('routeDesign.validation.expected', { ids: difference.expected.join(' → ') || '—' }) }}</div>
+                        </div>
+                    </template>
+                </el-table-column>
+            </el-table>
+            <p v-if="!saveReview && validationReport?.confirmationToken">{{ t('routeDesign.validation.confirm', { count: repairableRouteCount }) }}</p>
+            <template #footer>
+                <el-button :disabled="validatingRoutes || savingRoute" @click="validationDialogVisible = false">
+                    {{ t(saveReview ? 'routeDesign.validation.backToEdit' : 'common.actions.close') }}
+                </el-button>
+                <el-button v-if="saveReview?.confirmationToken" type="primary" :loading="savingRoute"
+                    @click="saveStationRoute(true)">{{ t('routeDesign.validation.repairAndSave') }}</el-button>
+                <el-button v-if="!saveReview && validationReport?.confirmationToken" type="primary" :loading="validatingRoutes"
+                    @click="validateStationRoutes(true)">{{ t('routeDesign.validation.repair') }}</el-button>
+            </template>
+        </el-dialog>
 
         <div
             ref="splitContainerRef"
@@ -254,7 +303,7 @@
                 <section
                     v-if="showStationRouteCard"
                     class="station-route-card"
-                    v-loading="loadingRoutes || savingRoute || routeSearchLoading || generatingInterruptCells || generatingDwellingRoutes"
+                    v-loading="loadingRoutes || savingRoute || routeSearchLoading || generatingInterruptCells || generatingDwellingRoutes || validatingRoutes"
                 >
                     <header class="station-route-card-header">
                         <div class="station-route-title-group">
@@ -317,25 +366,6 @@
                                         </template>
                                         <div class="station-route-filter-panel">
                                             <el-select
-                                                v-model="routeFilters.types"
-                                                multiple
-                                                filterable
-                                                clearable
-                                                collapse-tags
-                                                collapse-tags-tooltip
-                                                :reserve-keyword="false"
-                                                size="small"
-                                                class="station-route-filter-control"
-                                                :placeholder="t('routeDesign.stationRoute.filter.type')"
-                                            >
-                                                <el-option
-                                                    v-for="option in routeFilterTypeOptions"
-                                                    :key="`route-filter-type-${option.id}`"
-                                                    :label="option.name"
-                                                    :value="option.id"
-                                                />
-                                            </el-select>
-                                            <el-select
                                                 v-for="filter in routeFilterFieldControls"
                                                 :key="filter.field"
                                                 v-model="routeFilters[filter.field]"
@@ -380,6 +410,26 @@
                             </div>
 
                             <div class="station-route-list-search">
+                                <el-select
+                                    v-model="routeFilters.types"
+                                    multiple
+                                    filterable
+                                    clearable
+                                    collapse-tags
+                                    collapse-tags-tooltip
+                                    :reserve-keyword="false"
+                                    size="small"
+                                    class="station-route-filter-control"
+                                    :placeholder="t('routeDesign.stationRoute.filter.type')"
+                                    :aria-label="t('routeDesign.stationRoute.filter.type')"
+                                >
+                                    <el-option
+                                        v-for="option in routeFilterTypeOptions"
+                                        :key="option.id"
+                                        :label="option.name"
+                                        :value="option.id"
+                                    />
+                                </el-select>
                                 <el-input
                                     v-model="routeFilterQuery"
                                     clearable
@@ -393,6 +443,7 @@
                             <div ref="stationRouteListRef" class="station-route-table-wrap" :class="{ 'is-compact': isCompactStationRouteList }">
                                 <el-table
                                     :data="filteredStationRoutes"
+                                    :row-class-name="validationRowClass"
                                     size="small"
                                     height="100%"
                                     row-key="id"
@@ -535,7 +586,7 @@
                                                     :label="t('routeDesign.stationRoute.actions.generateDescription')"
                                                     :icon="MagicStick"
                                                     :loading="generatingRouteDescription"
-                                                    :disabled="!canEditRoutes || savingRoute"
+                                                    :disabled="!canEditRoutes || savingRoute || rematchingRoute"
                                                     @click="generateStationRouteDescription"
                                                 />
                                             </div>
@@ -580,7 +631,18 @@
                                     </div>
                                 </section>
                                 <section v-for="group in routeListFieldGroups" :key="group.labelKey" class="route-field-section">
-                                    <h3>{{ t(group.labelKey) }}</h3>
+                                    <div class="route-field-heading">
+                                        <h3>{{ t(group.labelKey) }}</h3>
+                                        <ActionButton
+                                            v-if="group.labelKey === 'routeDesign.sidebar.pathObjects'"
+                                            variant="icon-text"
+                                            :label="t('routeDesign.stationRoute.actions.rematchComposition')"
+                                            :icon="Refresh"
+                                            :disabled="!canRematchRoute"
+                                            :loading="rematchingRoute && routeSearchLoading"
+                                            @click="searchStationRoutesForForm('rematch')"
+                                        />
+                                    </div>
                                     <div class="route-field-grid route-object-grid">
                                         <el-form-item
                                             v-for="field in group.fields"
@@ -594,7 +656,7 @@
                                             <el-select
                                                 :model-value="getRouteListValue(field.field)"
                                                 multiple
-                                                collapse-tags
+                                                :collapse-tags="!field.showAllTags"
                                                 collapse-tags-tooltip
                                                 :max-collapse-tags="2"
                                                 filterable
@@ -648,7 +710,7 @@
                                     type="primary"
                                     size="small"
                                     :disabled="!canSaveRoute"
-                                    @click="saveStationRoute"
+                                    @click="saveStationRoute()"
                                 >{{ t('routeDesign.stationRoute.actions.save') }}</el-button>
                             </div>
                         </div>
@@ -1040,7 +1102,7 @@ import { useStationSchemeSelection } from './useStationSchemeSelection'
 import StationLayoutEditor from './components/StationLayoutEditor.vue'
 import StationLayoutViewToolbar from './components/StationLayoutViewToolbar.vue'
 import { getStationRouteHighlightColor, routeHighlightColors } from './routeColors'
-import { inferStationRouteType, isHomeSignalType, isStationBoundaryRouteEnd, isThroughRouteType } from './routeTypes'
+import { inferStationRouteType, isDwellingRoute, isHomeSignalType, isThroughRouteType } from './routeTypes'
 import { allowedRouteTrainTypes, readRouteTrainTypes, changeRouteTrainTypes, inferRouteTrainTypes, type RouteTrainType, type RouteTrainTypeTrack } from './routeTrainTypes'
 
 interface StationSchemeOption {
@@ -1078,6 +1140,23 @@ interface StationRoute {
     endNodeID: string
 }
 
+interface RouteValidationIssue {
+    id: string
+    description: string | null
+    start: string | null
+    end: string | null
+    blocker: string | null
+    differences: { field: StationRouteObjectListField; actual: string[]; expected: string[] }[]
+}
+
+interface RouteValidationReport {
+    routes: unknown[]
+    issues: RouteValidationIssue[]
+    confirmationToken: string | null
+    changed: boolean
+    corrected: number
+}
+
 type StationRouteObjectListField = 'nodeList' | 'linkList' | 'switchList' | 'cellList' | 'interruptCellList' | 'signalList'
 type StationRouteTagListField = 'allowanceTags' | 'forbiddenTags'
 type StationRouteListField = StationRouteObjectListField | StationRouteTagListField
@@ -1089,6 +1168,7 @@ interface RouteListFieldControl {
     labelKey: string
     placeholderKey: string
     allowCreate: boolean
+    showAllTags?: boolean
 }
 
 interface RouteListSelectOption {
@@ -1138,6 +1218,7 @@ type RouteListFilterQueryMap = Record<StationRouteListField, string>
 
 interface StationRouteSearchCandidate {
     index: number
+    type: string
     direction: string
     nodeIds: string[]
     linkIds: string[]
@@ -1192,6 +1273,14 @@ const generatingRouteDescription = ref(false)
 const generatingInterruptCells = ref(false)
 const generatingDwellingRoutes = ref(false)
 const routeSearchLoading = ref(false)
+const validatingRoutes = ref(false)
+const validationDialogVisible = ref(false)
+const saveReview = ref<{ issue: RouteValidationIssue; confirmationToken: string | null; changed: boolean } | null>(null)
+const validationReport = ref<RouteValidationReport | null>(null)
+const displayedIssues = computed(() => saveReview.value ? [saveReview.value.issue] : validationReport.value?.issues ?? [])
+const invalidRouteIds = computed(() => new Set(validationReport.value?.issues.map(issue => issue.id)))
+const repairableRouteCount = computed(() => validationReport.value?.issues.filter(issue => !issue.blocker).length ?? 0)
+const rematchingRoute = ref(false)
 const stationSchemeOptions = ref<StationSchemeOption[]>([])
 const layoutDisplayStyles = ref<Record<string, unknown>>({})
 const layoutCells = ref<any[]>([])
@@ -1357,12 +1446,14 @@ const routeListFieldControls: RouteListFieldControl[] = [
     },
     {
         field: 'switchList',
+        showAllTags: true,
         labelKey: 'routeDesign.stationRoute.fields.switchList',
         placeholderKey: 'routeDesign.stationRoute.placeholders.selectRouteItems',
         allowCreate: false,
     },
     {
         field: 'cellList',
+        showAllTags: true,
         labelKey: 'routeDesign.stationRoute.fields.cellList',
         placeholderKey: 'routeDesign.stationRoute.placeholders.selectRouteItems',
         allowCreate: false,
@@ -1375,6 +1466,7 @@ const routeListFieldControls: RouteListFieldControl[] = [
     },
     {
         field: 'signalList',
+        showAllTags: true,
         labelKey: 'routeDesign.stationRoute.fields.signalList',
         placeholderKey: 'routeDesign.stationRoute.placeholders.selectRouteItems',
         allowCreate: false,
@@ -1476,9 +1568,10 @@ const routeEndContentStyle = computed((): Record<string, string> => {
     return { '--route-end-list-height': `${routeEndStackListHeight.value}px` }
 })
 const canLoadRoutes = computed(() => Boolean(selectedInstanceId.value && currentStationSchemeId.value.trim()))
-const canEditRoutes = computed(() => canLoadRoutes.value && !loadingData.value && !generatingDwellingRoutes.value)
-const canGenerateInterruptCells = computed(() => canEditRoutes.value && !loadingRoutes.value && !savingRoute.value && !generatingInterruptCells.value && !generatingDwellingRoutes.value)
-const canGenerateDwellingRoutes = computed(() => canEditRoutes.value && !loadingRoutes.value && !savingRoute.value && !routeSearchLoading.value && !generatingRouteDescription.value && !generatingInterruptCells.value && !generatingDwellingRoutes.value && !autoRouteGenerationLoading.value)
+const canEditRoutes = computed(() => canLoadRoutes.value && !loadingData.value && !generatingDwellingRoutes.value && !validatingRoutes.value)
+const canGenerateInterruptCells = computed(() => canEditRoutes.value && !loadingRoutes.value && !savingRoute.value && !rematchingRoute.value && !generatingInterruptCells.value && !generatingDwellingRoutes.value)
+const canGenerateDwellingRoutes = computed(() => canEditRoutes.value && !loadingRoutes.value && !savingRoute.value && !routeSearchLoading.value && !rematchingRoute.value && !generatingRouteDescription.value && !generatingInterruptCells.value && !generatingDwellingRoutes.value && !autoRouteGenerationLoading.value)
+const canValidateRoutes = computed(() => canGenerateDwellingRoutes.value && !routeSearchDialogVisible.value)
 const canLoadRouteEnds = computed(() => Boolean(selectedInstanceId.value && currentStationSchemeId.value.trim()))
 const canEditRouteEnds = computed(() => canLoadRouteEnds.value && !loadingData.value)
 const autoRoutePairCount = computed(() => autoRouteStartNodeIds.value.length * autoRouteEndNodeIds.value.length)
@@ -1735,12 +1828,14 @@ const stationRouteFormTitle = computed(() => {
 const canSaveRoute = computed(() => (
     canEditRoutes.value &&
     !savingRoute.value &&
+    !rematchingRoute.value &&
     !generatingRouteDescription.value &&
     !generatingInterruptCells.value &&
-    Boolean(routeForm.value.startNodeID.trim()) &&
-    Boolean(routeForm.value.endNodeID.trim()) &&
     (routeEditMode.value === 'create' || Boolean(routeForm.value.id.trim()))
 ))
+const canRematchRoute = computed(() => canSaveRoute.value && !!routeForm.value.startNodeID.trim() && !!routeForm.value.endNodeID.trim() &&
+    !loadingRoutes.value && !routeSearchLoading.value &&
+    !routeSearchDialogVisible.value && routeNodePickStage.value === 'none')
 const routeTagOptions = computed<Record<StationRouteTagListField, RouteListSelectOption[]>>(() => ({
     allowanceTags: buildRouteTagOptions('allowanceTags'),
     forbiddenTags: buildRouteTagOptions('forbiddenTags'),
@@ -1790,16 +1885,19 @@ const canSaveRouteEnd = computed(() => (
 let stationSchemeLoadVersion = 0
 let disposed = false
 let layoutLoadVersion = 0
+let routeSaveVersion = 0
 let routeLoadVersion = 0
+let routeSearchVersion = 0
 let routeEndLoadVersion = 0
 let activationVersion = 0
 let routeFormBaseline = ''
 let routeEndFormBaseline = ''
 let refreshingLayoutReferences = false
+let pendingLayoutFit = false
 let resizeObserver: ResizeObserver | null = null
 
 function hasRouteDraft() {
-    return routeEditMode.value === 'create' || savingRoute.value
+    return routeEditMode.value === 'create' || savingRoute.value || !!saveReview.value
         || routeNodePickStage.value !== 'none' || routeSearchLoading.value
         || routeSearchDialogVisible.value || routeSearchCandidates.value.length > 0
         || routeEditMode.value === 'edit' && JSON.stringify(routeForm.value) !== routeFormBaseline
@@ -2367,6 +2465,7 @@ function normalizeStationRouteSearchCandidate(
 
     return {
         index,
+        type: readString(route, 'type', 'Type').trim(),
         direction: readString(route, 'direction', 'Direction').trim(),
         nodeIds,
         linkIds,
@@ -2441,6 +2540,7 @@ function normalizeStationRoute(item: any): StationRoute | null {
 }
 
 function changeStationRouteType(value: string | null | undefined) {
+    if (rematchingRoute.value) closeRouteSearchDialog()
     const type = value ?? ''
     routeForm.value.trainTypes = changeRouteTrainTypes(routeForm.value.trainTypes, routeForm.value.type, type)
     routeForm.value.type = type
@@ -2470,6 +2570,10 @@ function clearAutoRouteGenerateForm() {
 }
 
 function clearStationRoutes() {
+    resetPendingRouteSave()
+    validationReport.value = null
+    validationDialogVisible.value = false
+    validatingRoutes.value = false
     routeLoadVersion++
     stationRoutes.value = []
     selectedRouteId.value = ''
@@ -2717,6 +2821,7 @@ async function loadStationSchemes(options: { includeCurrent?: boolean; preserveD
 }
 
 async function loadStationRoutes(options: { preserveDraft?: boolean } = {}) {
+    if (validatingRoutes.value) return stationRoutes.value
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     if (!instanceID || !stationSchemeID) {
@@ -2728,7 +2833,8 @@ async function loadStationRoutes(options: { preserveDraft?: boolean } = {}) {
     loadingRoutes.value = true
     const previousSelectedId = selectedRouteId.value || routeForm.value.id.trim()
     try {
-        const response = await axios.get('/StationLayout/GetStationRoutes', {
+        const recheck = validationReport.value !== null
+        const response = recheck ? await requestRouteValidation(instanceID, stationSchemeID) : await axios.get('/StationLayout/GetStationRoutes', {
             params: { instanceID, stationSchemeID },
         })
         if (
@@ -2739,14 +2845,8 @@ async function loadStationRoutes(options: { preserveDraft?: boolean } = {}) {
             return []
         }
 
-        stationRoutes.value = (Array.isArray(response.data) ? response.data : [])
-            .map((item: any) => normalizeStationRoute(item))
-            .filter((item: StationRoute | null): item is StationRoute => item !== null)
-        const routeIdSet = new Set(stationRoutes.value.map((route) => route.id))
-        selectedRouteSelectionIds.value = selectedRouteSelectionIds.value.filter((id) => routeIdSet.has(id))
-        if (!options.preserveDraft || !hasRouteDraft()) {
-            selectStationRouteById(options.preserveDraft ? selectedRouteId.value : previousSelectedId)
-        }
+        if (recheck) applyValidationReport(response.data, previousSelectedId, !!options.preserveDraft)
+        else applyStationRouteRows(response.data, previousSelectedId, !!options.preserveDraft)
         return stationRoutes.value
     } catch (error) {
         if (
@@ -2966,7 +3066,22 @@ async function fetchStationRouteCandidates(startNodeID: string, endNodeID: strin
     ))
 }
 
-async function searchStationRoutesForCreate() {
+function getRematchCandidates(candidates: StationRouteSearchCandidate[], route: StationRoute) {
+    const paths = candidates.filter(candidate => candidate.nodeIds.length > 0 &&
+        candidate.startNodeID === route.startNodeID && candidate.endNodeID === route.endNodeID)
+    if (!isDwellingRoute(route.type)) return paths
+
+    const namedTracks = new Set(layoutTracks.value.filter(track => track.name).map(track => track.id))
+    // Migrated dwelling routes may still use their original unnamed track.
+    const saved = selectedStationRoute.value
+    const savedLinks = saved && isDwellingRoute(saved.type) ? serializeRouteIdList(parseRouteIdText(saved.linkList)) : ''
+    return paths.filter(candidate => candidate.linkIds.length === 1 &&
+        (namedTracks.has(candidate.linkIds[0]!) || candidate.linkList === savedLinks))
+}
+
+async function searchStationRoutesForForm(mode: 'pick' | 'rematch' = 'pick') {
+    const rematch = mode === 'rematch'
+    if (rematch && !canRematchRoute.value) return
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
     const startNodeID = routeForm.value.startNodeID.trim()
@@ -2981,22 +3096,47 @@ async function searchStationRoutesForCreate() {
         return
     }
 
-    routeSearchLoading.value = true
     clearRouteSearchCandidates()
+    const version = routeSearchVersion
+    routeSearchLoading.value = true
+    rematchingRoute.value = rematch
     try {
-        const candidates = await fetchStationRouteCandidates(startNodeID, endNodeID)
+        if (rematch && !await loadLayout({ preserveDraft: true, preserveViewport: true })) return
+        if (version !== routeSearchVersion || disposed) return
+        let candidates = await fetchStationRouteCandidates(startNodeID, endNodeID)
+        if (version !== routeSearchVersion || disposed) return
+        if (rematch) {
+            const originalLinks = serializeRouteIdList(parseRouteIdText(routeForm.value.linkList))
+            candidates = getRematchCandidates(candidates, routeForm.value)
+            const match = candidates.find(candidate => candidate.linkList === originalLinks) ??
+                (candidates.length === 1 ? candidates[0] : undefined)
+            if (match) {
+                await applyRematchedRoute(match)
+                return
+            }
+            if (!candidates.length) {
+                ElMessage.warning(t('routeDesign.stationRoute.messages.searchEmpty'))
+                return
+            }
+        }
         setRouteSearchCandidates(candidates)
-        if (candidates.length > 0) {
+        if (rematch) {
+            ElMessage.info(t('routeDesign.stationRoute.messages.chooseRematch', { count: candidates.length }))
+        } else if (candidates.length > 0) {
             ElMessage.success(t('routeDesign.stationRoute.messages.searchSuccess', { count: candidates.length }))
         } else {
             ElMessage.warning(t('routeDesign.stationRoute.messages.searchEmpty'))
         }
     } catch (error) {
+        if (version !== routeSearchVersion || disposed) return
         console.error('Failed to search station routes:', error)
         clearRouteSearchCandidates()
         ElMessage.error(getHttpErrorMessage(error, t('routeDesign.stationRoute.messages.searchFailed')))
     } finally {
-        routeSearchLoading.value = false
+        if (version === routeSearchVersion) {
+            routeSearchLoading.value = false
+            if (!routeSearchDialogVisible.value) rematchingRoute.value = false
+        }
     }
 }
 
@@ -3019,17 +3159,28 @@ function clearRouteSearchNodeFilters() {
 }
 
 function closeRouteSearchDialog() {
+    routeSearchVersion++
+    routeSearchLoading.value = false
+    if (rematchingRoute.value) {
+        rematchingRoute.value = false
+        clearRouteSearchNodeFilters()
+        routeSearchCandidates.value = []
+        selectedRouteCandidateIndex.value = -1
+    }
     stopRouteSearchPopoverDrag()
     routeSearchPickingNodes.value = false
     routeSearchDialogVisible.value = false
 }
 
 function applySelectedRouteCandidate() {
+    if (routeSearchLoading.value) return
     const candidate = selectedRouteCandidate.value
     if (!candidate) {
         ElMessage.warning(t('routeDesign.stationRoute.messages.selectCandidate'))
         return
     }
+
+    if (rematchingRoute.value) return applyRematchedRoute(candidate)
 
     const existingRouteId = routeOriginalId.value.trim() || selectedRouteId.value.trim() || routeForm.value.id.trim()
     const isEditingExistingRoute = routeEditMode.value === 'edit' && Boolean(existingRouteId)
@@ -3063,6 +3214,33 @@ function applySelectedRouteCandidate() {
     syncStationRouteFormScope()
     closeRouteSearchDialog()
     ElMessage.success(t('routeDesign.stationRoute.messages.candidateApplied'))
+}
+
+async function applyRematchedRoute(candidate: StationRouteSearchCandidate) {
+    const version = routeSearchVersion
+    const route = routeForm.value
+    const fields = routeCompositionFields(candidate)
+    routeSearchLoading.value = true
+    try {
+        const description = await generateStationRouteDescriptionText({
+            instanceID: route.instanceID,
+            stationSchemeID: route.stationSchemeID,
+            startNodeID: route.startNodeID,
+            endNodeID: route.endNodeID,
+            type: route.type || candidate.type,
+            linkList: fields.linkList,
+        })
+        if (disposed || version !== routeSearchVersion || route !== routeForm.value) return
+        routeForm.value = { ...route, ...fields, description }
+        closeRouteSearchDialog()
+        ElMessage.success(t('routeDesign.stationRoute.messages.compositionRematched'))
+    } catch (error) {
+        if (version === routeSearchVersion && !disposed) {
+            ElMessage.error(getHttpErrorMessage(error, t('routeDesign.stationRoute.messages.descriptionGenerateFailed')))
+        }
+    } finally {
+        if (version === routeSearchVersion) routeSearchLoading.value = false
+    }
 }
 
 function buildStationRoutePayloadFromRoute(route: StationRoute, originalID = '') {
@@ -3154,12 +3332,6 @@ function getAutoGeneratedRouteType(startNodeID: string, endNodeID: string): stri
     return inferStationRouteType(getRouteEndTypeForNode(startNodeID), getRouteEndTypeForNode(endNodeID))
 }
 
-function hasValidThroughEndpoints(route: { type: string; startNodeID: string; endNodeID: string }): boolean {
-    return !isThroughRouteType(route.type) || (route.startNodeID !== route.endNodeID &&
-        isStationBoundaryRouteEnd(getRouteEndTypeForNode(route.startNodeID)) &&
-        isStationBoundaryRouteEnd(getRouteEndTypeForNode(route.endNodeID)))
-}
-
 function getAutoRouteTypeDescription(routeType: string): string {
     const normalizedType = routeType.trim().toLowerCase()
     if (normalizedType === 'arrival') return t('routeDesign.autoRoute.typeDescriptions.arrival')
@@ -3186,6 +3358,16 @@ function buildAutoRouteFallbackDescription(startNodeID: string, endNodeID: strin
     })
 }
 
+function routeCompositionFields(candidate: StationRouteSearchCandidate) {
+    return {
+        nodeList: candidate.nodeList,
+        linkList: candidate.linkList,
+        switchList: candidate.switchList,
+        cellList: candidate.cellList,
+        signalList: candidate.signalList,
+    }
+}
+
 function buildAutoGeneratedStationRoute(
     candidate: StationRouteSearchCandidate,
     routeType: string,
@@ -3199,11 +3381,7 @@ function buildAutoGeneratedStationRoute(
         description,
         startNodeID: candidate.startNodeID,
         endNodeID: candidate.endNodeID,
-        nodeList: candidate.nodeList,
-        linkList: candidate.linkList,
-        switchList: candidate.switchList,
-        cellList: candidate.cellList,
-        signalList: candidate.signalList,
+        ...routeCompositionFields(candidate),
     }
 }
 
@@ -3304,6 +3482,62 @@ async function autoGenerateStationRoutes() {
     }
 }
 
+function applyStationRouteRows(rows: unknown, previousSelectedId: string, preserveDraft: boolean) {
+    stationRoutes.value = (Array.isArray(rows) ? rows : []).map(normalizeStationRoute)
+        .filter((route): route is StationRoute => route !== null)
+    const ids = new Set(stationRoutes.value.map(route => route.id))
+    selectedRouteSelectionIds.value = selectedRouteSelectionIds.value.filter(id => ids.has(id))
+    if (!preserveDraft || !hasRouteDraft()) selectStationRouteById(preserveDraft ? selectedRouteId.value : previousSelectedId)
+}
+
+function validationRowClass({ row }: { row: StationRoute }) {
+    return invalidRouteIds.value.has(row.id) ? 'invalid-station-route' : ''
+}
+
+function requestRouteValidation(instanceID: string, stationSchemeID: string, confirmationToken: string | null = null) {
+    return axios.post<RouteValidationReport>('/StationLayout/ValidateStationRoutes', { instanceID, stationSchemeID, confirmationToken })
+}
+
+function applyValidationReport(report: RouteValidationReport, previousId: string, preserveDraft: boolean) {
+    const form = routeForm.value
+    applyStationRouteRows(report.routes, previousId, preserveDraft)
+    const saved = selectedStationRoute.value
+    if (form === routeForm.value && routeEditMode.value === 'edit' && saved?.id === form.id && routeFormBaseline) {
+        // Rebase unsaved edits so a later Save cannot silently undo server-corrected fields.
+        const baseline = JSON.parse(routeFormBaseline)
+        const edits = Object.entries(form).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(baseline[key]))
+        routeFormBaseline = JSON.stringify(saved)
+        refreshingLayoutReferences = true
+        routeForm.value = Object.assign(cloneStationRoute(saved), Object.fromEntries(edits))
+        refreshingLayoutReferences = false
+    }
+    validationReport.value = report
+}
+
+async function validateStationRoutes(repair = false) {
+    if (!canValidateRoutes.value) return
+    const confirmationToken = repair ? validationReport.value?.confirmationToken ?? null : null
+    if (repair && !confirmationToken) return
+    const instanceID = selectedInstanceId.value
+    const stationSchemeID = currentStationSchemeId.value
+    const version = ++routeLoadVersion
+    const isCurrent = () => !disposed && version === routeLoadVersion && props.active &&
+        instanceID === selectedInstanceId.value && stationSchemeID === currentStationSchemeId.value
+    validatingRoutes.value = true
+    try {
+        const { data } = await requestRouteValidation(instanceID, stationSchemeID, confirmationToken)
+        if (!isCurrent()) return
+        applyValidationReport(data, selectedRouteId.value, true)
+        validationDialogVisible.value = true
+        showStationRouteCard.value = true
+        showRouteEndCard.value = false
+    } catch (error) {
+        if (isCurrent()) ElMessage.error(getHttpErrorMessage(error, t('routeDesign.validation.failed')))
+    } finally {
+        if (isCurrent()) validatingRoutes.value = false
+    }
+}
+
 async function generateStationDwellingRoutes() {
     if (!canGenerateDwellingRoutes.value) return
 
@@ -3362,50 +3596,59 @@ async function generateStationRouteInterruptCells() {
     }
 }
 
-async function saveStationRoute() {
-    if (!canEditRoutes.value) {
-        ElMessage.warning(t('routeDesign.stationRoute.messages.selectScheme'))
-        return
-    }
+function resetPendingRouteSave() {
+    routeSaveVersion++
+    savingRoute.value = false
+    if (saveReview.value) validationDialogVisible.value = false
+    saveReview.value = null
+}
 
-    const payload = buildStationRoutePayload()
-    if (!payload.startNodeID || !payload.endNodeID) {
-        ElMessage.warning(t('routeDesign.stationRoute.messages.startEndRequired'))
-        return
-    }
+watch(validationDialogVisible, visible => {
+    if (!visible) saveReview.value = null
+}, { flush: 'sync' })
 
-    if (!hasValidThroughEndpoints(payload)) {
-        ElMessage.warning(t('routeDesign.stationRoute.messages.throughEndpointsRequired'))
-        return
-    }
+watch(routeForm, () => {
+    if (saveReview.value) validationDialogVisible.value = false
+}, { flush: 'sync' })
 
+async function saveStationRoute(correct = false) {
+    if (!canSaveRoute.value) return
+    const correctionToken = correct ? saveReview.value?.confirmationToken : null
+    if (correct && !correctionToken) return
+    const form = routeForm.value
+    const payload = { ...buildStationRoutePayload(), correctionToken }
     const isCreate = routeEditMode.value === 'create' || !routeOriginalId.value
-    if (!isCreate && !payload.id) {
-        ElMessage.warning(t('routeDesign.stationRoute.messages.idRequired'))
-        return
-    }
-
+    const version = ++routeSaveVersion
+    const isCurrent = () => !disposed && version === routeSaveVersion && props.active &&
+        payload.instanceID === selectedInstanceId.value && payload.stationSchemeID === currentStationSchemeId.value
+    // A validation report is a normal part of saving a draft. All other HTTP failures use the usual error handling.
+    const config = { validateStatus: (status: number) => (status >= 200 && status < 300) || status === 422 }
     savingRoute.value = true
     try {
         const response = isCreate
-            ? await axios.post('/StationLayout/CreateStationRoute', payload)
-            : await axios.put('/StationLayout/EditStationRoute', payload)
+            ? await axios.post('/StationLayout/CreateStationRoute', payload, config)
+            : await axios.put('/StationLayout/EditStationRoute', payload, config)
+        if (!isCurrent() || form !== routeForm.value) return
+        if (response.status === 422) {
+            saveReview.value = response.data
+            validationDialogVisible.value = true
+            return
+        }
+        if (saveReview.value) validationDialogVisible.value = false
         const saved = normalizeStationRoute(response.data)
         ElMessage.success(t(isCreate
             ? 'routeDesign.stationRoute.messages.createSuccess'
             : 'routeDesign.stationRoute.messages.updateSuccess'))
         await loadStationRoutes()
-        if (saved?.id) selectStationRouteById(saved.id)
+        if (isCurrent() && saved?.id) selectStationRouteById(saved.id)
     } catch (error) {
-        console.error('Failed to save station route:', error)
-        ElMessage.error(getHttpErrorMessage(
-            error,
-            t(routeEditMode.value === 'create'
+        if (isCurrent()) {
+            ElMessage.error(getHttpErrorMessage(error, t(isCreate
                 ? 'routeDesign.stationRoute.messages.createFailed'
-                : 'routeDesign.stationRoute.messages.updateFailed')
-        ))
+                : 'routeDesign.stationRoute.messages.updateFailed')))
+        }
     } finally {
-        savingRoute.value = false
+        if (version === routeSaveVersion) savingRoute.value = false
     }
 }
 
@@ -3663,7 +3906,7 @@ async function handleRouteNodePick(payload: RouteNodePickPayload) {
         syncStationRouteFormScope()
         routeNodePickStage.value = 'none'
         ElMessage.success(t('routeDesign.stationRoute.messages.endPicked', { nodeId }))
-        await searchStationRoutesForCreate()
+        await searchStationRoutesForForm()
         return
     }
 
@@ -3848,6 +4091,7 @@ function getLayoutDisplayStyles(layoutData: any): Record<string, unknown> {
 }
 
 function clearLayout() {
+    pendingLayoutFit = false
     layoutDisplayStyles.value = {}
     layoutCells.value = []
     layoutTracks.value = []
@@ -3879,7 +4123,14 @@ function fitFullLayout() {
     }) ?? false
 }
 
-async function loadLayout(options: { preserveDraft?: boolean } = {}) {
+function fitLoadedLayoutIfVisible() {
+    const viewport = layoutViewportRef.value
+    if (!pendingLayoutFit || !props.active || disposed || !viewport || viewport.clientWidth <= 1 || viewport.clientHeight <= 1) return
+    pendingLayoutFit = false
+    fitFullLayout()
+}
+
+async function loadLayout(options: { preserveDraft?: boolean; preserveViewport?: boolean } = {}) {
     const instanceID = selectedInstanceId.value
     const stationSchemeID = currentStationSchemeId.value.trim()
 
@@ -3891,6 +4142,7 @@ async function loadLayout(options: { preserveDraft?: boolean } = {}) {
     }
 
     const loadVersion = ++layoutLoadVersion
+    if (!options.preserveViewport) pendingLayoutFit = false
     loadingData.value = true
     try {
         const params: Record<string, string> = { instanceID }
@@ -3926,7 +4178,12 @@ async function loadLayout(options: { preserveDraft?: boolean } = {}) {
         routeObjectOptions.value = buildRouteObjectOptions(response.data)
         await nextTick()
         if (loadVersion !== layoutLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
-        stationLayoutEditorRef.value?.loadDataFromJson(response.data)
+        stationLayoutEditorRef.value?.loadDataFromJson(response.data, { preserveViewport: !!options.preserveViewport })
+        if (!options.preserveViewport) {
+            pendingLayoutFit = true
+            ensureSplitWidth()
+        }
+        return true
     } catch (error) {
         if (loadVersion !== layoutLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value) return
 
@@ -3981,6 +4238,10 @@ async function refreshOnActivation() {
 }
 
 function invalidatePageLoads() {
+    pendingLayoutFit = false
+    resetPendingRouteSave()
+    validationDialogVisible.value = false
+    validatingRoutes.value = false
     activationVersion++
     stationSchemeLoadVersion++
     layoutLoadVersion++
@@ -4028,6 +4289,8 @@ function ensureSplitWidth() {
     if (routeEndStackListHeight.value > 0 && routeEndContentHeight.value > 0) {
         routeEndStackListHeight.value = clampRouteEndStackListHeight(routeEndStackListHeight.value)
     }
+    // Measure the drawing pane after Vue applies its width and renders the loaded SVG.
+    if (pendingLayoutFit) void nextTick(fitLoadedLayoutIfVisible)
 }
 
 function getStationRouteStackLimits(containerHeight: number) {
@@ -4072,8 +4335,8 @@ watch([
     () => routeForm.value.startNodeID,
     layoutTracks,
 ], () => {
-    // A reference-data refresh must not rewrite an unsaved train-type selection.
-    if (refreshingLayoutReferences) return
+    // Refreshing layout data or rematching composition preserves the selected train types.
+    if (refreshingLayoutReferences || rematchingRoute.value && routeSearchLoading.value) return
     const inferred = inferRouteTrainTypes(
         routeForm.value.type,
         parseRouteIdText(routeForm.value.linkList),
@@ -4084,6 +4347,7 @@ watch([
 }, { flush: 'sync' })
 
 watch(() => props.active, active => {
+    if (!active && rematchingRoute.value) closeRouteSearchDialog()
     invalidatePageLoads()
     if (active) void refreshOnActivation()
 }, { flush: 'sync' })
@@ -4130,6 +4394,7 @@ onMounted(() => {
         if (typeof ResizeObserver !== 'undefined' && splitContainerRef.value) {
             resizeObserver = new ResizeObserver(() => ensureSplitWidth())
             resizeObserver.observe(splitContainerRef.value)
+            if (layoutViewportRef.value) resizeObserver.observe(layoutViewportRef.value)
             if (stationRouteContentRef.value) resizeObserver.observe(stationRouteContentRef.value)
             if (stationRouteListRef.value) resizeObserver.observe(stationRouteListRef.value)
             if (routeEndContentRef.value) resizeObserver.observe(routeEndContentRef.value)
@@ -4139,7 +4404,7 @@ onMounted(() => {
     })
 })
 
-watch([stationRouteContentRef, stationRouteListRef, routeEndContentRef], (current, previous) => {
+watch([layoutViewportRef, stationRouteContentRef, stationRouteListRef, routeEndContentRef], (current, previous) => {
     previous.forEach(element => { if (element) resizeObserver?.unobserve(element) })
     current.forEach(element => { if (element) resizeObserver?.observe(element) })
     ensureSplitWidth()
@@ -4533,6 +4798,9 @@ onBeforeUnmount(() => {
 }
 
 .station-route-list-search {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+    gap: 6px;
     flex: 0 0 auto;
     padding: 6px 8px;
     border-bottom: 1px solid var(--sy-border);
@@ -4587,6 +4855,15 @@ onBeforeUnmount(() => {
 .station-route-table-wrap :deep(.el-table) {
     font-size: 12px;
 }
+
+.station-route-table-wrap :deep(.invalid-station-route) {
+    --el-table-tr-bg-color: #fee2e2;
+    --el-table-row-hover-bg-color: #fecaca;
+    --el-table-current-row-bg-color: #fecaca;
+}
+
+.validation-difference { overflow-wrap: anywhere; }
+.validation-difference + .validation-difference { margin-top: 6px; }
 
 .station-route-form-panel {
     container-type: inline-size;
@@ -5081,6 +5358,16 @@ onBeforeUnmount(() => {
     line-height: 1.5;
 }
 
+.route-field-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 12px;
+}
+
+.route-field-heading h3 { margin: 0; }
 
 .route-field-section + .route-field-section {
     padding-top: 16px;

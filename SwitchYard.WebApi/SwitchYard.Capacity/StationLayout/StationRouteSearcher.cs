@@ -75,6 +75,9 @@ namespace SwitchYard.Capacity
         }
 
         public List<StationRoute> Search(StationNodeRow startNode, StationNodeRow endNode)
+            => Search(startNode, endNode, int.MaxValue);
+
+        public List<StationRoute> Search(StationNodeRow startNode, StationNodeRow endNode, int maxResults)
         {
             ArgumentNullException.ThrowIfNull(startNode);
             ArgumentNullException.ThrowIfNull(endNode);
@@ -93,7 +96,8 @@ namespace SwitchYard.Capacity
 
             foreach (var directiveGraph in directiveGraphs) 
             {
-                routes.AddRange(SearchDirectiveGraph(directiveGraph, startNode.ID, endNode.ID));
+                if (routes.Count >= maxResults) break;
+                routes.AddRange(SearchDirectiveGraph(directiveGraph, startNode.ID, endNode.ID, maxResults - routes.Count));
             }
 
             return routes;
@@ -129,9 +133,21 @@ namespace SwitchYard.Capacity
             return linkByID;
         }
 
-        private List<StationRoute> SearchDirectiveGraph(DirectiveGraph directiveGraph, string startNodeID, string endNodeID)
+        private List<StationRoute> SearchDirectiveGraph(DirectiveGraph directiveGraph, string startNodeID, string endNodeID, int maxResults)
         {
             var routes = new List<StationRoute>();
+            // A batch check can include disconnected endpoints. Skip branches that cannot
+            // reach the destination instead of enumerating every path through those branches.
+            var predecessors = directiveGraph.Links.ToLookup(link => link.ToNodeID, link => link.FromNodeID);
+            var canReachEnd = new HashSet<string> { endNodeID };
+            var pending = new Stack<string>();
+            pending.Push(endNodeID);
+            while (pending.TryPop(out var node))
+            {
+                foreach (var previous in predecessors[node])
+                    if (canReachEnd.Add(previous)) pending.Push(previous);
+            }
+            if (!canReachEnd.Contains(startNodeID)) return routes;
             var outgoingLinksByNodeID = directiveGraph.Nodes.ToDictionary(node => node.ID, _ => new List<DirectiveGraphLink>());
 
             foreach (var link in directiveGraph.Links.OrderBy(link => link.ID))
@@ -163,7 +179,7 @@ namespace SwitchYard.Capacity
 
                 foreach (var link in outgoingLinks)
                 {
-                    if (!visitedNodeIDs.Add(link.ToNodeID))
+                    if (!canReachEnd.Contains(link.ToNodeID) || !visitedNodeIDs.Add(link.ToNodeID))
                     {
                         continue;
                     }
@@ -172,6 +188,7 @@ namespace SwitchYard.Capacity
                     SearchFrom(link.ToNodeID);
                     currentLinks.RemoveAt(currentLinks.Count - 1);
                     visitedNodeIDs.Remove(link.ToNodeID);
+                    if (routes.Count >= maxResults) break;
                 }
             }
 

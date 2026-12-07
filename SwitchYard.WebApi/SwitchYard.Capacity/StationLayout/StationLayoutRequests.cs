@@ -57,6 +57,8 @@ namespace SwitchYard.Capacity
 
     public sealed class StationRouteRequest
     {
+        public string? CorrectionToken { get; set; }
+
         public string? InstanceID { get; set; }
 
         public string? StationSchemeID { get; set; }

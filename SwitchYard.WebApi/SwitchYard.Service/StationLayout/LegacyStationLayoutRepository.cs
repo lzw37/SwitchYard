@@ -209,8 +209,7 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
                 return Task.FromResult(false);
             }
 
-            EnsureRevisionRowLocked(database, new StationLayoutWriteRequest(
-                scopeId, sourceSchemeId, new StationLayoutDocument(), null, null));
+            EnsureRevisionRowLocked(database, scopeId, sourceSchemeId);
             EnsureScheme(database, scopeId, sourceSchemeId);
 
             // Read the complete source snapshot before allocating identities so every SQL and JSON
@@ -355,7 +354,7 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
         database.BeginTransaction();
         try
         {
-            EnsureRevisionRowLocked(database, request);
+            EnsureRevisionRowLocked(database, request.ScopeId, request.SchemeId, request.ActorName);
             var currentRevision = ReadRevision(database, request.ScopeId, request.SchemeId);
             if (request.ExpectedRevision.HasValue && request.ExpectedRevision.Value != currentRevision)
             {
@@ -394,11 +393,9 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
         }
     }
 
-    private static void EnsureRevisionRowLocked(
-        DBConnector database,
-        StationLayoutWriteRequest request)
+    internal static void EnsureRevisionRowLocked(DBConnector database, string scopeId, string schemeId, string? actorName = null)
     {
-        var now = DateTime.UtcNow;
+        var parameters = new { ScopeId = scopeId, SchemeId = schemeId, ActorName = actorName, now = DateTime.UtcNow };
         if (DBConnector.IsMySql(DBConnector.CapacityDatabaseSectionName))
         {
             database.ExecuteNonQuery(
@@ -406,7 +403,7 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
                 "(InstanceID, StationSchemeID, Revision, UpdatedBy, UpdatedAtUtc) " +
                 "VALUES (@ScopeId, @SchemeId, 0, @ActorName, @now) " +
                 "ON DUPLICATE KEY UPDATE Revision = Revision",
-                new { request.ScopeId, request.SchemeId, request.ActorName, now });
+                parameters);
             return;
         }
 
@@ -416,7 +413,7 @@ public sealed class LegacyStationLayoutRepository : IStationLayoutRepository
             $"INSERT OR IGNORE INTO {Q("stationlayoutrevision")} " +
             "(InstanceID, StationSchemeID, Revision, UpdatedBy, UpdatedAtUtc) " +
             "VALUES (@ScopeId, @SchemeId, 0, @ActorName, @now)",
-            new { request.ScopeId, request.SchemeId, request.ActorName, now });
+            parameters);
     }
 
     private static DBConnector OpenDatabase() =>

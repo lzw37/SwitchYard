@@ -44,6 +44,7 @@ namespace SwitchYard.Service.Controllers
                 var signals = db.Query<StationSignalRow>(
                     $@"SELECT * FROM {QuoteIdentifier("signal")}
                        WHERE InstanceID = @instanceID AND StationSchemeID = @stationSchemeID ORDER BY ID", scope) ?? new();
+                var equipment = new RouteEquipmentIndex(switches, signals, cells);
                 var existingRoutes = LoadStationRoutes(db, instanceID, stationSchemeID);
                 var routeIDs = existingRoutes.Select(route => route.ID ?? string.Empty).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var existingLinkIDs = existingRoutes
@@ -74,7 +75,7 @@ namespace SwitchYard.Service.Controllers
 
                         var startNodeID = ToInvariantString(link.FromNodeID);
                         var endNodeID = ToInvariantString(link.ToNodeID);
-                        var endpoints = new[] { startNodeID, endNodeID };
+                        var composition = equipment.Match([startNodeID, endNodeID], [linkID]);
                         // Avoid schema checks/DDL inside the batch transaction.
                         var routeID = _snowflakeIdGenerator.NextIdString();
                         while (!routeIDs.Add(routeID)) routeID = _snowflakeIdGenerator.NextIdString();
@@ -88,17 +89,11 @@ namespace SwitchYard.Service.Controllers
                             Description = BuildStationDwellingRouteDescription(link.Name!),
                             StartNodeID = startNodeID,
                             EndNodeID = endNodeID,
-                            NodeList = SerializeStationRouteIdList(endpoints),
-                            LinkList = SerializeStationRouteIdList(new[] { linkID }),
-                            CellList = SerializeStationRouteIdList(cells
-                                .Where(cell => ParseStationRouteIdList(cell.LinkIDList).Contains(linkID))
-                                .Select(cell => cell.ID ?? string.Empty)),
-                            SwitchList = SerializeStationRouteIdList(switches
-                                .Where(item => endpoints.Contains(item.BindingNodeID?.Trim()))
-                                .Select(item => item.ID ?? string.Empty)),
-                            SignalList = SerializeStationRouteIdList(signals
-                                .Where(item => endpoints.Contains(item.BindingNodeID?.Trim()))
-                                .Select(item => item.ID ?? string.Empty)),
+                            NodeList = SerializeStationRouteIdList(composition.NodeIds),
+                            LinkList = SerializeStationRouteIdList(composition.LinkIds),
+                            CellList = SerializeStationRouteIdList(composition.CellIds),
+                            SwitchList = SerializeStationRouteIdList(composition.SwitchIds),
+                            SignalList = SerializeStationRouteIdList(composition.SignalIds),
                             InterruptCellList = "[]",
                             AllowanceTags = "[]",
                             ForbiddenTags = "[]"
@@ -140,7 +135,7 @@ namespace SwitchYard.Service.Controllers
         }
 
         private static bool IsDwellingRouteType(string? type) =>
-            type?.Trim().ToUpperInvariant() is "DWELLING" or "停留" or "停留进路";
+            type?.Trim().ToUpperInvariant() is "DWELLING" or "DW" or "停留" or "停留进路";
 
         private IActionResult? ValidateStationDwellingRoute(DBConnector db, StationRouteRow route)
         {

@@ -23,7 +23,7 @@ function compile(name) {
 }
 
 function fixture(t, name, options = {}) {
-    const scheme = vue.ref(options.stationSchemeId ?? 'S'), parameterSet = vue.ref('P'), requests = [], unmount = [], errors = [], warnings = []
+    const scheme = vue.ref(options.stationSchemeId ?? 'S'), parameterSet = vue.ref('P'), requests = [], mount = [], unmount = [], errors = [], warnings = []
     let hold = false
     const db = {
         schemes: [{ id: 'S', name: 'Original station' }],
@@ -37,21 +37,33 @@ function fixture(t, name, options = {}) {
         batchResult: { routeCount: 0, rowCount: 0 },
         searchRoutes: [{ nodeIDs: ['N', 'N2'], linkIDs: ['L'], cellIDs: ['C'] }],
     }
-    const read = url => {
+    const read = (url, config) => {
         if (url.endsWith('/GetStationSchemes')) return db.schemes
         if (url.endsWith('/GetJson')) return db.layout
         if (url.endsWith('/GetStationRoutes')) return db.routes
+        if (url.endsWith('/ValidateStationRoutes')) return { routes: db.routes, ...db.validation }
         if (url.endsWith('/GetStationRouteEnds')) return db.ends
         if (url.endsWith('/GetStationRouteTimes')) return db.times
         if (url.endsWith('/SaveStationRouteTimes')) return db.times
         if (url.endsWith('/BatchSetStationRouteTimes')) return db.batchResult
         if (url.endsWith('/SearchRoutes')) return { routes: db.searchRoutes }
+        if (url.endsWith('/GenerateStationRouteDescription')) return { description: db.description }
+        if (url.endsWith('/CreateStationRoute')) {
+            const route = { ...config.data, ...db.correctedFields, id: 'new-id' }
+            db.routes.push(route)
+            return route
+        }
+        if (url.endsWith('/EditStationRoute')) {
+            const route = db.routes.find(item => item.id === config.data.originalID)
+            return Object.assign(route, config.data, db.correctedFields)
+        }
         throw new Error(`Unexpected API ${url}`)
     }
     const request = (url, config) => {
-        const data = plain(read(url))
+        const review = /\/(Create|Edit)StationRoute$/.test(url) && db.saveReview
+        const data = plain(review || read(url, config))
         let resolve, reject
-        const promise = new Promise((yes, no) => { resolve = () => yes({ data }); reject = no })
+        const promise = new Promise((yes, no) => { resolve = () => yes({ data, status: review ? 422 : 200 }); reject = no })
         requests.push({ url, config, resolve, reject })
         if (!hold) resolve()
         return promise
@@ -61,12 +73,12 @@ function fixture(t, name, options = {}) {
     })
     const exports = {}
     runInNewContext(compile(name), {
-        exports, console: { error() {} }, window: { addEventListener() {}, removeEventListener() {} },
+        exports, console: { error() {} }, window: { addEventListener() {}, removeEventListener() {} }, ResizeObserver: options.ResizeObserver,
         require(id) {
-            if (id === 'vue') return { ...vue, onMounted() {}, onBeforeUnmount(fn) { unmount.push(fn) } }
+            if (id === 'vue') return { ...vue, onMounted(fn) { mount.push(fn) }, onBeforeUnmount(fn) { unmount.push(fn) } }
             if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
             if (id === 'element-plus') return { ElMessage: { error: message => errors.push(message), warning: message => warnings.push(message), info() {}, success() {} }, ElMessageBox: {} }
-            if (id === '@/utils/axios') return { default: { get: request, post: (url, _data, config) => request(url, config), put: (url, data, config) => {
+            if (id === '@/utils/axios') return { default: { get: request, post: (url, data, config) => request(url, { ...config, data }), put: (url, data, config) => {
                 if (url.endsWith('/BatchSetStationRouteTimes')) {
                     const setting = data.settings.find(setting => setting.type === db.routes[0].type && setting.routeIDs.includes(db.routes[0].id))
                     if (setting) {
@@ -74,7 +86,7 @@ function fixture(t, name, options = {}) {
                         db.times.times = db.times.times.map(row => ({ ...row, startOccupationShift: setting.startOccupationShift, endOccupationShift: setting.endOccupationShift }))
                     }
                     db.batchResult = { routeCount: data.settings.reduce((sum, setting) => sum + setting.routeIDs.length, 0), rowCount: db.times.times.length }
-                } else db.times = { operationTimeS: data.operationTimeS, times: data.times.map(row => ({ ...row, routeID: data.routeID })) }
+                } else if (url.endsWith('/SaveStationRouteTimes')) db.times = { operationTimeS: data.operationTimeS, times: data.times.map(row => ({ ...row, routeID: data.routeID })) }
                 return request(url, { ...config, data: plain(data) })
             } } }
             if (id === '@/stores/capacity') return { useCapacityStore: () => store }
@@ -98,6 +110,7 @@ function fixture(t, name, options = {}) {
     const state = scope.run(() => exports.default.setup(props, { expose() {} }))
     t.after(() => { unmount.forEach(fn => fn()); scope.stop() })
     return { state, props, scheme, parameterSet, store, db, requests, errors, warnings,
+        mount() { mount.forEach(fn => fn()) },
         hold(value) { hold = value },
         async reenter() { props.active = false; props.active = true; await flush() },
     }
@@ -623,7 +636,7 @@ test('a pending parameter save still acknowledges its saved draft after leaving 
 test('route candidate searches and point-picking survive reentry before form values change', async t => {
     const f = fixture(t, 'RouteDesign')
     await flush()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     const candidates = plain(f.state.routeSearchCandidates.value)
     assert.equal(candidates.length, 1)
     await f.reenter()
@@ -650,11 +663,334 @@ const branchingSearchRoutes = () => [
 const visibleCandidateIndexes = f => plain(f.state.filteredRouteSearchCandidates.value.map(candidate => candidate.index))
 const pickSearchNode = (f, nodeId) => f.state.handleRouteNodePick({ target: 'routeSearchFilterNode', nodeId })
 
+test('route design fits each opened layout to the visible split pane and preserves manual zoom while rematching', async t => {
+    const observed = new Set(), fits = []
+    let resize, loaded, preserveViewport
+    const f = fixture(t, 'RouteDesign', { ResizeObserver: class {
+        constructor(callback) { resize = callback }
+        observe(el) { observed.add(el) }
+        unobserve(el) { observed.delete(el) }
+        disconnect() { observed.clear() }
+    } })
+    const viewport = vue.markRaw({ clientWidth: 0, clientHeight: 0 })
+    f.state.layoutViewportRef.value = viewport
+    f.state.splitContainerRef.value = { clientWidth: 1100 }
+    f.state.stationLayoutEditorRef.value = {
+        loadDataFromJson(layout, options) { loaded = layout.metadata.stationSchemeID; preserveViewport = options.preserveViewport },
+        fitFullView(el, applyScale) {
+            assert.equal(el, viewport)
+            fits.push([loaded, el.clientWidth, el.clientHeight])
+            applyScale(.63)
+            return true
+        },
+    }
+    f.mount()
+    await flush()
+    assert.equal(loaded, 'S')
+    assert.ok(observed.has(viewport))
+    assert.deepEqual(fits, [], 'A hidden tab has no usable fit dimensions')
+    Object.assign(viewport, { clientWidth: 704, clientHeight: 500 })
+    resize()
+    await flush()
+    assert.deepEqual(fits, [['S', 704, 500]])
+    assert.equal(f.state.layoutScaleX.value, .63)
+    assert.equal(f.state.layoutScaleY.value, .63)
+    f.state.layoutScaleX.value = 2
+    resize()
+    await flush()
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(preserveViewport, true)
+    assert.equal(fits.length, 1)
+    assert.equal(f.state.layoutScaleX.value, 2)
+    f.db.layout.metadata.stationSchemeID = 'Next'
+    f.scheme.value = 'Next'
+    await flush()
+    assert.equal(preserveViewport, false)
+    assert.deepEqual(fits.at(-1), ['Next', 704, 500])
+    assert.equal(fits.length, 2)
+    f.db.schemes.push({ id: 'Next', name: 'Next station' })
+    await f.reenter()
+    assert.equal(fits.length, 3, 'Opening the tab again fits the visible station')
+})
+
+test('validation previews server findings, highlights routes after dismissal and only repairs on confirmation', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.routes.push({ ...f.db.routes[0], id: 'manual' })
+    f.state.routeForm.value.description = 'Unsaved note'
+    f.state.routeFilterQuery.value = 'hidden by filter'
+    const manual = { id: 'manual', blocker: 'ambiguous', differences: [] }
+    f.db.validation = { issues: [{ id: 'R', blocker: null, differences: [] }, manual], corrected: 0, changed: false, confirmationToken: 'first' }
+    const action = renderComponentControl('RouteDesign', f, node => node.tag === 'ActionButton' && node.loc.source.includes("validation.title"))
+    await action().props.onClick()
+    const calls = () => f.requests.filter(r => r.url.endsWith('/ValidateStationRoutes'))
+    assert.deepEqual(plain(calls()[0].config.data), { instanceID: 'I', stationSchemeID: 'S', confirmationToken: null })
+    assert.equal(f.state.validationDialogVisible.value, true)
+    const routeClass = id => f.state.validationRowClass({ row: { id } })
+    f.state.validationDialogVisible.value = false
+    assert.equal(routeClass('R'), 'invalid-station-route')
+    assert.equal(calls().length, 1)
+    await f.state.validateStationRoutes()
+    const confirm = renderComponentControl('RouteDesign', f, node => node.tag === 'el-button' && node.loc.source.includes('@click="validateStationRoutes(true)"'))
+    f.db.validation = { ...f.db.validation, changed: true, confirmationToken: 'revised' }
+    await confirm().props.onClick()
+    assert.equal(calls().at(-1).config.data.confirmationToken, 'first')
+    assert.equal(f.state.validationReport.value.changed, true)
+    f.db.validation = { issues: [manual], corrected: 1, changed: false, confirmationToken: null }
+    f.db.routes[0].cellList = '["new cell"]'
+    await confirm().props.onClick()
+    assert.equal(calls().at(-1).config.data.confirmationToken, 'revised')
+    assert.equal(routeClass('R'), '')
+    assert.equal(routeClass('manual'), 'invalid-station-route')
+    assert.equal(f.state.routeForm.value.cellList, '["new cell"]')
+    assert.equal(f.state.routeForm.value.description, 'Unsaved note')
+    f.db.validation.issues = []
+    await f.state.loadStationRoutes({ preserveDraft: true })
+    assert.equal(routeClass('manual'), '')
+    assert.deepEqual(f.errors, [])
+})
+
+for (const create of [true, false]) {
+    test(`saving a ${create ? 'new' : 'modified'} draft shows differences before correction and saves after confirmation`, async t => {
+        const f = fixture(t, 'RouteDesign')
+        await flush()
+        if (create) f.state.startCreateStationRoute()
+        Object.assign(f.state.routeForm.value, { description: 'My draft', startNodeID: 'N', endNodeID: 'N2', cellList: 'old' })
+        const issue = { id: create ? '' : 'R', differences: [{ field: 'cellList', actual: ['old'], expected: ['C'] }] }
+        f.db.saveReview = { issue, changed: false, confirmationToken: 'first' }
+        const button = click => renderComponentControl('RouteDesign', f, node =>
+            node.tag === 'el-button' && node.loc.source.includes(`@click="${click}"`))
+        const save = button('saveStationRoute()'), confirm = button('saveStationRoute(true)')
+        const url = create ? '/CreateStationRoute' : '/EditStationRoute'
+        const writes = () => f.requests.filter(r => r.url.endsWith(url))
+        await save().props.onClick()
+        assert.equal(writes().at(-1).config.validateStatus(422), true)
+        assert.deepEqual(plain(f.state.displayedIssues.value), [issue])
+        assert.equal(f.state.validationDialogVisible.value, true)
+        assert.equal(f.db.routes[0].description, 'Original route')
+        f.state.validationDialogVisible.value = false
+        assert.equal(f.state.routeForm.value.description, 'My draft')
+        assert.equal(f.state.routeForm.value.cellList, 'old')
+        assert.equal(writes().length, 1)
+        await save().props.onClick()
+        f.db.saveReview = { ...f.db.saveReview, changed: true, confirmationToken: 'second' }
+        await confirm().props.onClick()
+        assert.equal(writes().at(-1).config.data.correctionToken, 'first')
+        assert.equal(f.state.saveReview.value.changed, true)
+        f.db.saveReview = null
+        f.db.correctedFields = { cellList: 'C' }
+        await confirm().props.onClick()
+        const sent = writes().at(-1).config.data
+        assert.equal(sent.correctionToken, 'second')
+        assert.equal(sent.cellList, 'old')
+        assert.equal(f.state.validationDialogVisible.value, false)
+        assert.equal(f.state.selectedRouteId.value, create ? 'new-id' : 'R')
+        assert.equal(f.state.routeForm.value.cellList, 'C')
+        assert.equal(f.state.routeForm.value.description, 'My draft')
+        assert.equal(f.db.routes.length, create ? 2 : 1)
+        assert.deepEqual(f.errors, [])
+    })
+}
+
+test('a draft with no definite correction stays editable and a late report cannot open in another scheme', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.state.startCreateStationRoute()
+    f.db.saveReview = { issue: { id: '', blocker: 'missingEndpoint', differences: [] }, changed: false, confirmationToken: null }
+    await f.state.saveStationRoute()
+    assert.equal(f.state.displayedIssues.value[0].blocker, 'missingEndpoint')
+    const confirm = renderComponentControl('RouteDesign', f, node => node.tag === 'el-button' && node.loc.source.includes('@click="saveStationRoute(true)"'))
+    assert.equal(confirm().type, vue.Comment)
+    f.state.validationDialogVisible.value = false
+    assert.equal(f.db.routes.length, 1)
+    f.hold(true)
+    const pending = f.state.saveStationRoute()
+    const obsolete = f.requests.at(-1)
+    f.hold(false)
+    f.scheme.value = 'Other'
+    await flush()
+    obsolete.resolve()
+    await pending
+    assert.equal(f.state.validationDialogVisible.value, false)
+})
+
+test('a validation response from a previous scheme cannot reopen the report or highlight matching route IDs', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.validation = { issues: [{ id: 'R', blocker: 'noPath', differences: [] }], confirmationToken: null, corrected: 0, changed: false }
+    f.hold(true)
+    const pending = f.state.validateStationRoutes()
+    const obsolete = f.requests.at(-1)
+    f.hold(false)
+    f.scheme.value = 'Other'
+    await flush()
+    obsolete.resolve()
+    await pending
+    assert.equal(f.state.validationDialogVisible.value, false)
+    assert.equal(f.state.validationRowClass({ row: { id: 'R' } }), '')
+})
+
+test('the route list exposes a multi-select type filter alongside search and combines it with other filters', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    const original = f.db.routes[0]
+    f.db.routes.push({ ...original, id: 'R2', type: 'Departure', description: 'Express west', cellList: 'C2' },
+        { ...original, id: 'R3', type: 'Custom', description: 'Express east', cellList: 'C3' })
+    await f.state.loadStationRoutes()
+    const toolbar = renderComponentControl('RouteDesign', f, node => node.tag === 'div' &&
+        node.props.some(prop => prop.name === 'class' && prop.value?.content === 'station-route-list-search'))
+    const control = key => toolbar().children.find(child => child.props?.['aria-label'] === key)
+    const type = control('routeDesign.stationRoute.filter.type')
+    const search = control('routeDesign.stationRoute.filter.nameOrId')
+    const ids = () => plain(f.state.filteredStationRoutes.value.map(route => route.id))
+    type.props['onUpdate:modelValue'](['Arrival', 'Custom'])
+    assert.deepEqual(ids(), ['R', 'R3'])
+    search.props['onUpdate:modelValue']('Express')
+    assert.deepEqual(ids(), ['R3'])
+    f.state.routeFilters.value.cellIds = ['C2']
+    assert.deepEqual(ids(), [])
+    type.props['onUpdate:modelValue']([])
+    assert.deepEqual(ids(), ['R2'])
+    f.state.clearRouteFilters()
+    assert.deepEqual(ids(), ['R', 'R2', 'R3'])
+})
+
+test('route composition shows every selected switch, track circuit and signal in route order', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    for (const fieldName of ['switchList', 'cellList', 'signalList']) {
+        const ids = ['D4', 'D2', 'D3', 'D1']
+        f.state.routeForm.value[fieldName] = JSON.stringify(ids)
+        const field = f.state.routeListFieldControls.find(control => control.field === fieldName)
+        const select = renderComponentControl('RouteDesign', f,
+            node => node.tag === 'el-select' && node.loc.source.includes('getRouteListValue(field.field)'), { field })()
+        assert.equal(select.props['collapse-tags'], false, fieldName)
+        assert.deepEqual(plain(select.props['model-value']), ids)
+    }
+})
+
+test('rematch button updates every path field and the description using the selected endpoints, then saves the existing route', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    Object.assign(f.state.routeForm.value, {
+        switchList: 'old-switch', signalList: 'old-signal', interruptCellList: 'manual-cell',
+        allowanceTags: 'allowed', forbiddenTags: 'forbidden', trainTypes: ['FreightTrain'],
+    })
+    const before = plain(f.state.routeForm.value)
+    f.db.layout.tracks[0].id = 'L-new'
+    f.db.layout.tracks[0].name = 'Renamed track'
+    f.db.searchRoutes = [{ nodeIds: ['N', 'A', 'N2'], linkIds: ['L-new', 'L2'], switchIds: [], cellIds: ['C2'], signalIds: ['S2'] }]
+    f.db.description = 'New route description'
+    const action = renderComponentControl('RouteDesign', f, node => node.tag === 'ActionButton' && node.loc.source.includes('actions.rematchComposition'),
+        { group: { labelKey: 'routeDesign.sidebar.pathObjects' } })
+    assert.equal(action().props.disabled, false)
+    await action().props.onClick()
+    assert.equal(f.state.routeObjectOptions.value.linkList[0].name, 'Renamed track')
+    assert.deepEqual(plain(f.requests.find(r => r.url.endsWith('/SearchRoutes')).config.data),
+        { instanceID: 'I', stationSchemeID: 'S', startNodeId: 'N', endNodeId: 'N2' })
+    const expected = { ...before, nodeList: '["N","A","N2"]', linkList: '["L-new","L2"]',
+        switchList: '[]', cellList: '["C2"]', signalList: '["S2"]', description: f.db.description }
+    assert.deepEqual(plain(f.state.routeForm.value), expected)
+    assert.equal(f.requests.find(r => r.url.endsWith('/GenerateStationRouteDescription')).config.data.linkList, expected.linkList)
+    assert.equal(f.db.routes[0].description, before.description)
+    await f.state.saveStationRoute()
+    assert.equal(f.db.routes.length, 1)
+    assert.deepEqual(plain(f.state.routeForm.value), expected)
+    assert.deepEqual(f.errors, [])
+})
+
+test('rematch keeps the original branch when available and previews alternatives when it is gone', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.db.description = 'Rematched'
+    f.db.searchRoutes = branchingSearchRoutes()
+    f.state.routeForm.value.linkList = 'LA,LAB'
+    f.db.searchRoutes.reverse()
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.state.routeForm.value.linkList, '["LA","LAB"]')
+    assert.equal(f.state.routeSearchDialogVisible.value, false)
+    f.db.searchRoutes.pop()
+    const before = plain(f.state.routeForm.value)
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.state.routeSearchDialogVisible.value, true)
+    f.state.closeRouteSearchDialog()
+    assert.deepEqual(plain(f.state.routeForm.value), before)
+    await f.state.searchStationRoutesForForm('rematch')
+    await pickSearchNode(f, 'D')
+    await f.state.applySelectedRouteCandidate()
+    assert.equal(f.state.routeForm.value.linkList, '["LC"]')
+    assert.equal(f.state.routeSearchDialogVisible.value, false)
+    assert.deepEqual(f.errors, [])
+})
+
+test('unavailable paths, description failures and late responses leave the edited route intact', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    const before = plain(f.state.routeForm.value)
+    f.db.searchRoutes = []
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.ok(f.warnings.includes('routeDesign.stationRoute.messages.searchEmpty'))
+    assert.deepEqual(plain(f.state.routeForm.value), before)
+    f.db.searchRoutes = [branchingSearchRoutes()[0]]
+    f.db.description = ''
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.errors.length, 1)
+    assert.deepEqual(plain(f.state.routeForm.value), before)
+    f.db.description = 'Late description'
+    f.hold(true)
+    const pending = f.state.searchStationRoutesForForm('rematch')
+    for (const path of ['/GetJson', '/SearchRoutes']) {
+        assert.ok(f.requests.at(-1).url.endsWith(path))
+        f.requests.at(-1).resolve()
+        await flush()
+    }
+    assert.ok(f.requests.at(-1).url.endsWith('/GenerateStationRouteDescription'))
+    f.state.selectStationRoute({ ...before, id: 'other' })
+    f.requests.at(-1).resolve()
+    await pending
+    assert.deepEqual(plain(f.state.routeForm.value), { ...before, id: 'other' })
+})
+
+test('dwelling rematches accept a named direct track or the saved legacy unnamed track', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    Object.assign(f.db.routes[0], { type: 'Dwelling', trainTypes: ['FreightCar'] })
+    await f.state.loadStationRoutes()
+    f.db.layout.tracks[0].name = ''
+    f.db.searchRoutes = [
+        { nodeIds: ['N', 'A', 'N2'], linkIds: ['L1', 'L2'] },
+        { nodeIds: ['N', 'N2'], linkIds: ['L'] },
+    ]
+    f.db.description = 'Dwelling description'
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.state.routeForm.value.linkList, '["L"]')
+    f.db.searchRoutes[1].linkIds = ['replacement']
+    f.db.layout.tracks[0].id = 'replacement'
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.state.routeForm.value.linkList, '["L"]')
+    f.db.layout.tracks[0].name = 'Track 2'
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.state.routeForm.value.linkList, '["replacement"]')
+    assert.deepEqual(f.errors, [])
+})
+
+test('an untyped route uses the type inferred by the current search for its description', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    f.state.changeStationRouteType('')
+    f.db.searchRoutes[0].Type = 'Arrival'
+    f.db.description = 'Arrival description'
+    await f.state.searchStationRoutesForForm('rematch')
+    assert.equal(f.requests.find(r => r.url.endsWith('/GenerateStationRouteDescription')).config.data.type, 'Arrival')
+    assert.equal(f.state.routeForm.value.description, f.db.description)
+    assert.equal(f.state.routeForm.value.type, '')
+})
+
 test('route candidates must pass through every picked node and retain their original result indexes', async t => {
     const f = fixture(t, 'RouteDesign')
     await flush()
     f.db.searchRoutes = branchingSearchRoutes()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     assert.equal(f.state.routeSearchPickingNodes.value, true)
     assert.equal(f.state.routePickTarget.value, 'routeSearchFilterNode')
     assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2])
@@ -687,7 +1023,7 @@ test('route candidate filters include normalized endpoint fallbacks when a resul
     const f = fixture(t, 'RouteDesign')
     await flush()
     f.db.searchRoutes = [...branchingSearchRoutes(), { linkIDs: ['LFallback'] }]
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     await pickSearchNode(f, 'N')
     await pickSearchNode(f, 'N2')
     assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2, 3])
@@ -699,7 +1035,7 @@ test('route filtering applies the remaining visible candidate and preserves exis
     const f = fixture(t, 'RouteDesign')
     await flush()
     f.db.searchRoutes = branchingSearchRoutes()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     await pickSearchNode(f, 'D')
     f.state.applySelectedRouteCandidate()
     assert.equal(f.state.routeEditMode.value, 'edit')
@@ -716,7 +1052,7 @@ test('no matching route leaves no applicable candidate or old route preview whil
     await flush()
     f.state.selectedRouteSelectionIds.value = ['R']
     f.db.searchRoutes = branchingSearchRoutes()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     const originalForm = plain(f.state.routeForm.value)
     await pickSearchNode(f, 'A')
     await pickSearchNode(f, 'D')
@@ -743,7 +1079,7 @@ test('route filter picking can pause, and closing or reentering preserves filter
     const f = fixture(t, 'RouteDesign')
     await flush()
     f.db.searchRoutes = branchingSearchRoutes()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     await pickSearchNode(f, 'B')
     f.state.toggleRouteSearchNodePicking()
     assert.equal(f.state.routeSearchPickingNodes.value, false)
@@ -764,12 +1100,12 @@ test('route filter picking can pause, and closing or reentering preserves filter
     assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), ['B'])
     assert.equal(f.state.routeSearchCandidates.value.length, 3)
 
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     assert.deepEqual(plain(f.state.routeSearchFilterNodeIds.value), [])
     assert.deepEqual(visibleCandidateIndexes(f), [0, 1, 2])
     assert.equal(f.state.routeSearchPickingNodes.value, true)
     f.db.searchRoutes = []
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     assert.equal(f.state.routeSearchPickingNodes.value, false)
     assert.equal(f.state.selectedRouteCandidate.value, null)
 })
@@ -782,7 +1118,7 @@ test('starting another route-node pick closes candidate filtering and activates 
     ]) {
         const f = fixture(t, 'RouteDesign')
         await flush()
-        await f.state.searchStationRoutesForCreate()
+        await f.state.searchStationRoutesForForm()
         await pickSearchNode(f, 'N')
         start(f.state)
         await flush()
@@ -796,7 +1132,7 @@ test('starting another route-node pick closes candidate filtering and activates 
 test('candidate node picking uses the same icon control and active state as start and end node picking', async t => {
     const f = fixture(t, 'RouteDesign')
     await flush()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     const Aim = { name: 'Aim' }, endpointStage = vue.ref('start')
     const renderPick = renderComponentControl('RouteDesign', f,
         node => node.tag === 'ActionButton' && node.loc.source.includes('@click="toggleRouteSearchNodePicking"'), { Aim })
@@ -824,7 +1160,7 @@ test('candidate node picking uses the same icon control and active state as star
     assert.equal(f.state.routeSearchPickingNodes.value, true)
 
     f.db.searchRoutes = []
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     assert.equal(renderPick().props.disabled, true)
     assert.equal(renderPick().props.active, false)
 })
@@ -833,7 +1169,7 @@ test('candidate node selection shows an empty field or removable tags and its cl
     const f = fixture(t, 'RouteDesign')
     await flush()
     f.db.searchRoutes = branchingSearchRoutes()
-    await f.state.searchStationRoutesForCreate()
+    await f.state.searchStationRoutesForForm()
     const Aim = { name: 'Aim' }, Delete = { name: 'Delete' }
     const renderFilter = renderComponentControl('RouteDesign', f,
         node => node.tag === 'div' && node.props.some(prop => prop.name === 'class' && prop.value?.content === 'route-search-node-filter'),

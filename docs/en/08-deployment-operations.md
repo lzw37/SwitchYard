@@ -153,6 +153,11 @@ server {
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
         proxy_read_timeout 3600s;
+
+        location ~* ^/Capacity/ImportProject/?$ {
+            client_max_body_size 101m;
+            proxy_pass http://127.0.0.1:7297;
+        }
     }
 }
 ```
@@ -163,7 +168,7 @@ Add the complete frontend origin, such as `https://app.example.com`, to producti
 
 Agent long connections require WebSocket upgrade headers and suitable timeouts. Preserve Range requests/responses for video and PDF. History routes must fall back to `index.html` on refresh. Hosting under a prefix such as `/switchyard/` requires aligning Vite `base`, router base, and static fallback, then rebuilding.
 
-For uploads, check the proxy request-body limit. The application currently limits SketchLayout requests to 8 MiB and DWG imports to 20 MiB. Proxy limits apply independently, so changing only the application limit is insufficient. Multipart requests also include form overhead.
+Capacity project archives (`.capacity`) have a 100 MiB file limit. The example allows a 101 MiB request body on `/Capacity/ImportProject` to accommodate multipart form overhead. After editing the active API site configuration, run `sudo nginx -t && sudo systemctl reload nginx`. If an upload still returns 413, look for `client intended to send too large body` in the Nginx error log and check the recorded request path and size at each proxy. Other endpoints have their own limits, including 8 MiB for SketchLayout requests and 20 MiB for DWG import requests.
 
 ## 5. Course assets
 
@@ -309,6 +314,7 @@ Login, Refresh Token refresh, and Agent authentication share the `auth` limit of
 | Browser uses old API | Build-time `VITE_API_BASE_URL`, stale static cache; rebuild/redeploy |
 | CORS/redirect problems | Complete origin, array merging, forwarded protocol, HTTPS settings |
 | Upload returns 413 | Application and proxy body limits, form overhead, actual file size |
+| Agent handshake disconnects and Nginx reports a refused connection to `[::1]:7297` | When Nginx and the API share a host, inspect the listeners with `ss -ltnp` and test IPv4 with `curl --noproxy "*" http://127.0.0.1:7297/api/System/version`. If it returns a version, use `sudo nginx -T` to identify the virtual host and port the Agent uses. Set the Hub proxy or its upstream server to `127.0.0.1:7297`, validate and reload Nginx, then reconnect the Agent. If the direct check fails, check the API service and `WebApi__Hosts__0`. |
 | Agent authentication fails | Activation, required password change, API root, authentication limits |
 | Agent online but unavailable | Sharing, slots, CPU quotas, minimum model version, name/username ID collision; memory does not restrict submission |
 | Completed job has no usable solution | Solver `hasSolution` / `status`; completion does not imply feasibility |

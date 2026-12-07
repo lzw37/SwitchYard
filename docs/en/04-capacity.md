@@ -49,6 +49,18 @@ Inside the package, `project.json` holds project metadata, each table has a sepa
 5. Find individual candidates or generate routes in batches. Review types, endpoints, nodes/links, switches, signals, and Cells.
 6. Check interrupting cells and save. Dwelling activities require actual dwelling routes; a physical Link cannot replace a process route candidate.
 
+Use **Filter by Route Type** above the route list to select one or more types. Combine it with a name or ID search or an equipment filter to narrow the results.
+
+When creating or editing a route, click **Save** to validate the current draft against the latest layout on the server. A valid route saves immediately. If the server finds issues, review the draft and expected values. Choose **Correct and save** to apply the proposed changes and save the route, or **Return to editing** to keep working on the draft. Missing endpoints and ambiguous paths require a manual edit.
+
+Click **Validate routes** to check every saved route in the current station scheme, including routes hidden by list filters. The server reads the latest layout from the database, traces each route from start to end, and checks its ordered nodes, connecting links, switches, track circuits and signals. The report shows the saved and expected values. Routes with issues have a red background in the list.
+
+Review the report and choose **Correct routes** to recheck and save the identifiable paths and equipment. If a link is obsolete, the server first tries to reconstruct the saved node sequence, then looks for a unique route between the same endpoints. Routes with missing endpoints, no path or several alternatives stay highlighted for manual review. If the findings change before confirmation, review the updated report before applying corrections.
+
+The route composition form lists every switch, track circuit, and signal in traversal order. Each device has its own tag, and tags wrap onto additional lines as needed.
+
+After saving a layout change, select a route and click **Rematch route composition** in the route form. The search uses the current endpoints and updates the ordered nodes, links, switches, track circuits, signals, and description. It reuses the original path when available or applies the only available path. If several replacements are available, preview them on the diagram and choose one. Review the result and click **Save**. If no path is available or description generation fails, the form retains its previous values.
+
 Fit all scales and centers the view within its current container without changing coordinates. Use it again after resizing panels. Saved Cell label fonts, sizes, colors, and other scheme styles are reused by other 2D views.
 
 Switch the edit toolbar to Full mode to set Merge tolerance in the Topology group. The default is 10, measured in drawing coordinates; nonnegative decimals are supported, and 0 merges only coincident nodes. Manual Merge Nodes and automatic topology generation both use the current setting. Changing the tolerance alone does not merge nodes. This setting is independent of the object Snap Distance.
