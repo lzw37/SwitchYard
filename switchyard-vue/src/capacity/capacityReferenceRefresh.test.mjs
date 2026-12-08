@@ -9,6 +9,8 @@ import * as routeTypes from './routeTypes.ts'
 import * as routeTrainTypes from './routeTrainTypes.ts'
 import * as routeColors from './routeColors.ts'
 import * as chartRowKinds from './components/chartRowKinds.ts'
+import * as operationOccupancy from './components/operationOccupancy.ts'
+import * as ganttMetrics from '../../../SwitchYard.OperationPlan/frontend/src/components/trackOccupancyGantt.ts'
 
 const plain = value => JSON.parse(JSON.stringify(value))
 const flush = () => new Promise(setImmediate)
@@ -44,7 +46,10 @@ function fixture(t, name, options = {}) {
         if (url.endsWith('/ValidateStationRoutes')) return { routes: db.routes, ...db.validation }
         if (url.endsWith('/GetStationRouteEnds')) return db.ends
         if (url.endsWith('/GetStationRouteTimes')) return db.times
-        if (url.endsWith('/SaveStationRouteTimes')) return db.times
+        if (url.endsWith('/SaveStationRouteTimes')) return {
+            operationTimeS: config.data.operationTimeS,
+            times: config.params.operationTimeOnly ? db.times.times : config.data.times.map(row => ({ ...row, routeID: config.data.routeID })),
+        }
         if (url.endsWith('/BatchSetStationRouteTimes')) return db.batchResult
         if (url.endsWith('/SearchRoutes')) return { routes: db.searchRoutes }
         if (url.endsWith('/GenerateStationRouteDescription')) return { description: db.description }
@@ -63,7 +68,13 @@ function fixture(t, name, options = {}) {
         const review = /\/(Create|Edit)StationRoute$/.test(url) && db.saveReview
         const data = plain(review || read(url, config))
         let resolve, reject
-        const promise = new Promise((yes, no) => { resolve = () => yes({ data, status: review ? 422 : 200 }); reject = no })
+        const promise = new Promise((yes, no) => {
+            resolve = () => {
+                if (url.endsWith('/SaveStationRouteTimes')) db.times = plain(data)
+                yes({ data, status: review ? 422 : 200 })
+            }
+            reject = no
+        })
         requests.push({ url, config, resolve, reject })
         if (!hold) resolve()
         return promise
@@ -73,7 +84,8 @@ function fixture(t, name, options = {}) {
     })
     const exports = {}
     runInNewContext(compile(name), {
-        exports, console: { error() {} }, window: { addEventListener() {}, removeEventListener() {} }, ResizeObserver: options.ResizeObserver,
+        exports, console: { error() {} }, window: options.window ?? { addEventListener() {}, removeEventListener() {} },
+        document: options.document, ResizeObserver: options.ResizeObserver,
         require(id) {
             if (id === 'vue') return { ...vue, onMounted(fn) { mount.push(fn) }, onBeforeUnmount(fn) { unmount.push(fn) } }
             if (id === 'vue-i18n') return { useI18n: () => ({ t: key => key }) }
@@ -86,7 +98,7 @@ function fixture(t, name, options = {}) {
                         db.times.times = db.times.times.map(row => ({ ...row, startOccupationShift: setting.startOccupationShift, endOccupationShift: setting.endOccupationShift }))
                     }
                     db.batchResult = { routeCount: data.settings.reduce((sum, setting) => sum + setting.routeIDs.length, 0), rowCount: db.times.times.length }
-                } else if (url.endsWith('/SaveStationRouteTimes')) db.times = { operationTimeS: data.operationTimeS, times: data.times.map(row => ({ ...row, routeID: data.routeID })) }
+                }
                 return request(url, { ...config, data: plain(data) })
             } } }
             if (id === '@/stores/capacity') return { useCapacityStore: () => store }
@@ -96,6 +108,8 @@ function fixture(t, name, options = {}) {
             if (id === './routeTrainTypes') return routeTrainTypes
             if (id === './routeColors') return routeColors
             if (id === './components/chartRowKinds') return chartRowKinds
+            if (id === './operationOccupancy') return operationOccupancy
+            if (id === './trackOccupancyGantt') return ganttMetrics
             if (id === '@/components/ui/useDraggablePopover') return { useDraggablePopover: () => ({
                 style: vue.computed(() => ({})), dragging: vue.ref(false),
                 startDrag() {}, moveDrag() {}, stopDrag() {}, resetPosition() {},
@@ -106,8 +120,8 @@ function fixture(t, name, options = {}) {
         },
     })
     const scope = vue.effectScope()
-    const props = vue.reactive({ selectedInstanceId: 'I', active: true })
-    const state = scope.run(() => exports.default.setup(props, { expose() {} }))
+    const props = vue.reactive({ selectedInstanceId: 'I', active: true, ...options.props })
+    const state = scope.run(() => exports.default.setup(props, { expose() {}, emit: options.emit }))
     t.after(() => { unmount.forEach(fn => fn()); scope.stop() })
     return { state, props, scheme, parameterSet, store, db, requests, errors, warnings,
         mount() { mount.forEach(fn => fn()) },
@@ -132,6 +146,101 @@ function renderComponentControl(name, f, matches, locals = {}) {
 function renderCalculationControl(f, matches, locals = {}) {
     return renderComponentControl('CalculationParameters', f, matches, locals)
 }
+
+test('dragging previews locally, commits once on release and cancels without saving', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    const chart = renderCalculationControl(f, node => node.tag === 'OccupationTimeGantt')
+    const listeners = new Map()
+    const gantt = fixture(t, 'components/OccupationTimeGantt', {
+        props: { cells: f.state.ganttCells.value, times: f.state.routeTimes.value, operationTimeS: 10, scaleX: 1 },
+        document: { body: { style: {} } },
+        window: { addEventListener: (event, fn) => listeners.set(event, fn), removeEventListener: event => listeners.delete(event) },
+        emit(event, value) { if (event === 'change') chart().props.onChange(value) },
+    })
+    const writes = () => f.requests.filter(r => r.url.endsWith('/SaveStationRouteTimes'))
+    const begin = () => gantt.state.handleGanttDragStart({ mode: 'start', rowKey: 'C-0', event: { clientX: 100, preventDefault() {} } })
+    begin()
+    const pixel = gantt.state.basePixelsPerUnit.value
+    listeners.get('pointermove')({ clientX: 100 + 2 * pixel })
+    assert.equal(gantt.state.rows.value[0].start, -8)
+    listeners.get('pointercancel')()
+    assert.equal(gantt.state.rows.value[0].start, -10)
+    begin()
+    listeners.get('pointerup')({ clientX: 100 })
+    begin()
+    listeners.get('pointermove')({ clientX: 100 + 3 * pixel })
+    listeners.get('pointermove')({ clientX: 100 + 4 * pixel })
+    assert.equal(writes().length, 0)
+    listeners.get('pointerup')({ clientX: 100 + 4 * pixel })
+    await flush()
+    assert.equal(writes().length, 1)
+    assert.equal(writes()[0].config.data.times[0].startOccupationShift, -6)
+    await f.state.loadRouteTimes()
+    assert.equal(f.state.routeTimes.value[0].startOccupationShift, -6)
+})
+
+test('offset and duration edits autosave in order and Apply persists all uniform offsets', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.db.routes[0].cellList = 'C,C2'
+    await f.state.loadStationRoutes()
+    await flush()
+    const row = f.state.routeTimes.value[0]
+    const shift = renderCalculationControl(f, node => node.tag === 'el-input-number' && node.loc.source.includes('changeRouteTimeShift(row,'), { row })
+    const duration = renderCalculationControl(f, node => node.tag === 'el-input-number' && node.loc.source.includes('changeOperationTime'))
+    const apply = renderCalculationControl(f, node => node.tag === 'ActionButton' && node.loc.source.includes('@click="applyUniformRouteTimeShifts"'))
+    const writes = () => f.requests.filter(r => r.url.endsWith('/SaveStationRouteTimes'))
+    f.hold(true)
+    const first = shift().props.onChange(-12)
+    const second = duration().props.onChange(21.125)
+    f.state.uniformStartOccupationShift.value = -15
+    f.state.uniformEndOccupationShift.value = 3
+    assert.equal(writes().length, 1)
+    writes()[0].resolve()
+    await first
+    assert.equal(writes()[1].config.data.times[0].startOccupationShift, -12)
+    assert.equal(writes()[1].config.data.operationTimeS, 21.125)
+    writes()[1].resolve()
+    await second
+    assert.equal(f.state.hasParameterDraft.value, true, 'Awaiting Apply on the uniform controls')
+    assert.equal(f.state.uniformEndOccupationShift.value, 3)
+    f.hold(false)
+    await apply().props.onClick()
+    assert.equal(writes().length, 3)
+    const { calculationParameterSetID, routeID, times } = writes().at(-1).config.data
+    assert.equal(calculationParameterSetID, 'P')
+    assert.equal(routeID, 'R')
+    assert.deepEqual(plain(times), ['C', 'C2'].map(cellID => ({ cellID, startOccupationShift: -15, endOccupationShift: 3 })))
+    await f.state.loadRouteTimes()
+    assert.equal(f.state.routeOperationTimeS.value, 21.125)
+    assert.equal(f.state.uniformStartOccupationShift.value, -15)
+    assert.equal(f.state.uniformEndOccupationShift.value, 3)
+    assert.equal(f.state.hasParameterDraft.value, false)
+})
+
+test('a duration can be saved before occupancy rows exist and a rejected edit remains retryable', async t => {
+    const f = fixture(t, 'CalculationParameters')
+    await flush()
+    f.db.times = { operationTimeS: null, times: [] }
+    await f.state.loadRouteTimes()
+    f.hold(true)
+    const failed = f.state.changeOperationTime(0)
+    assert.equal(f.requests.at(-1).config.params.operationTimeOnly, true)
+    f.requests.at(-1).reject(new Error('offline'))
+    await failed
+    assert.equal(f.state.routeOperationTimeS.value, 0)
+    assert.equal(f.db.times.operationTimeS, null)
+    assert.equal(f.state.hasParameterDraft.value, true)
+    assert.equal(f.errors.length, 1)
+    f.hold(false)
+    await f.state.saveRouteTimes()
+    assert.equal(f.db.times.operationTimeS, 0)
+    await f.state.changeOperationTime(null)
+    await f.state.loadRouteTimes()
+    assert.deepEqual(plain(f.state.routeTimes.value), [])
+    assert.equal(f.state.routeOperationTimeS.value, null)
+})
 
 test('batch operation-time column edits selected routes and refreshes the saved duration', async t => {
     const f = fixture(t, 'CalculationParameters')

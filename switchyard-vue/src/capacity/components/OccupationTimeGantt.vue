@@ -59,6 +59,13 @@ interface GanttRow {
 
 type DragMode = 'start' | 'end'
 
+interface GanttTimeChange {
+    timeIndex: number
+    cellID: string
+    startOccupationShift: number
+    endOccupationShift: number
+}
+
 interface DragState {
     mode: DragMode
     timeIndex: number
@@ -102,12 +109,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
-    (event: 'change', payload: {
-        timeIndex: number
-        cellID: string
-        startOccupationShift: number
-        endOccupationShift: number
-    }): void
+    (event: 'change', payload: GanttTimeChange): void
     (event: 'update:scaleX', value: number): void
     (event: 'update:autoFit', value: boolean): void
     (event: 'refresh'): void
@@ -122,6 +124,7 @@ const scrollRef = computed(() => ganttRef.value?.viewport || null)
 const dragging = ref(false)
 const dragDomain = ref<{ start: number; end: number } | null>(null)
 let dragState: DragState | null = null
+const dragPreview = ref<GanttTimeChange | null>(null)
 let previousBodyCursor = ''
 let previousBodyUserSelect = ''
 
@@ -137,7 +140,9 @@ const rows = computed<GanttRow[]>(() => {
             if (!cellID) return null
             const timeIndex = findTimeIndex(cellID, rowIndex, usedTimeIndexes)
             if (timeIndex >= 0) usedTimeIndexes.add(timeIndex)
-            const time = timeIndex >= 0 ? props.times[timeIndex] : null
+            const preview = dragPreview.value
+            const time = preview?.timeIndex === timeIndex && preview.cellID === cellID
+                ? preview : props.times[timeIndex]
             const start = normalizeShift(time?.startOccupationShift)
             const end = normalizeShift(time?.endOccupationShift)
             return {
@@ -308,7 +313,7 @@ function startDrag(event: PointerEvent, row: GanttRow, mode: DragMode) {
     document.body.style.cursor = 'ew-resize'
     document.body.style.userSelect = 'none'
     window.addEventListener('pointermove', handlePointerMove)
-    window.addEventListener('pointerup', stopDrag)
+    window.addEventListener('pointerup', finishDrag)
     window.addEventListener('pointercancel', stopDrag)
 }
 
@@ -321,21 +326,32 @@ function handlePointerMove(event: PointerEvent) {
         dragState.warnedInvalidOrder = true
         return
     }
-    emit('change', { timeIndex: dragState.timeIndex, cellID: dragState.cellID, ...next })
+    dragPreview.value = { timeIndex: dragState.timeIndex, cellID: dragState.cellID, ...next }
+}
+
+function finishDrag(event: PointerEvent) {
+    if (!dragState) return
+    handlePointerMove(event)
+    const preview = dragPreview.value
+    const changed = preview && (preview.startOccupationShift !== dragState.start || preview.endOccupationShift !== dragState.end)
+    stopDrag()
+    if (changed) emit('change', preview)
 }
 
 function stopDrag() {
     if (!dragState) return
     dragState = null
+    dragPreview.value = null
     dragging.value = false
     dragDomain.value = null
     document.body.style.cursor = previousBodyCursor
     document.body.style.userSelect = previousBodyUserSelect
     window.removeEventListener('pointermove', handlePointerMove)
-    window.removeEventListener('pointerup', stopDrag)
+    window.removeEventListener('pointerup', finishDrag)
     window.removeEventListener('pointercancel', stopDrag)
 }
 
+watch([() => props.disabled, () => props.operationTimeS], stopDrag, { flush: 'sync' })
 onBeforeUnmount(stopDrag)
 </script>
 

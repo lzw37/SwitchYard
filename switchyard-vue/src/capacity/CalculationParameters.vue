@@ -198,6 +198,7 @@
                         <h2>{{ t('calculationParameters.occupancy.title') }}</h2>
                     </header>
                     <OccupationTimeGantt
+                        :key="JSON.stringify([selectedInstanceId, currentStationSchemeId, selectedParameterSetID, selectedRouteId])"
                         ref="occupancyGanttRef"
                         class="calc-occupation-gantt"
                         v-model:scale-x="occupancyGanttScaleX"
@@ -205,8 +206,8 @@
                         :cells="ganttCells"
                         :times="routeTimes"
                         :operation-time-s="routeOperationTimeS"
-                        :disabled="loadingRouteTimes || savingRouteTimes"
-                        :refresh-disabled="!selectedRouteId"
+                        :disabled="!props.active || operationTimeDisabled"
+                        :refresh-disabled="!selectedRouteId || savingRouteTimes"
                         :empty-text="occupancyGanttEmptyText"
                         :cell-axis-label="t('calculationParameters.manager.fields.cellID')"
                         :time-axis-label="t('calculationParameters.occupancy.timeAxis')"
@@ -237,7 +238,7 @@
                             type="success"
                             :disabled="!canSaveRouteTimes"
                             :loading="savingRouteTimes"
-                            @click="saveRouteTimes" :label="t('calculationParameters.manager.saveOccupancyTime')" />
+                            @click="saveRouteTimes(true)" :label="t('calculationParameters.manager.saveOccupancyTime')" />
                     </div>
                 </header>
                 <label class="calc-operation-time">
@@ -246,7 +247,7 @@
                         :min="0" :step="1" :precision="3" size="small" controls-position="right"
                         :aria-label="t('calculationParameters.manager.operationTime')" :placeholder="t('calculationParameters.manager.operationTimeUnset')"
                         :disabled="operationTimeDisabled"
-                        @update:model-value="routeOperationTimeS = $event ?? null" />
+                        @change="changeOperationTime" />
                 </label>
                 <div class="calc-uniform-shift-panel">
                     <span class="calc-uniform-shift-title">{{ t('calculationParameters.manager.uniformShift.title') }}</span>
@@ -258,7 +259,7 @@
                             :precision="0"
                             :step="1"
                             controls-position="right"
-                            :disabled="loadingRouteTimes || creatingRouteTimes || savingRouteTimes"
+                            :disabled="operationTimeDisabled"
                         />
                     </label>
                     <label class="calc-uniform-shift-field">
@@ -269,7 +270,7 @@
                             :precision="0"
                             :step="1"
                             controls-position="right"
-                            :disabled="loadingRouteTimes || creatingRouteTimes || savingRouteTimes"
+                            :disabled="operationTimeDisabled"
                         />
                     </label>
                     <ActionButton
@@ -302,28 +303,28 @@
                     <el-table-column :label="t('calculationParameters.manager.fields.startShift')" width="118">
                         <template #default="{ row }">
                             <el-input-number
-                                v-model="row.startOccupationShift"
+                                :model-value="row.startOccupationShift"
                                 class="calc-route-time-input"
                                 size="small"
                                 :precision="0"
                                 :step="1"
                                 controls-position="right"
-                                :disabled="savingRouteTimes"
-                                @change="syncUniformShiftDraftFromRows"
+                                :disabled="operationTimeDisabled"
+                                @change="changeRouteTimeShift(row, 'startOccupationShift', $event)"
                             />
                         </template>
                     </el-table-column>
                     <el-table-column :label="t('calculationParameters.manager.fields.endShift')" width="118">
                         <template #default="{ row }">
                             <el-input-number
-                                v-model="row.endOccupationShift"
+                                :model-value="row.endOccupationShift"
                                 class="calc-route-time-input"
                                 size="small"
                                 :precision="0"
                                 :step="1"
                                 controls-position="right"
-                                :disabled="savingRouteTimes"
-                                @change="syncUniformShiftDraftFromRows"
+                                :disabled="operationTimeDisabled"
+                                @change="changeRouteTimeShift(row, 'endOccupationShift', $event)"
                             />
                         </template>
                     </el-table-column>
@@ -599,7 +600,7 @@ const selectedParameterSetID = useCalculationParameterSetSelection(() => props.s
 const routeTimes = ref<StationRouteTime[]>([])
 const routeOperationTimeS = ref<number | null>(null)
 // Element Plus initializes aria-disabled only on mount; remount this field when busy changes.
-const operationTimeDisabled = computed(() => !selectedRouteId.value || loadingRouteTimes.value || creatingRouteTimes.value || savingRouteTimes.value)
+const operationTimeDisabled = computed(() => !selectedRouteId.value || !selectedParameterSetID.value || loadingRouteTimes.value || creatingRouteTimes.value || batchSettingRouteTimes.value)
 function readRouteParameterResponse(data: unknown) {
     const response = data as { times?: unknown; operationTimeS?: unknown } | null
     if (!response || !Array.isArray(response.times)
@@ -664,8 +665,9 @@ const routeFilterFieldControls: RouteFilterControl[] = [
 const selectedInstanceId = computed(() => props.selectedInstanceId?.trim() || '')
 const canLoadRoutes = computed(() => Boolean(selectedInstanceId.value && currentStationSchemeId.value.trim()))
 const canCreateRouteTimes = computed(() => Boolean(selectedParameterSetID.value && selectedInstanceId.value && currentStationSchemeId.value.trim() && selectedRouteId.value && !loadingRouteTimes.value && !creatingRouteTimes.value && !savingRouteTimes.value))
-const canSaveRouteTimes = computed(() => Boolean(selectedParameterSetID.value && selectedInstanceId.value && currentStationSchemeId.value.trim() && selectedRouteId.value && routeTimes.value.length > 0 && !loadingRouteTimes.value && !creatingRouteTimes.value && !savingRouteTimes.value))
-const canApplyUniformRouteTimes = computed(() => Boolean(routeTimes.value.length > 0 && !loadingRouteTimes.value && !creatingRouteTimes.value && !savingRouteTimes.value))
+const canSaveRouteTimes = computed(() => !operationTimeDisabled.value && !savingRouteTimes.value
+    && (routeTimes.value.length > 0 || hasParameterDraft.value))
+const canApplyUniformRouteTimes = computed(() => !operationTimeDisabled.value && routeTimes.value.length > 0)
 const routeTypeSummaries = computed<BatchRouteTypeSummary[]>(() => {
     const summaries = new Map<string, BatchRouteTypeSummary>(routeTypeOptions.map(type => [type, { type, routes: [] }]))
     for (const route of stationRoutes.value) {
@@ -695,6 +697,7 @@ const canBatchSetRouteTimes = computed(() => Boolean(
     currentStationSchemeId.value.trim() &&
     routeTypeSummaries.value.some(summary => summary.routes.length > 0) &&
     !loadingRoutes.value &&
+    !savingRouteTimes.value &&
     !batchSettingRouteTimes.value
 ))
 const canOpenTractionCalculation = computed(() => Boolean(selectedStationRoute.value))
@@ -812,14 +815,17 @@ let layoutLoadVersion = 0
 let routeLoadVersion = 0
 let routeEndLoadVersion = 0
 let routeTimeLoadVersion = 0
+let pendingRouteTimeSave: Promise<void> | null = null
 let activationVersion = 0
 let routeParameterScope = ''
 const parameterScopeKey = () => JSON.stringify([selectedInstanceId.value, currentStationSchemeId.value, selectedParameterSetID.value])
 const routeTimeBaseline = ref('')
-function routeTimeDraftSnapshot() {
-    return JSON.stringify([routeTimes.value, routeOperationTimeS.value, uniformStartOccupationShift.value, uniformEndOccupationShift.value])
+function routeTimeDraftSnapshot(start = uniformStartOccupationShift.value, end = uniformEndOccupationShift.value) {
+    return JSON.stringify([routeTimes.value, routeOperationTimeS.value, start, end])
 }
-function rememberRouteTimeBaseline() { routeTimeBaseline.value = routeTimeDraftSnapshot() }
+function rememberRouteTimeBaseline() {
+    routeTimeBaseline.value = routeTimeDraftSnapshot(getUniformRouteTimeShift('startOccupationShift'), getUniformRouteTimeShift('endOccupationShift'))
+}
 const hasParameterDraft = computed(() => savingRouteTimes.value || creatingRouteTimes.value || batchSettingRouteTimes.value
     || batchSetDialogVisible.value || batchRouteListDialogVisible.value
     || !!selectedRouteId.value && routeTimeDraftSnapshot() !== routeTimeBaseline.value)
@@ -1229,13 +1235,28 @@ function openTractionCalculationDialog() {
 
 function handleGanttTimeChange(change: GanttTimeChange) {
     const row = routeTimes.value[change.timeIndex]
-    if (!row || row.cellID !== change.cellID) return
+    if (operationTimeDisabled.value || !row || row.cellID !== change.cellID) return
     row.startOccupationShift = change.startOccupationShift
     row.endOccupationShift = change.endOccupationShift
     syncUniformShiftDraftFromRows()
+    return saveRouteTimes()
+}
+
+function changeOperationTime(value: number | null | undefined) {
+    if (operationTimeDisabled.value) return
+    routeOperationTimeS.value = value ?? null
+    return saveRouteTimes()
+}
+
+function changeRouteTimeShift(row: StationRouteTime, field: 'startOccupationShift' | 'endOccupationShift', value: number | null | undefined) {
+    if (operationTimeDisabled.value || !routeTimes.value.includes(row)) return
+    row[field] = normalizeNullableInteger(value)
+    syncUniformShiftDraftFromRows()
+    return saveRouteTimes()
 }
 
 function applyUniformRouteTimeShifts() {
+    if (!canApplyUniformRouteTimes.value) return
     const startShift = normalizeNullableInteger(uniformStartOccupationShift.value)
     const endShift = normalizeNullableInteger(uniformEndOccupationShift.value)
     routeTimes.value = routeTimes.value.map((row) => ({
@@ -1244,7 +1265,7 @@ function applyUniformRouteTimeShifts() {
         endOccupationShift: endShift,
     }))
     syncUniformShiftDraftFromRows()
-    ElMessage.success(t('calculationParameters.manager.uniformShift.applied'))
+    return saveRouteTimes()
 }
 
 function openBatchSetDialog() {
@@ -1717,6 +1738,10 @@ async function loadRouteTimes(options: { preserveDraft?: boolean } = {}) {
         && calculationParameterSetID === selectedParameterSetID.value
     loadingRouteTimes.value = true
     try {
+        if (pendingRouteTimeSave) {
+            await pendingRouteTimeSave
+            if (!isCurrent()) return
+        }
         const response = await axios.get('/StationLayout/GetStationRouteTimes', {
             params: { instanceID, stationSchemeID, routeID, trainTypeID: '', calculationParameterSetID, includeOperationTime: true },
         })
@@ -1784,54 +1809,62 @@ async function createRouteTimes() {
     }
 }
 
-async function saveRouteTimes() {
-    const instanceID = selectedInstanceId.value
-    const stationSchemeID = currentStationSchemeId.value.trim()
-    const routeID = selectedRouteId.value
-    const calculationParameterSetID = selectedParameterSetID.value
-    if (!instanceID || !stationSchemeID || !routeID) {
-        ElMessage.warning(t('calculationParameters.manager.messages.selectRoute'))
-        return
+async function saveRouteTimes(refit = false) {
+    if (operationTimeDisabled.value) return
+    const payload = {
+        instanceID: selectedInstanceId.value,
+        stationSchemeID: currentStationSchemeId.value.trim(),
+        routeID: selectedRouteId.value,
+        trainTypeID: '',
+        calculationParameterSetID: selectedParameterSetID.value,
+        operationTimeS: routeOperationTimeS.value,
+        times: routeTimes.value.map(row => ({
+            cellID: row.cellID,
+            startOccupationShift: normalizeNullableInteger(row.startOccupationShift),
+            endOccupationShift: normalizeNullableInteger(row.endOccupationShift),
+        })),
     }
-    if (routeTimes.value.length === 0) {
-        ElMessage.warning(t('calculationParameters.manager.messages.emptySave'))
-        return
+    if (!payload.instanceID || !payload.stationSchemeID) return
+    const version = ++routeTimeLoadVersion
+    const isCurrent = () => !disposed && version === routeTimeLoadVersion && payload.routeID === selectedRouteId.value
+        && payload.instanceID === selectedInstanceId.value && payload.stationSchemeID === currentStationSchemeId.value.trim()
+        && payload.calculationParameterSetID === selectedParameterSetID.value
+
+    async function write() {
+        try {
+            const response = await axios.put('/StationLayout/SaveStationRouteTimes', payload, {
+                params: { includeOperationTime: true, operationTimeOnly: payload.times.length === 0 },
+            })
+            if (!isCurrent()) return
+            // The uniform controls may contain values the user has not applied yet.
+            const syncStart = uniformStartOccupationShift.value === getUniformRouteTimeShift('startOccupationShift')
+            const syncEnd = uniformEndOccupationShift.value === getUniformRouteTimeShift('endOccupationShift')
+            const rows = readRouteParameterResponse(response.data).map(normalizeStationRouteTime)
+                .filter((item): item is StationRouteTime => item !== null)
+            routeTimes.value = mergeRouteTimesWithSelectedRouteCells(rows)
+            if (syncStart) uniformStartOccupationShift.value = getUniformRouteTimeShift('startOccupationShift')
+            if (syncEnd) uniformEndOccupationShift.value = getUniformRouteTimeShift('endOccupationShift')
+            rememberRouteTimeBaseline()
+            setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
+            if (refit) fitOccupancyGanttAfterLoad(version)
+            ElMessage.success(t('calculationParameters.manager.messages.saveSuccess'))
+        } catch (error) {
+            console.error('Failed to save station route times:', error)
+            if (!disposed) ElMessage.error(t('calculationParameters.manager.messages.saveFailed') + ' (' + payload.routeID + ')')
+        }
     }
 
-    const loadVersion = ++routeTimeLoadVersion
-    loadingRouteTimes.value = false
+    // Each PUT replaces the route's offsets. Send snapshots in edit order, including across route changes.
     savingRouteTimes.value = true
+    const saving = pendingRouteTimeSave ? pendingRouteTimeSave.then(write) : write()
+    pendingRouteTimeSave = saving
     try {
-        const response = await axios.put('/StationLayout/SaveStationRouteTimes', {
-            instanceID,
-            stationSchemeID,
-            routeID,
-            trainTypeID: '',
-            calculationParameterSetID,
-            operationTimeS: routeOperationTimeS.value,
-            times: routeTimes.value.map((row) => ({
-                cellID: row.cellID,
-                startOccupationShift: normalizeNullableInteger(row.startOccupationShift),
-                endOccupationShift: normalizeNullableInteger(row.endOccupationShift),
-            })),
-        }, { params: { includeOperationTime: true } })
-        if (loadVersion !== routeTimeLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value.trim()
-            || routeID !== selectedRouteId.value || calculationParameterSetID !== selectedParameterSetID.value) return
-        routeTimes.value = mergeRouteTimesWithSelectedRouteCells(readRouteParameterResponse(response.data)
-            .map(normalizeStationRouteTime)
-            .filter((item): item is StationRouteTime => item !== null), true)
-        syncUniformShiftDraftFromRows()
-        rememberRouteTimeBaseline()
-        setSelectedRouteOccupancyConfigured(routeTimes.value.length > 0)
-        fitOccupancyGanttAfterLoad(loadVersion)
-        ElMessage.success(t('calculationParameters.manager.messages.saveSuccess'))
-    } catch (error) {
-        if (loadVersion !== routeTimeLoadVersion || instanceID !== selectedInstanceId.value || stationSchemeID !== currentStationSchemeId.value.trim()
-            || routeID !== selectedRouteId.value || calculationParameterSetID !== selectedParameterSetID.value) return
-        console.error('Failed to save station route times:', error)
-        ElMessage.error(t('calculationParameters.manager.messages.saveFailed'))
+        await saving
     } finally {
-        savingRouteTimes.value = false
+        if (pendingRouteTimeSave === saving) {
+            pendingRouteTimeSave = null
+            savingRouteTimes.value = false
+        }
     }
 }
 
