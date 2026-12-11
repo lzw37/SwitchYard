@@ -2136,6 +2136,9 @@
             "saveFailed": "保存大表配置失败，修改已保留，请重试。",
             "retry": "重试",
             "emptySelection": "当前图形未选择股道或节点，请编辑图形添加。",
+            "searchRows": "搜索节点或股道名称",
+            "usedNodesOnly": "仅显示当前作业使用节点",
+            "noMatchingRows": "没有符合条件的节点或股道",
             "chartLimit": "最多可添加 100 张作业计划大表。"
         },
         "analysisRouteFilters": {
@@ -2577,7 +2580,7 @@
                 "selectFirst": "请先选择或新建一个 Cell",
                 "linkNotFound": "当前图中未找到该 Link",
                 "noLinks": "当前车站布置图中没有可生成 Cell 的 Link",
-                "overwriteConfirm": "自动生成会覆盖当前 Cell 列表，是否继续？",
+                "overwriteConfirm": "将保留 {retained} 个 Cell，移除 {removed} 个旧 Cell，并根据当前 Link 分组新建 {created} 个。是否继续？",
                 "generateTitle": "自动生成 Cell",
                 "saved": "Cell 已保存",
                 "saveFailed": "Cell 保存失败：",
@@ -2588,7 +2591,7 @@
                 "deleteConfirm": "确定删除 Cell {name} 吗？",
                 "linkExists": "Link {id} 已在当前 Cell 中",
                 "linkAdded": "已加入 Link {id}",
-                "generated": "已生成 {count} 个 Cell"
+                "generated": "Cell 更新完成。保留 {retained} 个，新建 {created} 个，移除 {removed} 个。"
             },
             "routes": {
                 "title": "路径搜索测试",
@@ -3120,6 +3123,7 @@
                 "pickStart": "点选起点 Node",
                 "pickEnd": "点选终点 Node",
                 "generate": "自动生成",
+                "swapEndpoints": "交换起终点",
                 "clear": "清空"
             },
             "placeholders": {

@@ -15,6 +15,7 @@ const props = defineProps({
     type: String,
     default: "",
   },
+  clipboardOwner: { type: String, default: "" },
   stationSchemeId: {
     type: String,
     default: undefined,
@@ -62,6 +63,7 @@ defineExpose({ exportJson, importJson, confirmLeave });
     :active="props.active"
     ref="layoutRef"
     :selected-instance-id="props.selectedInstanceId"
+    :clipboard-owner="props.clipboardOwner"
     :station-scheme-id="props.stationSchemeId"
     @update:station-scheme-id="emit('update:stationSchemeId', $event)"
     :gateway="props.gateway"

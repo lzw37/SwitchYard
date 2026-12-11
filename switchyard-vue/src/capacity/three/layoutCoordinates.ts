@@ -1,3 +1,5 @@
+import { rotatedPlatformCorners, sampleLayoutArc } from '@switchyard/station-layout'
+
 export interface LayoutCoordinate {
     x: number
     y: number
@@ -8,10 +10,24 @@ export interface CoordinateCurve {
     end: LayoutCoordinate
     center: LayoutCoordinate
     radius: number
+    radiusY?: number
+    axisRotation?: number
     largeArcFlag: number
     sweepFlag: number
     /** Samples after a display-coordinate transform; the result need not be circular. */
     displayPoints?: readonly LayoutCoordinate[]
+}
+
+export interface CoordinatePlatform extends LayoutCoordinate {
+    width: number
+    height: number
+    layoutRotation?: number
+    layoutHeightAngle?: number
+    displayCorners?: readonly LayoutCoordinate[]
+}
+
+export function platformCorners(platform: CoordinatePlatform): readonly LayoutCoordinate[] {
+    return platform.displayCorners ?? rotatedPlatformCorners(platform)
 }
 
 export interface CoordinateLayout {
@@ -23,7 +39,7 @@ export interface CoordinateLayout {
         position: LayoutCoordinate
         branchVectorList: readonly LayoutCoordinate[]
     }[]
-    platforms: readonly { x: number; y: number; width: number; height: number }[]
+    platforms: readonly CoordinatePlatform[]
 }
 
 /** Shared centerline samples for rail geometry, layout bounds and train paths. */
@@ -32,32 +48,7 @@ export function sampleCurveCoordinates(curve: CoordinateCurve, preferredSegments
         return curve.displayPoints.map(point => ({ ...point }))
     }
 
-    const startAngle = Math.atan2(curve.start.y - curve.center.y, curve.start.x - curve.center.x)
-    const endAngle = Math.atan2(curve.end.y - curve.center.y, curve.end.x - curve.center.x)
-    let delta = endAngle - startAngle
-
-    if (curve.sweepFlag === 1 && delta < 0) delta += Math.PI * 2
-    if (curve.sweepFlag === 0 && delta > 0) delta -= Math.PI * 2
-
-    const absoluteDelta = Math.abs(delta)
-    if (curve.largeArcFlag === 1 && absoluteDelta < Math.PI) {
-        delta += delta >= 0 ? Math.PI * 2 : -Math.PI * 2
-    } else if (curve.largeArcFlag === 0 && absoluteDelta > Math.PI) {
-        delta += delta >= 0 ? -Math.PI * 2 : Math.PI * 2
-    }
-
-    const segmentCount = Math.max(8, Math.min(56, Math.ceil(Math.abs(delta) / (Math.PI / preferredSegments))))
-    const points: LayoutCoordinate[] = []
-    for (let i = 0; i <= segmentCount; i++) {
-        const angle = startAngle + delta * i / segmentCount
-        points.push({
-            x: curve.center.x + Math.cos(angle) * curve.radius,
-            y: curve.center.y + Math.sin(angle) * curve.radius,
-        })
-    }
-    points[0] = { ...curve.start }
-    points[points.length - 1] = { ...curve.end }
-    return points
+    return sampleLayoutArc(curve, preferredSegments)
 }
 
 /**
@@ -98,6 +89,7 @@ export function transformLayoutCoordinates<T extends CoordinateLayout>(source: T
             ...platform,
             x: platform.x * scaleX,
             width: platform.width * scaleX,
+            displayCorners: platformCorners(platform).map(transformPoint),
         })),
     }
 }

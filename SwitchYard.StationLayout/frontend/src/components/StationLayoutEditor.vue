@@ -1,8 +1,10 @@
 <script setup>
 import { createStationLayoutTranslator } from "../messages";
 import { remapStationLayoutIds } from "../layoutJson";
-import { getCircularArcBounds } from "../arcBounds";
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, useId, watch } from "vue";
+import { copyLayoutSelection, instantiateLayoutClipboard, isLayoutClipboard } from "../layoutClipboard";
+import { captureLayoutRotation, rotatedPlatformCorners } from "../layoutRotation";
+import { circularArcIntersectsRect, curveAxes, getCircularArcBounds, transformEllipseAxes } from "../arcBounds";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, toRaw, useId, watch } from "vue";
 import {
     DEFAULT_BUFFER_STOP_DIRECTION,
     DEFAULT_BUFFER_STOP_TYPE,
@@ -61,6 +63,8 @@ const emit = defineEmits([
     "cell-rename",
     "cell-links-change",
     "delete-selection-request",
+    "copy-selection-request",
+    "paste-selection-request",
     "topology-rebuilt",
 ]);
 
@@ -106,7 +110,7 @@ const defaultEditorDisplayStyles = {
 
 const editModeCode = ref(0);
 const drawingObject = ref("l");
-const isDrawingMode = computed(() => editModeCode.value === 1 && !canvasReadonly.value && !freeZoomActive.value);
+const isDrawingMode = computed(() => editModeCode.value === 1 && !canvasReadonly.value && !freeZoomActive.value && !fineRotationActive.value);
 const boundEquipmentPlacers = new Map([
     ["s", placeSignal],
     ["i", placeInsulationJoint],
@@ -388,8 +392,8 @@ const displayTracks = computed(() => {
     const sourceNodes = new Map(nodes.value.map(node => [String(node.id), node]));
     const nodesByPosition = new Map(nodes.value.map(node => [`${node.x},${node.y}`, node]));
     return tracks.value.map(line => {
-        const start = sourceNodes.get(String(line.fromNodeID)) || nodesByPosition.get(`${line.x1},${line.y1}`);
-        const end = sourceNodes.get(String(line.toNodeID)) || nodesByPosition.get(`${line.x2},${line.y2}`);
+        const start = sourceNodes.get(String(line.fromNodeID ?? line.FromNodeID)) || nodesByPosition.get(`${line.x1},${line.y1}`);
+        const end = sourceNodes.get(String(line.toNodeID ?? line.ToNodeID)) || nodesByPosition.get(`${line.x2},${line.y2}`);
         return { ...line, x1: start ? actualNodeX(start) : line.x1, x2: end ? actualNodeX(end) : line.x2 };
     });
 });
@@ -407,7 +411,7 @@ const displayCurves = computed(() => {
             return line.x1 !== source?.x1 || line.x2 !== source?.x2;
         });
         if (!changed) return [curve];
-        const projected = buildCurveForCorner(node, first, second, curve.radius, curve.id ?? "");
+        const projected = buildCurveForCorner(node, first, second, curve.radius, curve.id ?? "", curve);
         return projected ? [{ ...curve, ...projected }] : [];
     });
 });
@@ -455,13 +459,28 @@ function updateNodeActualX(nodeId, value) {
 
 const selectedLineIds = ref(new Set());
 const selectedNodeIds = ref(new Set());
-const selectedCurveId = ref(null);
+const selectedCurveIds = ref(new Set());
 const selectedSignalIds = ref(new Set());
 const selectedInsulationJointIds = ref(new Set());
 const selectedBufferStopIds = ref(new Set());
 const selectedSwitchIds = ref(new Set());
 const selectedPlatformIds = ref(new Set());
 const selectedAnnotationIds = ref(new Set());
+const drawableLayers = {
+    tracks: [tracks, selectedLineIds], curves: [curves, selectedCurveIds], nodes: [nodes, selectedNodeIds],
+    signals: [signals, selectedSignalIds], insulationJoints: [insulationJoints, selectedInsulationJointIds],
+    bufferStops: [bufferStops, selectedBufferStopIds], platforms: [platforms, selectedPlatformIds],
+    switches: [switches, selectedSwitchIds], annotations: [annotations, selectedAnnotationIds],
+};
+const canCopySelection = computed(() => !props.actualCoordinatePreview &&
+    Object.values(drawableLayers).some(([, selected]) => selected.value.size > 0));
+const fineRotation = shallowRef(null);
+const fineRotationActive = computed(() => fineRotation.value !== null);
+const canFineRotate = computed(() => !canvasReadonly.value && !props.routePickTarget && !inlineRename.value
+    && !hasUnfinishedDrawing() && Object.values(drawableLayers).some(([items]) => items.value.length > 0));
+const pendingPaste = shallowRef(null);
+const pasteActive = computed(() => pendingPaste.value !== null);
+const pastePointerVisible = ref(false);
 const lastSelectedEquipmentRef = ref(null);
 const hoveredElement = ref(null);
 const selectableEquipmentKinds = ["link", "signal", "insulationJoint", "bufferStop", "switch", "platform"];
@@ -492,7 +511,7 @@ const selectionBoxDragThreshold = 4;
 const annotationTextAnchorRadius = 5;
 
 const movingAnchor = ref(null);
-const nodeInteraction = ref(null);
+const nodeInteraction = shallowRef(null);
 let pendingNodeCoordinateFocus = null;
 const annotationInteraction = ref(null);
 
@@ -508,6 +527,7 @@ const selectionBoxView = computed(() => {
     const rect = normalizeSelectionBox(selectionBox.value);
     return {
         visible: isSelectionBoxLarge(selectionBox.value),
+        windowSelection: isWindowSelection(selectionBox.value),
         x: screenX(rect.minX),
         y: screenY(rect.minY),
         width: screenDeltaX(rect.maxX - rect.minX),
@@ -593,13 +613,15 @@ function screenDeltaY(value) {
     return toFiniteNumber(value) * safeDisplayScaleY.value;
 }
 
-function screenCenterX(origin, size) {
-    return screenX(toFiniteNumber(origin) + toFiniteNumber(size) / 2);
+function platformOutline(corners) {
+    return corners.map(({ x, y }) => `${screenX(x)},${screenY(y)}`).join(" ");
 }
 
-function screenCenterY(origin, size) {
-    return screenY(toFiniteNumber(origin) + toFiniteNumber(size) / 2);
-}
+const platformViews = computed(() => platforms.value.map(platform => {
+    const corners = rotatedPlatformCorners(platform);
+    const center = { x: (corners[0].x + corners[2].x) / 2, y: (corners[0].y + corners[2].y) / 2 };
+    return { platform, outline: platformOutline(corners), center };
+}));
 
 function dataX(value) {
     return toFiniteNumber(value) / safeDisplayScaleX.value + canvasBounds.value.minX;
@@ -953,6 +975,7 @@ function toggleFreeZoom(viewport, applyScale) {
         return false;
     }
     if (!measureViewport(viewport) || !svgRef.value || typeof applyScale !== "function") return false;
+    cancelPaste();
     freeZoomClickCleanup?.();
     cancelInlineRename();
     clearTemporaryDrawingState();
@@ -1747,6 +1770,10 @@ function normalizeSelectionBox(box) {
     };
 }
 
+function isWindowSelection(box) {
+    return box.endX > box.startX;
+}
+
 function isSelectionBoxLarge(box) {
     return (
         Math.abs(screenDeltaX(toFiniteNumber(box.endX) - toFiniteNumber(box.startX))) >= selectionBoxDragThreshold ||
@@ -1827,7 +1854,7 @@ function buildCanvasContentRect(screenMargin = canvasElementScreenMargin, previe
         includeDataRectInCanvasContentRect(rect, line.x1, line.y1, line.x2, line.y2, screenMargin);
     }
     for (const curve of (visibleOnly ? displayedCurves.value : preview ? displayCurves.value : curves.value)) {
-        if (visibleOnly) {
+        if (visibleOnly || curve.radiusY != null) {
             const bounds = getCircularArcBounds(curve, defaultCurveRadius);
             includeDataRectInCanvasContentRect(rect, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY, screenMargin);
         } else {
@@ -1855,14 +1882,7 @@ function buildCanvasContentRect(screenMargin = canvasElementScreenMargin, previe
         includePositionInCanvasContentRect(rect, bufferStop, screenMargin);
     }
     for (const platform of platforms.value) {
-        includeDataRectInCanvasContentRect(
-            rect,
-            platform.x,
-            platform.y,
-            toFiniteNumber(platform.x) + toFiniteNumber(platform.width),
-            toFiniteNumber(platform.y) + toFiniteNumber(platform.height),
-            screenMargin
-        );
+        for (const point of rotatedPlatformCorners(platform)) includePointInCanvasContentRect(rect, point, screenMargin);
     }
     for (const sw of (preview ? displaySwitches.value : switches.value)) {
         includePositionInCanvasContentRect(rect, sw, screenMargin);
@@ -2097,7 +2117,8 @@ function scrollToFoundObject(kind, id) {
             anchor = displayNodeById.value.get(String(item.nodeID ?? item.vertexNodeID));
         }
     } else if (kind === "platform") {
-        bounds = normalizeElementRect(item.x, item.y, item.width, item.height);
+        bounds = createEmptyCanvasContentRect();
+        for (const point of rotatedPlatformCorners(item)) includePointInCanvasContentRect(bounds, point, 0);
         anchor = item;
     } else {
         anchor = kind === "node" ? item : item.position;
@@ -2320,6 +2341,7 @@ function cloneState() {
             switches: switches.value,
             annotations: annotations.value,
             selectedLineIds: [...selectedLineIds.value],
+            selectedCurveIds: [...selectedCurveIds.value],
             selectedNodeIds: [...selectedNodeIds.value],
             selectedSignalIds: [...selectedSignalIds.value],
             selectedInsulationJointIds: [...selectedInsulationJointIds.value],
@@ -2332,10 +2354,18 @@ function cloneState() {
     );
 }
 
+function recordUndoState(state) {
+    finishedCmdList.value.push(state);
+    if (finishedCmdList.value.length > 30) finishedCmdList.value.shift();
+    revokedCmdList.value = [];
+}
+
 function applyState(state) {
     // History is already a complete editor snapshot. Re-normalizing or syncing
     // it would silently modify imported geometry and discard extension fields.
+    cancelFineRotation();
     state = JSON.parse(JSON.stringify(state));
+    cancelPaste();
     cancelInlineRename();
     finishNodeInteraction();
     latestElementID.value = state.latestElementID;
@@ -2358,7 +2388,7 @@ function applyState(state) {
     annotations.value = state.annotations || [];
     selectedLineIds.value = new Set(state.selectedLineIds || []);
     selectedNodeIds.value = new Set(state.selectedNodeIds || []);
-    selectedCurveId.value = null;
+    selectedCurveIds.value = new Set(state.selectedCurveIds || []);
     selectedSignalIds.value = new Set(state.selectedSignalIds || []);
     selectedInsulationJointIds.value = new Set(state.selectedInsulationJointIds || []);
     selectedBufferStopIds.value = new Set(state.selectedBufferStopIds || []);
@@ -2374,6 +2404,7 @@ function applyState(state) {
 
 function applyPersistedIds(mappings) {
     if (!mappings || !Object.values(mappings).some(map => Object.keys(map).length)) return;
+    cancelFineRotation();
     finishedCmdList.value = finishedCmdList.value.map(state => remapStationLayoutIds(state, mappings));
     revokedCmdList.value = revokedCmdList.value.map(state => remapStationLayoutIds(state, mappings));
     applyState(remapStationLayoutIds(cloneState(), mappings));
@@ -2381,6 +2412,7 @@ function applyPersistedIds(mappings) {
 
 function applySavedLayout(document) {
     const prepared = prepareLayoutDocument(document, { preserveDocument: true });
+    cancelFineRotation();
     const state = cloneState();
     for (const name of layoutCollectionNames) state[name] = prepared.document[name];
     state.importedCells = prepared.document.cells;
@@ -2415,11 +2447,11 @@ function executeMutation(mutator, options = {}) {
 
     const isRootMutation = mutationDepth === 0;
     if (isRootMutation) {
-        finishedCmdList.value.push(cloneState());
-        if (finishedCmdList.value.length > 30) {
-            finishedCmdList.value.shift();
-        }
-        revokedCmdList.value = [];
+        cancelFineRotation();
+        if (pasteActive.value) cancelPaste();
+        // A command may replace the objects captured by the current drag.
+        if (nodeInteraction.value) finishNodeInteraction();
+        recordUndoState(cloneState());
         mutationCells = JSON.parse(JSON.stringify(props.cells));
     }
 
@@ -2442,6 +2474,7 @@ function executeMutation(mutator, options = {}) {
 
 function revoke() {
     if (props.readonly) return;
+    cancelFineRotation();
     finishNodeInteraction();
 
     if (finishedCmdList.value.length === 0) return;
@@ -2452,6 +2485,7 @@ function revoke() {
 
 function redo() {
     if (props.readonly) return;
+    cancelFineRotation();
     finishNodeInteraction();
 
     if (revokedCmdList.value.length === 0) return;
@@ -2460,12 +2494,16 @@ function redo() {
     applyState(next);
 }
 
-function nextId() {
-    const usedIds = new Set([
+function collectUsedElementIds() {
+    return new Set([
         tracks.value, curves.value, nodes.value, signals.value, insulationJoints.value,
         bufferStops.value, platforms.value, switches.value, annotations.value,
         importedCells.value, props.cells,
     ].flat().map((item) => String(item?.id)));
+}
+
+function nextId() {
+    const usedIds = collectUsedElementIds();
     const allocated = allocateElementId(latestElementID.value, usedIds);
     latestElementID.value = allocated.next;
     return allocated.id;
@@ -2483,6 +2521,19 @@ function allocateElementId(value, usedIds) {
     const id = String(candidate);
     usedIds.add(id);
     return { id, next: candidate + 1 };
+}
+
+function createLayoutIdAllocator() {
+    const usedIds = collectUsedElementIds();
+    let counter = latestElementID.value;
+    return {
+        allocate() {
+            const allocated = allocateElementId(counter, usedIds);
+            counter = allocated.next;
+            return allocated.id;
+        },
+        get next() { return counter; },
+    };
 }
 
 function normalizeNamedEquipment(equipment) {
@@ -2594,7 +2645,7 @@ function clearSelectedNodes() {
 
 function clearSelectedEquipment() {
     clearSelectedDeviceIds();
-    selectedCurveId.value = null;
+    selectedCurveIds.value = new Set();
     clearLastSelectedEquipment((selection) => selection.kind !== "link");
     selectedAnnotationIds.value = new Set();
     finishAnnotationInteraction();
@@ -2607,7 +2658,7 @@ function clearAllSelectedElements(options = {}) {
 
     selectedLineIds.value = new Set();
     selectedNodeIds.value = new Set();
-    selectedCurveId.value = null;
+    selectedCurveIds.value = new Set();
     clearSelectedDeviceIds();
     selectedAnnotationIds.value = new Set();
     lastSelectedEquipmentRef.value = null;
@@ -2637,12 +2688,16 @@ function hasUnfinishedDrawing() {
 }
 
 function discardPendingEdits() {
+    cancelFineRotation();
+    cancelPaste();
     cancelInlineRename();
     clearTemporaryDrawingState();
     clearAllSelectedElements();
 }
 
 function setEditMode(code) {
+    cancelFineRotation();
+    cancelPaste();
     cancelFreeZoom();
     cancelInlineRename();
     clearHoveredElement();
@@ -2666,6 +2721,7 @@ function setDrawingBufferStopType(type) {
 }
 
 function setDrawingObject(obj) {
+    cancelFineRotation();
     cancelFreeZoom();
     if (canvasReadonly.value) return;
 
@@ -2924,9 +2980,116 @@ function doRectsIntersect(a, b) {
     return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
 }
 
+function rectContainsBounds(rect, bounds) {
+    return bounds.minX >= rect.minX && bounds.maxX <= rect.maxX &&
+        bounds.minY >= rect.minY && bounds.maxY <= rect.maxY;
+}
+
+function platformIntersectsRect(platform, rect) {
+    if (!toFiniteNumber(platform.layoutRotation) && platform.layoutHeightAngle == null) {
+        const bounds = normalizeElementRect(platform.x ?? platform.position?.x, platform.y ?? platform.position?.y,
+            platform.width, platform.height);
+        return doRectsIntersect(bounds, rect);
+    }
+    const corners = rotatedPlatformCorners(platform);
+    const corner = { x: rect.minX, y: rect.minY };
+    const sides = [];
+    for (let i = 0; i < corners.length; i++) {
+        const a = corners[i], b = corners[(i + 1) % corners.length];
+        if (doesLineIntersectRect({ x1: a.x, y1: a.y, x2: b.x, y2: b.y }, rect)) return true;
+        sides.push(crossProduct(a, b, corner));
+    }
+    // The selection rectangle may lie wholly inside the platform.
+    return toFiniteNumber(platform.width) !== 0 && toFiniteNumber(platform.height) !== 0 &&
+        (sides.every(side => side >= 0) || sides.every(side => side <= 0));
+}
+
+function symbolGeometryFitsWindow(kind, item, rect) {
+    const x = screenX(item.position?.x);
+    const y = screenY(item.position?.y);
+    if (kind === "switch") {
+        return isPointInRect({ x, y }, rect) && (item.branchVectorList || []).every(vector => {
+            const branch = switchBranch(item, vector);
+            return isPointInRect({ x: x + branch.x2, y: y + branch.y2 }, rect);
+        });
+    }
+
+    const angle = kind === "annotation" ? toFiniteNumber(item.angle) * Math.PI / 180 : symbolViewRadians(item);
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const containsOffset = (dx, dy) => isPointInRect({ x: x + dx * cos - dy * sin, y: y + dx * sin + dy * cos }, rect);
+
+    if (kind === "insulationJoint") return containsOffset(0, -5) && containsOffset(0, 5);
+    if (kind === "bufferStop") {
+        const direction = normalizeBufferStopDirection(getBufferStopDirectionValue(item)) === "left" ? -1 : 1;
+        const offsetY = bufferStopAssetY(item);
+        return bufferStopStyleElements(item).every(({ attrs }) =>
+            containsOffset(direction * toFiniteNumber(attrs.x1), offsetY + toFiniteNumber(attrs.y1)) &&
+            containsOffset(direction * toFiniteNumber(attrs.x2), offsetY + toFiniteNumber(attrs.y2)));
+    }
+
+    let left, right, top, bottom;
+    if (kind === "signal") {
+        const bounds = signalScreenBounds(item);
+        left = bounds.left - x;
+        right = bounds.right - x;
+        top = bounds.top - y;
+        bottom = bounds.bottom - y;
+    } else {
+        const size = toFiniteNumber(item.fontSize) || 16;
+        const width = approximateTextWidth(item.text, size);
+        left = -width / 2;
+        right = width / 2;
+        top = -size / 2;
+        bottom = size / 2;
+    }
+    return containsOffset(left, top) && containsOffset(right, top) &&
+        containsOffset(left, bottom) && containsOffset(right, bottom);
+}
+
+function createWindowSymbolTest(rect) {
+    const windowRect = {
+        minX: screenX(rect.minX), minY: screenY(rect.minY),
+        maxX: screenX(rect.maxX), maxY: screenY(rect.maxY),
+    };
+    const measured = new Map();
+    const svg = svgRef.value;
+    const matrix = svg?.getScreenCTM?.();
+    if (matrix && svg.querySelectorAll) {
+        const point = svg.createSVGPoint();
+        point.x = windowRect.minX;
+        point.y = windowRect.minY;
+        const start = point.matrixTransform(matrix);
+        point.x = windowRect.maxX;
+        point.y = windowRect.maxY;
+        const end = point.matrixTransform(matrix);
+        // Glyphs and annotation text keep their pixel size across independent X/Y zoom.
+        for (const element of svg.querySelectorAll("[data-window-key]")) {
+            const { left, right, top, bottom } = element.getBoundingClientRect();
+            if (right > left || bottom > top) {
+                measured.set(element.getAttribute("data-window-key"),
+                    left >= start.x && top >= start.y && right <= end.x && bottom <= end.y);
+            }
+        }
+    }
+    return (kind, item) => measured.get(`${kind}:${item.id}`) ?? symbolGeometryFitsWindow(kind, item, windowRect);
+}
+
 function selectElementsInBox(box) {
     const rect = normalizeSelectionBox(box);
+    const windowSelection = isWindowSelection(box);
+    const matchesSymbol = windowSelection
+        ? createWindowSymbolTest(rect)
+        : (_kind, item) => isPointInRect(item.position || {}, rect);
+    const nodeRadius = windowSelection && props.showNodes ? editorDisplayStyles.value.node.radius : 0;
+    const nodeRadiusX = nodeRadius / safeDisplayScaleX.value;
+    const nodeRadiusY = nodeRadius / safeDisplayScaleY.value;
+    const nodeRect = {
+        minX: rect.minX + nodeRadiusX, maxX: rect.maxX - nodeRadiusX,
+        minY: rect.minY + nodeRadiusY, maxY: rect.maxY - nodeRadiusY,
+    };
     const nextLineIds = new Set(selectedLineIds.value);
+    const nextCurveIds = new Set(selectedCurveIds.value);
     const nextNodeIds = new Set(selectedNodeIds.value);
     const nextSignalIds = new Set(selectedSignalIds.value);
     const nextInsulationJointIds = new Set(selectedInsulationJointIds.value);
@@ -2936,35 +3099,44 @@ function selectElementsInBox(box) {
     const nextAnnotationIds = new Set(selectedAnnotationIds.value);
 
     for (const line of displayTracks.value) {
-        if (doesLineIntersectRect(line, rect)) nextLineIds.add(line.id);
+        const matches = windowSelection
+            ? isPointInRect({ x: line.x1, y: line.y1 }, rect) && isPointInRect({ x: line.x2, y: line.y2 }, rect)
+            : doesLineIntersectRect(line, rect);
+        if (matches) nextLineIds.add(line.id);
+    }
+    for (const curve of displayedCurves.value) {
+        const matches = windowSelection
+            ? rectContainsBounds(rect, getCircularArcBounds(curve, defaultCurveRadius))
+            : circularArcIntersectsRect(curve, rect, defaultCurveRadius);
+        if (matches) nextCurveIds.add(curve.id);
     }
     for (const node of displayNodes.value) {
-        if (isPointInRect(node, rect)) nextNodeIds.add(node.id);
+        if (isPointInRect(node, nodeRect)) nextNodeIds.add(node.id);
     }
     for (const signal of displaySignals.value) {
-        if (isPointInRect(signal.position || {}, rect)) nextSignalIds.add(signal.id);
+        if (matchesSymbol("signal", signal)) nextSignalIds.add(signal.id);
     }
     for (const insulationJoint of displayInsulationJoints.value) {
-        if (isPointInRect(insulationJoint.position || {}, rect)) nextInsulationJointIds.add(insulationJoint.id);
+        if (matchesSymbol("insulationJoint", insulationJoint)) nextInsulationJointIds.add(insulationJoint.id);
     }
     for (const bufferStop of displayBufferStops.value) {
-        if (isPointInRect(bufferStop.position || {}, rect)) nextBufferStopIds.add(bufferStop.id);
+        if (matchesSymbol("bufferStop", bufferStop)) nextBufferStopIds.add(bufferStop.id);
     }
     for (const sw of displaySwitches.value) {
-        if (isPointInRect(sw.position || {}, rect)) nextSwitchIds.add(sw.id);
+        if (matchesSymbol("switch", sw)) nextSwitchIds.add(sw.id);
     }
     for (const platform of platforms.value) {
-        if (doRectsIntersect(normalizeElementRect(platform.x, platform.y, platform.width, platform.height), rect)) {
-            nextPlatformIds.add(platform.id);
-        }
+        const matches = windowSelection
+            ? rotatedPlatformCorners(platform).every(point => isPointInRect(point, rect))
+            : platformIntersectsRect(platform, rect);
+        if (matches) nextPlatformIds.add(platform.id);
     }
     for (const annotation of annotations.value) {
-        if (isPointInRect(annotation.position || {}, rect)) {
-            nextAnnotationIds.add(annotation.id);
-        }
+        if (matchesSymbol("annotation", annotation)) nextAnnotationIds.add(annotation.id);
     }
 
     selectedLineIds.value = nextLineIds;
+    selectedCurveIds.value = nextCurveIds;
     selectedNodeIds.value = nextNodeIds;
     selectedSignalIds.value = nextSignalIds;
     selectedInsulationJointIds.value = nextInsulationJointIds;
@@ -3087,7 +3259,7 @@ function selectElement(kind, id, event) {
     if (kind === "node") {
         selectedNodeIds.value = new Set([...selectedNodeIds.value, id]);
     } else if (kind === "curve") {
-        selectedCurveId.value = id;
+        selectedCurveIds.value = new Set([...selectedCurveIds.value, id]);
     } else if (kind === "annotation") {
         selectedAnnotationIds.value = new Set([...selectedAnnotationIds.value, id]);
     } else {
@@ -3164,13 +3336,16 @@ function replaceTrackReferences(replacements) {
         for (const key of fields) {
             const line = replacementAtNode(curve[key], nodeID);
             // A corner no longer exists when either incident track is deleted.
-            if (!line) return [];
+            if (!line) {
+                selectedCurveIds.value.delete(curve.id);
+                return [];
+            }
             curve[key] = line.id;
         }
         const node = getNodeById(nodeID);
         const line1 = tracks.value.find((line) => line.id === (curve.tangentLinkID1 || curve.linkID1));
         const line2 = tracks.value.find((line) => line.id === (curve.tangentLinkID2 || curve.linkID2));
-        const rebuilt = node && line1 && line2 && buildCurveForCorner(node, line1, line2, curve.radius, curve.id);
+        const rebuilt = node && line1 && line2 && buildCurveForCorner(node, line1, line2, curve.radius, curve.id, curve);
         if (!rebuilt) return [curve];
         return [mergeCurveGeometry(curve, rebuilt)];
     });
@@ -3312,7 +3487,11 @@ function deleteNode(options = {}) {
             if (selectedIds.has(line.fromNodeID)) line.fromNodeID = "";
             if (selectedIds.has(line.toNodeID)) line.toNodeID = "";
         }
-        curves.value = curves.value.filter((curve) => !selectedIds.has(curve.nodeID) && !selectedIds.has(curve.vertexNodeID));
+        curves.value = curves.value.filter((curve) => {
+            if (!selectedIds.has(curve.nodeID) && !selectedIds.has(curve.vertexNodeID)) return true;
+            selectedCurveIds.value.delete(curve.id);
+            return false;
+        });
         rebuildNodeAdjacentLineIds();
         selectedNodeIds.value = new Set();
         if (options?.deleteBoundEquipment === true) {
@@ -3332,6 +3511,7 @@ function deleteEquipment() {
     if (canvasReadonly.value) return;
 
     executeMutation(() => {
+        curves.value = curves.value.filter((curve) => !selectedCurveIds.value.has(curve.id));
         signals.value = signals.value.filter((s) => !selectedSignalIds.value.has(s.id));
         insulationJoints.value = insulationJoints.value.filter((i) => !selectedInsulationJointIds.value.has(i.id));
         bufferStops.value = bufferStops.value.filter((b) => !selectedBufferStopIds.value.has(b.id));
@@ -4413,14 +4593,14 @@ function roundCurveNumber(value) {
 }
 
 function getOutgoingLineVector(line, node) {
-    if (line.fromNodeID === node.id) {
+    if (node.id != null && String(line.fromNodeID ?? line.FromNodeID) === String(node.id)) {
         return {
             x: toFiniteNumber(line.x2) - toFiniteNumber(line.x1),
             y: toFiniteNumber(line.y2) - toFiniteNumber(line.y1),
         };
     }
 
-    if (line.toNodeID === node.id) {
+    if (node.id != null && String(line.toNodeID ?? line.ToNodeID) === String(node.id)) {
         return {
             x: toFiniteNumber(line.x1) - toFiniteNumber(line.x2),
             y: toFiniteNumber(line.y1) - toFiniteNumber(line.y2),
@@ -4444,10 +4624,22 @@ function getOutgoingLineVector(line, node) {
     return null;
 }
 
-function buildCurveForCorner(node, line1, line2, radius = defaultCurveRadius, id = nextId()) {
-    const vec1 = getOutgoingLineVector(line1, node);
-    const vec2 = getOutgoingLineVector(line2, node);
-    if (!vec1 || !vec2) return null;
+function buildCurveForCorner(node, line1, line2, radius = defaultCurveRadius, id = nextId(), existingCurve) {
+    const incoming = getOutgoingLineVector(line1, node);
+    const outgoing = getOutgoingLineVector(line2, node);
+    if (!incoming || !outgoing) return null;
+
+    // Fit a previously scaled corner in its circular coordinate system so that
+    // editing a connected track preserves both ellipse axes and tangencies.
+    const axes = existingCurve?.radiusY != null ? curveAxes(existingCurve, defaultCurveRadius) : null;
+    const axisAngle = (axes?.angle ?? 0) * Math.PI / 180;
+    const cosAxis = Math.cos(axisAngle), sinAxis = Math.sin(axisAngle);
+    const aspect = axes ? axes.radiusY / axes.radiusX : 1;
+    const toCircle = vec => axes ? {
+        x: cosAxis * vec.x + sinAxis * vec.y,
+        y: (-sinAxis * vec.x + cosAxis * vec.y) / aspect,
+    } : vec;
+    const vec1 = toCircle(incoming), vec2 = toCircle(outgoing);
 
     const len1 = Math.hypot(vec1.x, vec1.y);
     const len2 = Math.hypot(vec2.x, vec2.y);
@@ -4488,18 +4680,13 @@ function buildCurveForCorner(node, line1, line2, radius = defaultCurveRadius, id
 
     const centerDistance = fittedRadius / Math.sin(angle / 2);
     const vertex = { x: toFiniteNumber(node.x), y: toFiniteNumber(node.y) };
-    const start = {
-        x: vertex.x + unit1.x * tangentDistance,
-        y: vertex.y + unit1.y * tangentDistance,
-    };
-    const end = {
-        x: vertex.x + unit2.x * tangentDistance,
-        y: vertex.y + unit2.y * tangentDistance,
-    };
-    const center = {
-        x: vertex.x + (bisector.x / bisectorLength) * centerDistance,
-        y: vertex.y + (bisector.y / bisectorLength) * centerDistance,
-    };
+    const fromCircle = (x, y) => ({
+        x: vertex.x + (cosAxis * x - sinAxis * y * aspect),
+        y: vertex.y + (sinAxis * x + cosAxis * y * aspect),
+    });
+    const start = fromCircle(unit1.x * tangentDistance, unit1.y * tangentDistance);
+    const end = fromCircle(unit2.x * tangentDistance, unit2.y * tangentDistance);
+    const center = fromCircle((bisector.x / bisectorLength) * centerDistance, (bisector.y / bisectorLength) * centerDistance);
     const startRadius = { x: start.x - center.x, y: start.y - center.y };
     const endRadius = { x: end.x - center.x, y: end.y - center.y };
     const sweepFlag = startRadius.x * endRadius.y - startRadius.y * endRadius.x >= 0 ? 1 : 0;
@@ -4510,8 +4697,11 @@ function buildCurveForCorner(node, line1, line2, radius = defaultCurveRadius, id
         tangentLinkID1: line1.id,
         tangentLinkID2: line2.id,
         radius: roundCurveNumber(fittedRadius),
-        angle: roundCurveNumber(angleDeg),
-        tangentDistance: roundCurveNumber(tangentDistance),
+        ...(axes && { radiusY: fittedRadius * aspect, axisRotation: axes.angle }),
+        angle: roundCurveNumber(axes ? Math.acos(clampCos(
+            (incoming.x * outgoing.x + incoming.y * outgoing.y) / (Math.hypot(incoming.x, incoming.y) * Math.hypot(outgoing.x, outgoing.y))
+        )) * 180 / Math.PI : angleDeg),
+        tangentDistance: roundCurveNumber(axes ? Math.hypot(start.x - vertex.x, start.y - vertex.y) : tangentDistance),
         start: {
             x: roundCurveNumber(start.x),
             y: roundCurveNumber(start.y),
@@ -4552,6 +4742,7 @@ function autoGenerateCurves() {
         }
 
         curves.value = generated;
+        selectedCurveIds.value = new Set();
     });
 
     return curves.value.length;
@@ -4617,6 +4808,82 @@ const tempPlatformView = computed(() => {
     };
 });
 
+function drawingCollections(source) {
+    return Object.fromEntries(Object.entries(drawableLayers).map(([name, [items]]) => [name, source?.[name] ?? items.value]));
+}
+
+function visibleDrawingCenter() {
+    const svg = svgRef.value;
+    const box = svg?.getBoundingClientRect();
+    if (!box) return null;
+    let { left, right, top, bottom } = box;
+    const viewport = findWheelZoomViewport();
+    if (viewport) {
+        const frame = viewport.getBoundingClientRect();
+        const x = frame.left + viewport.clientLeft;
+        const y = frame.top + viewport.clientTop;
+        left = Math.max(left, x);
+        right = Math.min(right, x + viewport.clientWidth);
+        top = Math.max(top, y);
+        bottom = Math.min(bottom, y + viewport.clientHeight);
+    }
+    if (!(right > left && bottom > top)) return null;
+    return clientPointToDataPoint((left + right) / 2, (top + bottom) / 2);
+}
+
+function beginFineRotation() {
+    if (!canFineRotate.value) return false;
+    if (fineRotationActive.value) return true;
+    const pivot = visibleDrawingCenter();
+    if (!pivot || !Number.isFinite(pivot.x) || !Number.isFinite(pivot.y)) return false;
+    cancelPaste();
+    cancelFreeZoom();
+    finishViewportPan(true);
+    cancelSelectionBox();
+    finishAnchorInteraction();
+    finishNodeInteraction();
+    finishAnnotationInteraction();
+    pendingNodeCoordinateFocus = null;
+    fineRotation.value = {
+        pivot, degrees: 0, scaleX: 1, scaleY: 1,
+        original: cloneState(), transform: captureLayoutRotation(drawingCollections(), pivot),
+    };
+    return true;
+}
+
+function previewFineRotation(degrees, scaleX = 1, scaleY = 1) {
+    const session = fineRotation.value;
+    if (!session || !Number.isFinite(degrees) || !Number.isFinite(scaleX) || scaleX <= 0 ||
+        !Number.isFinite(scaleY) || scaleY <= 0) return;
+    if (degrees === session.degrees && scaleX === session.scaleX && scaleY === session.scaleY) return;
+    session.transform(degrees, scaleX, scaleY);
+    session.degrees = degrees;
+    session.scaleX = scaleX;
+    session.scaleY = scaleY;
+}
+
+function hasFineAdjustment(session) {
+    return session.degrees !== 0 || session.scaleX !== 1 || session.scaleY !== 1;
+}
+
+function cancelFineRotation() {
+    const session = fineRotation.value;
+    if (!session) return;
+    if (hasFineAdjustment(session)) session.transform(0, 1, 1);
+    fineRotation.value = null;
+}
+
+function commitFineRotation() {
+    const session = fineRotation.value;
+    if (!session) return;
+    fineRotation.value = null;
+    if (!hasFineAdjustment(session)) return;
+    recordUndoState(session.original);
+    ensureCanvasForAllElements();
+    emitSelectedAnnotationChange();
+    emitSelectedEquipmentChange();
+}
+
 function buildJsonData() {
     const metadata = { ...layoutMetadata.value, gridSettings: buildGridSettingsMetadata() };
     if (!preserveDocument.value || Object.hasOwn(layoutMetadata.value, "latestElementID") ||
@@ -4626,20 +4893,113 @@ function buildJsonData() {
     return JSON.stringify({
         ...layoutRootExtras.value,
         metadata,
-        tracks: tracks.value,
-        curves: curves.value,
-        nodes: nodes.value,
-        signals: signals.value,
-        insulationJoints: insulationJoints.value,
-        bufferStops: bufferStops.value,
-        platforms: platforms.value,
-        switches: switches.value,
-        annotations: annotations.value,
+        ...drawingCollections(fineRotation.value?.original),
         cells: importedCells.value,
     });
 }
 
+function copySelectedElements() {
+    if (!canCopySelection.value) return null;
+    const selection = {};
+    for (const [name, [, selected]] of Object.entries(drawableLayers)) {
+        selection[name] = selected.value;
+    }
+    return copyLayoutSelection(drawingCollections(fineRotation.value?.original), selection);
+}
+
+function cancelPaste() {
+    pendingPaste.value = null;
+    pastePointerVisible.value = false;
+}
+
+function canPlaceClipboard() {
+    return !canvasReadonly.value && !props.routePickTarget && editModeCode.value === 0;
+}
+
+function beginPaste(payload) {
+    if (!canPlaceClipboard() || !isLayoutClipboard(payload)) return false;
+    cancelFineRotation();
+    if (freeZoomActive.value) cancelFreeZoom();
+    cancelSelectionBox();
+    finishNodeInteraction();
+    finishAnchorInteraction();
+    finishAnnotationInteraction();
+    clearHoveredElement();
+    pendingNodeCoordinateFocus = null;
+    pendingPaste.value = JSON.parse(JSON.stringify(payload));
+    pastePointerVisible.value = svgRef.value?.matches?.(":hover") === true;
+    svgRef.value?.focus?.({ preventScroll: true });
+    return true;
+}
+
+function placeClipboardAtClick(event) {
+    if (!pendingPaste.value || !canPlaceClipboard() || event.button !== 0) return;
+    if (!updateCursorPosition(event.clientX, event.clientY)) return;
+    const ids = createLayoutIdAllocator();
+    const added = instantiateLayoutClipboard(pendingPaste.value, cursorParam.value, ids.allocate);
+    cancelPaste();
+    executeMutation(() => {
+        clearAllSelectedElements({ notify: false });
+        for (const [name, [items, selected]] of Object.entries(drawableLayers)) {
+            if (!added[name].length) continue;
+            items.value = items.value.concat(added[name]);
+            selected.value = new Set(added[name].map(item => item.id));
+        }
+        latestElementID.value = ids.next;
+    });
+    emitSelectedAnnotationChange();
+    emitSelectedEquipmentChange();
+}
+
+function appendOsmTracks(graph) {
+    if (canvasReadonly.value || !Array.isArray(graph?.nodes) || !graph.nodes.length
+        || !Array.isArray(graph.tracks) || !graph.tracks.length) return 0;
+
+    let minX = Infinity;
+    let minY = Infinity;
+    for (const node of graph.nodes) {
+        if (!Number.isFinite(node?.x) || !Number.isFinite(node?.y)) return 0;
+        minX = Math.min(minX, node.x);
+        minY = Math.min(minY, node.y);
+    }
+
+    const existing = buildCanvasContentRect(0, false);
+    const empty = isCanvasContentRectEmpty(existing);
+    const margin = 40;
+    const left = empty ? margin : existing.maxX + margin;
+    const top = empty ? margin : existing.minY;
+    const ids = createLayoutIdAllocator();
+
+    const newNodes = graph.nodes.map(point => ({
+        id: ids.allocate(), x: left + (point.x - minX), y: top + (point.y - minY), adjacentLineIDList: [],
+    }));
+    if (newNodes.some(node => !Number.isFinite(node.x) || !Number.isFinite(node.y))) return 0;
+    const newTracks = [];
+    for (const edge of graph.tracks) {
+        if (!Number.isInteger(edge?.from) || !Number.isInteger(edge?.to)) return 0;
+        const from = newNodes[edge.from];
+        const to = newNodes[edge.to];
+        if (!from || !to || (from.x === to.x && from.y === to.y)) return 0;
+        const id = ids.allocate();
+        from.adjacentLineIDList.push(id);
+        to.adjacentLineIDList.push(id);
+        newTracks.push({
+            id, name: String(edge.name ?? ""), x1: from.x, y1: from.y, x2: to.x, y2: to.y,
+            fromNodeID: from.id, toNodeID: to.id,
+        });
+    }
+
+    return executeMutation(() => {
+        nodes.value = nodes.value.concat(newNodes);
+        tracks.value = tracks.value.concat(newTracks);
+        latestElementID.value = ids.next;
+        return newTracks.length;
+    });
+}
+
 function clearElements() {
+    cancelFineRotation();
+    cancelPaste();
     cancelInlineRename();
     bindingFailure.value = null;
     latestElementID.value = 0;
@@ -4755,11 +5115,11 @@ function loadDataFromJson(jsonObj, options = {}) {
     emitSelectedAnnotationChange();
 }
 
-function handleLineMouseDown(event, lineId) {
+function handleTrackGeometryMouseDown(event, kind, id) {
     stopMouseDownUnlessPlacingEquipment(event);
     if (editModeCode.value !== 0 || event.button !== 0) return;
     // macOS can dispatch contextmenu instead of click for a Ctrl+left press.
-    selectElement("link", lineId, event);
+    selectElement(kind, id, event);
 }
 
 function stopMouseDownUnlessPlacingEquipment(event) {
@@ -4819,6 +5179,7 @@ function handleNodeClick(event, nodeId) {
     if (!shouldHandleElementMouseDown(event)) return;
     event.preventDefault();
     cancelSelectionBox();
+    if (beginSelectedNodeGroupMove(event, nodeId, "node", nodeId)) return;
     selectElement("node", nodeId, event);
     beginNodeMove(event, nodeId);
 }
@@ -4845,36 +5206,14 @@ function handleRouteEquipmentPick(event, equipment) {
     return emitRouteNodePick(bindingNodeID);
 }
 
-function handleSignalClick(event, signalId) {
-    const signal = signals.value.find((signal) => signal.id === signalId);
-    prepareNodeCoordinateFocus(event, getEquipmentBindingNodeId(signal));
-    if (handleRouteEquipmentPick(event, signal)) return;
+function handleBoundEquipmentMouseDown(event, kind, equipment) {
+    const nodeId = getEquipmentBindingNodeId(equipment);
+    prepareNodeCoordinateFocus(event, nodeId);
+    if (handleRouteEquipmentPick(event, equipment)) return;
     if (!shouldHandleElementMouseDown(event)) return;
-    selectElement("signal", signalId, event);
-}
-
-function handleInsulationJointClick(event, id) {
-    const insulationJoint = insulationJoints.value.find((ij) => ij.id === id);
-    prepareNodeCoordinateFocus(event, getEquipmentBindingNodeId(insulationJoint));
-    if (handleRouteEquipmentPick(event, insulationJoint)) return;
-    if (!shouldHandleElementMouseDown(event)) return;
-    selectElement("insulationJoint", id, event);
-}
-
-function handleBufferStopClick(event, id) {
-    const bufferStop = bufferStops.value.find((bufferStop) => bufferStop.id === id);
-    prepareNodeCoordinateFocus(event, getEquipmentBindingNodeId(bufferStop));
-    if (handleRouteEquipmentPick(event, bufferStop)) return;
-    if (!shouldHandleElementMouseDown(event)) return;
-    selectElement("bufferStop", id, event);
-}
-
-function handleSwitchClick(event, id) {
-    const sw = switches.value.find((sw) => sw.id === id);
-    prepareNodeCoordinateFocus(event, getEquipmentBindingNodeId(sw));
-    if (handleRouteEquipmentPick(event, sw)) return;
-    if (!shouldHandleElementMouseDown(event)) return;
-    selectElement("switch", id, event);
+    // Equipment is drawn above its node and can cover the node's entire hit area.
+    if (beginSelectedNodeGroupMove(event, nodeId, kind, equipment.id)) return;
+    selectElement(kind, equipment.id, event);
 }
 
 function handlePlatformClick(event, id) {
@@ -5257,7 +5596,7 @@ function refreshCurvesForChangedGeometry({ lineIds = new Set(), nodeIds = new Se
             line1,
             line2,
             toFiniteNumber(curve.radius) || defaultCurveRadius,
-            curve.id
+            curve.id, curve
         );
         return rebuilt ? mergeCurveGeometry(curve, rebuilt) : curve;
     });
@@ -5269,20 +5608,108 @@ function mergeCurveGeometry(curve, rebuilt) {
         center: { ...curve.center, ...rebuilt.center } };
 }
 
-function updateCurvesForNodeMove(node) {
-    if (!curves.value.length) return;
-    const nodeId = String(node.id);
-    const changedLineIds = new Set();
+function translateStoredCurve(curve, dx, dy) {
+    const translated = { ...curve };
+    for (const key of ["start", "end", "center"]) {
+        const point = curve[key];
+        if (point) translated[key] = { ...point, x: toFiniteNumber(point.x) + dx, y: toFiniteNumber(point.y) + dy };
+        // Older documents also store these points as flat coordinates.
+        if (hasOwnProperty(curve, key + "X")) translated[key + "X"] = toFiniteNumber(curve[key + "X"]) + dx;
+        if (hasOwnProperty(curve, key + "Y")) translated[key + "Y"] = toFiniteNumber(curve[key + "Y"]) + dy;
+    }
+    return translated;
+}
+
+function captureNodeMoveCurves(nodeStarts, movedLineIds, stretchedLines) {
+    if (!curves.value.length) return [];
+    const linesById = new Map(tracks.value.map(line => [String(line.id), line]));
+    const affected = [];
+    curves.value.forEach((original, index) => {
+        const nodeId = String(original.nodeID ?? original.vertexNodeID ?? "");
+        const firstId = String(original.tangentLinkID1 ?? original.linkID1 ?? "");
+        const secondId = String(original.tangentLinkID2 ?? original.linkID2 ?? "");
+        const vertexMoves = nodeStarts.has(nodeId);
+        if (!vertexMoves && !movedLineIds.has(firstId) && !movedLineIds.has(secondId)) return;
+        const node = displayNodeById.value.get(nodeId);
+        const first = linesById.get(firstId);
+        const second = linesById.get(secondId);
+        const rigid = vertexMoves && [firstId, secondId].every(id => movedLineIds.has(id) && !stretchedLines.has(id));
+        affected.push((dx, dy) => {
+            let curve = original;
+            if (dx !== 0 || dy !== 0) {
+                const rebuilt = !rigid && node && first && second
+                    && buildCurveForCorner(node, first, second, original.radius, original.id, original);
+                if (rebuilt) curve = mergeCurveGeometry(original, rebuilt);
+                else if (vertexMoves) curve = translateStoredCurve(original, dx, dy);
+            }
+            curves.value[index] = curve;
+        });
+    });
+    return affected;
+}
+
+function captureNodeMoveGeometry(nodeStarts) {
+    const endpoints = [];
+    const movedLineIds = new Set();
+    const stretchedLines = new Map();
     for (const line of tracks.value) {
-        if (String(line.fromNodeID ?? "") === nodeId || String(line.toNodeID ?? "") === nodeId) {
-            changedLineIds.add(line.id);
+        const start = nodeStarts.get(String(line.fromNodeID ?? line.FromNodeID ?? ""));
+        const end = nodeStarts.get(String(line.toNodeID ?? line.ToNodeID ?? ""));
+        if (!start && !end) continue;
+        const lineId = String(line.id);
+        movedLineIds.add(lineId);
+        if (!start || !end) stretchedLines.set(lineId, line);
+        if (start) endpoints.push({ line, xKey: "x1", yKey: "y1",
+            x: toFiniteNumber(line.x1 ?? start.x), y: toFiniteNumber(line.y1 ?? start.y) });
+        if (end) endpoints.push({ line, xKey: "x2", yKey: "y2",
+            x: toFiniteNumber(line.x2 ?? end.x), y: toFiniteNumber(line.y2 ?? end.y) });
+    }
+
+    const boundEquipment = [];
+    for (const items of [signals.value, insulationJoints.value, bufferStops.value, switches.value]) {
+        for (const item of items) {
+            const start = nodeStarts.get(getEquipmentBindingNodeId(item));
+            if (!start) continue;
+            const position = item.position;
+            boundEquipment.push({ item, position,
+                x: toFiniteNumber(position?.x ?? start.x), y: toFiniteNumber(position?.y ?? start.y) });
         }
     }
 
-    refreshCurvesForChangedGeometry({
-        lineIds: changedLineIds,
-        nodeIds: new Set([node.id]),
-    });
+    // A change in track direction affects the switch at either end, even when
+    // its own node stayed in place. A rigidly translated track keeps its vector.
+    const branches = [];
+    for (const sw of switches.value) {
+        const nodeId = getEquipmentBindingNodeId(sw);
+        if (!nodeId) continue;
+        for (const branch of sw.branchVectorList || []) {
+            const line = stretchedLines.get(String(branch.lineID ?? branch.linkID ?? branch.bindingLinkID));
+            if (!line) continue;
+            const from = String(line.fromNodeID ?? line.FromNodeID ?? "") === nodeId;
+            if (from || String(line.toNodeID ?? line.ToNodeID ?? "") === nodeId) {
+                branches.push({ branch, line, direction: from ? 1 : -1, x: branch.x, y: branch.y });
+            }
+        }
+    }
+    const updateCurves = captureNodeMoveCurves(nodeStarts, movedLineIds, stretchedLines);
+
+    return (dx, dy) => {
+        const atOrigin = dx === 0 && dy === 0;
+        for (const { line, xKey, yKey, x, y } of endpoints) {
+            line[xKey] = x + dx;
+            line[yKey] = y + dy;
+        }
+        for (const { item, position, x, y } of boundEquipment) {
+            if (!atOrigin) item.position = { ...position, x: x + dx, y: y + dy };
+            else if (position !== undefined) item.position = position;
+            else delete item.position;
+        }
+        for (const { branch, line, direction, x, y } of branches) {
+            branch.x = atOrigin ? x : direction * (toFiniteNumber(line.x2) - toFiniteNumber(line.x1));
+            branch.y = atOrigin ? y : direction * (toFiniteNumber(line.y2) - toFiniteNumber(line.y1));
+        }
+        for (const update of updateCurves) update(dx, dy);
+    };
 }
 
 function getNodeById(nodeId) {
@@ -5313,29 +5740,47 @@ function removeNodeInteractionWindowListeners() {
     window.removeEventListener("blur", finishNodeInteraction);
 }
 
-function beginNodeMove(event, nodeId) {
+function beginSelectedNodeGroupMove(event, nodeId, kind, id) {
+    if (isAdditiveSelection(event) || selectedNodeIds.value.size < 2) return false;
+    const node = getNodeById(nodeId);
+    if (!node || !selectedNodeIds.value.has(node.id)) return false;
+    return beginNodeMove(event, node.id, { kind, id });
+}
+
+function beginNodeMove(event, nodeId, clickSelection = null) {
     if (props.readonly || freeZoomActive.value || props.routePickTarget || editModeCode.value !== 0
-        || (event.button != null && event.button !== 0)) return;
+        || (event.button != null && event.button !== 0)) return false;
 
     finishNodeInteraction();
 
     const node = getNodeById(nodeId);
-    if (!node) return;
-
     const startPointer = clientPointToDataPoint(event.clientX, event.clientY);
-    if (!startPointer) return;
+    if (!node || !startPointer) return false;
 
+    const actualCoordinates = props.actualCoordinatePreview;
+    const nodeStarts = new Map();
+    const group = selectedNodeIds.value.size > 1 && selectedNodeIds.value.has(node.id)
+        ? nodes.value.filter(item => selectedNodeIds.value.has(item.id)) : [node];
+    const bounds = createEmptyCanvasContentRect();
+    for (const item of group) {
+        const x = toFiniteNumber(actualCoordinates ? actualNodeX(item) : item.x);
+        const y = toFiniteNumber(item.y);
+        nodeStarts.set(String(item.id), { node: item, x, y, actualX: item.actualX });
+        includeDataRectInCanvasContentRect(bounds, x, y, x, y);
+    }
     nodeInteraction.value = {
-        nodeId,
-        actualCoordinates: props.actualCoordinatePreview,
-        startNode: {
-            x: toFiniteNumber(props.actualCoordinatePreview ? actualNodeX(node) : node.x),
-            y: toFiniteNumber(node.y),
-        },
+        actualCoordinates,
+        nodeStarts,
+        bounds,
+        anchor: nodeStarts.get(String(node.id)),
         startPointer,
+        clientX: event.clientX, clientY: event.clientY,
+        clickSelection,
+        dx: 0, dy: 0,
         undoCaptured: false,
     };
     addNodeInteractionWindowListeners();
+    return true;
 }
 
 function updateNodeInteraction(event) {
@@ -5349,44 +5794,52 @@ function updateNodeInteraction(event) {
         return;
     }
 
-    const node = getNodeById(interaction.nodeId);
-    if (!node) {
-        finishNodeInteraction();
-        return;
+    // A click on a selected node (or overlying device) still selects just that item.
+    if (interaction.nodeStarts.size > 1 && !interaction.dragStarted) {
+        if (Math.hypot(event.clientX - interaction.clientX, event.clientY - interaction.clientY) <= selectionBoxDragThreshold) return;
+        interaction.dragStarted = true;
+        interaction.clickSelection = null;
+        pendingNodeCoordinateFocus = null;
     }
 
     const currentPointer = clientPointToDataPoint(event.clientX, event.clientY);
     if (!currentPointer) return;
 
-    const dx = currentPointer.x - interaction.startPointer.x;
-    if (interaction.actualCoordinates) {
-        // Actual Y is not a separate field. Preview dragging is horizontal,
-        // and selection alone must not initialize or snap an actual coordinate.
-        if (dx === 0 && !interaction.undoCaptured) return;
-        const nextPosition = applyGridSnapWhenEnabled({ x: interaction.startNode.x + dx, y: interaction.startNode.y });
-        const nextX = roundLayoutNumber(nextPosition.x);
-        if (!Number.isFinite(nextX) || nextX === toFiniteNumber(actualNodeX(node))) return;
-        pushNodeInteractionUndoSnapshot();
-        node.actualX = nextX;
-        expandCanvasToIncludePoint({ x: nextX, y: node.y }, { triggerMargin: canvasEdgeTriggerMargin });
-        return;
+    const { anchor, actualCoordinates, nodeStarts } = interaction;
+    const pointerDx = currentPointer.x - interaction.startPointer.x;
+    const pointerDy = actualCoordinates ? 0 : currentPointer.y - interaction.startPointer.y;
+    let dx = roundLayoutNumber(pointerDx);
+    let dy = roundLayoutNumber(pointerDy);
+    if (mouseGridSnapModeCode.value === 1 && (pointerDx !== 0 || pointerDy !== 0)) {
+        const snapped = snapPointToGrid({ x: anchor.x + pointerDx, y: anchor.y + pointerDy });
+        dx = roundLayoutNumber(snapped.x) - anchor.x;
+        dy = actualCoordinates ? 0 : roundLayoutNumber(snapped.y) - anchor.y;
     }
-    const dy = currentPointer.y - interaction.startPointer.y;
-    const nextPosition = applyGridSnapWhenEnabled({
-        x: interaction.startNode.x + dx,
-        y: interaction.startNode.y + dy,
-    });
-    const nextX = roundLayoutNumber(nextPosition.x);
-    const nextY = roundLayoutNumber(nextPosition.y);
-    if (nextX === toFiniteNumber(node.x) && nextY === toFiniteNumber(node.y)) return;
+    if (dx === interaction.dx && dy === interaction.dy) return;
 
-    pushNodeInteractionUndoSnapshot();
-    node.x = nextX;
-    node.y = nextY;
-    updateLinesForNode(node);
-    syncBoundEquipmentForNode(node);
-    updateCurvesForNodeMove(node);
-    expandCanvasToIncludePoint(node, { triggerMargin: canvasEdgeTriggerMargin });
+    if (!interaction.undoCaptured) {
+        pushNodeInteractionUndoSnapshot();
+        if (!actualCoordinates) interaction.moveGeometry = captureNodeMoveGeometry(nodeStarts);
+    }
+    pendingNodeCoordinateFocus = null;
+    interaction.dx = dx;
+    interaction.dy = dy;
+    for (const { node, x, y, actualX } of nodeStarts.values()) {
+        if (actualCoordinates) {
+            if (dx !== 0) node.actualX = x + dx;
+            else if (actualX === undefined) delete node.actualX;
+            else node.actualX = actualX;
+        } else {
+            node.x = x + dx;
+            node.y = y + dy;
+        }
+    }
+    interaction.moveGeometry?.(dx, dy);
+    const bounds = interaction.bounds;
+    expandCanvasToIncludeRect({
+        minX: bounds.minX + dx, maxX: bounds.maxX + dx,
+        minY: bounds.minY + dy, maxY: bounds.maxY + dy,
+    }, { triggerMargin: canvasEdgeTriggerMargin });
 }
 
 function finishNodeInteraction() {
@@ -5406,7 +5859,14 @@ function onNodeInteractionWindowMouseMove(event) {
 function onNodeInteractionWindowMouseUp(event) {
     event.preventDefault();
     updateNodeInteraction(event);
+    const interaction = nodeInteraction.value;
     finishNodeInteraction();
+    if (interaction?.clickSelection) {
+        const { kind, id } = interaction.clickSelection;
+        selectElement(kind, id);
+    } else if (interaction?.undoCaptured) {
+        emitSelectedEquipmentChange();
+    }
 }
 
 function rebuildNodeAdjacentLineIds() {
@@ -5716,10 +6176,14 @@ function focusCanvasForPointer(event) {
 }
 
 function onMouseMove(event) {
-    if (freeZoomActive.value) return;
+    if (fineRotationActive.value || freeZoomActive.value) return;
     if (inlineRename.value) return;
     updateCursorPosition(event.clientX, event.clientY);
     if (!isEditableShortcutTarget(document.activeElement)) svgRef.value?.focus({ preventScroll: true });
+    if (pasteActive.value) {
+        pastePointerVisible.value = true;
+        return;
+    }
     const x = cursorParam.value.x;
     const y = cursorParam.value.y;
 
@@ -5787,8 +6251,31 @@ function onMouseUp(event) {
 }
 
 function onKeydown(event) {
+    if (fineRotationActive.value) {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            cancelFineRotation();
+        }
+        return;
+    }
     if (freeZoomActive.value) return;
     if (inlineRename.value || isEditableShortcutTarget(event.target)) return;
+    if (pasteActive.value && event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        cancelPaste();
+        return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && !props.routePickTarget) {
+        const key = event.key.toLowerCase();
+        if ((key === "c" && canCopySelection.value) || (key === "v" && !canvasReadonly.value)) {
+            event.preventDefault();
+            event.stopPropagation();
+            if (!event.repeat) emit(key === "c" ? "copy-selection-request" : "paste-selection-request");
+            return;
+        }
+    }
     if (event.key === "Delete" && !canvasReadonly.value) {
         event.preventDefault();
         emit("delete-selection-request");
@@ -5981,6 +6468,18 @@ function signalVerticalGap(directionView) {
     return directionView.verticalSide === "top" ? -signalNodeGap() : signalNodeGap();
 }
 
+function symbolViewRadians(item) {
+    const radians = toFiniteNumber(item.layoutRotation) * Math.PI / 180;
+    if (!radians) return 0;
+    // Fixed-size symbols follow the projected track direction without stretching their glyphs.
+    return Math.atan2(screenDeltaY(Math.sin(radians)), screenDeltaX(Math.cos(radians)));
+}
+
+function symbolRotation(item, anchor = item.position) {
+    const radians = symbolViewRadians(item);
+    return radians ? `rotate(${radians * 180 / Math.PI},${screenX(anchor?.x)},${screenY(anchor?.y)}) ` : "";
+}
+
 function signalTransform(signal) {
     const d = getSignalDirectionView(signal);
     const scale = editorDisplayStyles.value.signal.scale;
@@ -5993,11 +6492,11 @@ function signalTransform(signal) {
         const y = d.verticalSide === "top"
             ? screenY(signal.position?.y) - bounds.maxY * scale + signalVerticalGap(d)
             : screenY(signal.position?.y) - bounds.minY * scale + signalVerticalGap(d);
-        return `translate(${x},${y})scale(${scale * svgCoefScaleX},${scale})`;
+        return `${symbolRotation(signal)}translate(${x},${y})scale(${scale * svgCoefScaleX},${scale})`;
     }
 
     const x = screenX(signal.position?.x) - scale * d.coefScaleX + signalHorizontalGap(d);
-    return `translate(${x},${screenY(signal.position?.y) - 40 * scale * d.coefShiftY + signalVerticalGap(d)})scale(${scale * d.coefScaleX},${scale})`;
+    return `${symbolRotation(signal)}translate(${x},${screenY(signal.position?.y) - 40 * scale * d.coefShiftY + signalVerticalGap(d)})scale(${scale * d.coefScaleX},${scale})`;
 }
 
 function getSignalTypeValue(signal) {
@@ -6111,7 +6610,7 @@ function bufferStopLineStyle(bufferStop) {
 function bufferStopTransform(bufferStop) {
     const direction = normalizeBufferStopDirection(getBufferStopDirectionValue(bufferStop));
     const coefScaleX = direction === "left" ? -1 : 1;
-    return `translate(${screenX(bufferStop.position?.x)},${screenY(bufferStop.position?.y)})scale(${coefScaleX},1)`;
+    return `${symbolRotation(bufferStop)}translate(${screenX(bufferStop.position?.x)},${screenY(bufferStop.position?.y)})scale(${coefScaleX},1)`;
 }
 
 function textDisplayStyle(styleKey, highlighted = false, highlightColor = selectedHighlightColor) {
@@ -6184,7 +6683,7 @@ function trackDisplayStyle(line) {
 
 function curveDisplayStyle(id) {
     const style = editorDisplayStyles.value.curve;
-    if (id != null && selectedCurveId.value === id) return { stroke: selectedHighlightColor, strokeWidth: style.strokeWidth + 2 };
+    if (selectedCurveIds.value.has(id)) return { stroke: selectedHighlightColor, strokeWidth: style.strokeWidth + 2 };
     return {
         stroke: style.color,
         strokeWidth: style.strokeWidth,
@@ -6513,12 +7012,12 @@ function buildLinkArrowViews(line) {
 function curvePath(curve) {
     const start = normalizePosition(curve?.start);
     const end = normalizePosition(curve?.end);
-    const radius = toFiniteNumber(curve?.radius) || defaultCurveRadius;
-    const rx = Math.max(0.001, screenDeltaX(radius));
-    const ry = Math.max(0.001, screenDeltaY(radius));
+    const axes = curveAxes(curve, defaultCurveRadius);
+    const view = transformEllipseAxes(axes.radiusX, axes.radiusY, axes.angle, safeDisplayScaleX.value, safeDisplayScaleY.value);
+    const rx = Math.max(0.001, view.radiusX), ry = Math.max(0.001, view.radiusY);
     const largeArcFlag = Number(curve?.largeArcFlag) === 1 ? 1 : 0;
     const sweepFlag = Number(curve?.sweepFlag) === 1 ? 1 : 0;
-    return `M ${screenX(start.x)} ${screenY(start.y)} A ${rx} ${ry} 0 ${largeArcFlag} ${sweepFlag} ${screenX(end.x)} ${screenY(end.y)}`;
+    return `M ${screenX(start.x)} ${screenY(start.y)} A ${rx} ${ry} ${view.angle} ${largeArcFlag} ${sweepFlag} ${screenX(end.x)} ${screenY(end.y)}`;
 }
 
 function tempSignalTransform() {
@@ -6575,6 +7074,8 @@ onMounted(() => {
 });
 
 watch(() => props.zoomViewport, bindWheelZoomViewport, { flush: "post" });
+watch(() => props.routePickTarget, cancelPaste, { flush: "sync" });
+watch(() => props.routePickTarget, cancelFineRotation, { flush: "sync" });
 
 watch([() => props.readonly, () => props.actualCoordinatePreview], () => {
     if (canvasReadonly.value) {
@@ -6594,6 +7095,7 @@ watch(() => [props.routePickTarget, props.editorState, props.displayScaleX, prop
 });
 
 onBeforeUnmount(() => {
+    cancelFineRotation();
     finishViewportPan(true);
     viewportZoomRevision++;
     pointerZoomAnchor = null;
@@ -6613,6 +7115,17 @@ onBeforeUnmount(() => {
 });
 
 defineExpose({
+    canFineRotate,
+    fineRotationActive,
+    beginFineRotation,
+    previewFineRotation,
+    cancelFineRotation,
+    commitFineRotation,
+    canCopySelection,
+    copySelectedElements,
+    beginPaste,
+    cancelPaste,
+    pasteActive,
     findObjectsById,
     selectFoundObject,
     hasPendingEdits: () => Boolean(inlineRename.value || tempLine.value || tempPlatformPosition.value),
@@ -6648,6 +7161,7 @@ defineExpose({
     revoke,
     redo,
     buildJsonData,
+    appendOsmTracks,
     loadDataFromJson,
     autoSeparateLine,
     crossPointsVisible,
@@ -6686,7 +7200,7 @@ defineExpose({
         :class="{ 'showing-cross-points': crossPointsVisible && !props.actualCoordinatePreview }"
         @mousedown.capture="handleInlineRenameOutside($event); focusCanvasForPointer($event)"
         :style="svgStyle" @mousemove="onMouseMove" @mousedown="onMouseDown" @mouseup="onMouseUp"
-        @mouseleave="clearHoveredElement()" @keydown="onKeydown" @selectstart.prevent @dragstart.prevent>
+        @mouseleave="clearHoveredElement(); pastePointerVisible = false" @keydown="onKeydown" @selectstart.prevent @dragstart.prevent>
         <g v-if="gridPattern" id="grid" pointer-events="none">
             <defs>
                 <pattern :id="gridPatternId" patternUnits="userSpaceOnUse"
@@ -6704,7 +7218,7 @@ defineExpose({
                 :style="trackDisplayStyle(segment.line)"
                 @mouseenter="setHoveredElement('link', segment.line.id)"
                 @mouseleave="clearHoveredElement('link', segment.line.id)"
-                @mousedown="handleLineMouseDown($event, segment.line.id)" @click.stop
+                @mousedown="handleTrackGeometryMouseDown($event, 'link', segment.line.id)" @click.stop
                 @dblclick.stop.prevent="beginInlineRename($event, 'link', segment.line.id)" />
             <text v-for="lineName in lineNameViews" v-show="getLineName(lineName.line)" :key="`line-name-${lineName.id}`"
                 :data-fit-x="lineName.x" :data-fit-y="lineName.y"
@@ -6712,13 +7226,15 @@ defineExpose({
                 :style="textDisplayStyle('lineName', isLineHighlighted(lineName.line.id), elementHighlightColor('link', lineName.line.id))" :x="screenX(lineName.x)"
                 :y="screenY(lineName.y)" @mouseenter="setHoveredElement('link', lineName.line.id)"
                 @mouseleave="clearHoveredElement('link', lineName.line.id)"
-                @mousedown="handleLineMouseDown($event, lineName.line.id)" @click.stop
+                @mousedown="handleTrackGeometryMouseDown($event, 'link', lineName.line.id)" @click.stop
                 @dblclick.stop.prevent="beginInlineRename($event, 'link', lineName.line.id)">
                 {{ getLineName(lineName.line) }}
             </text>
 
             <path v-for="curve in displayedCurves" :id="String(curve.id)" :key="`curve-${curve.id}`" class="curve"
-                :class="{ 'curve-selected': selectedCurveId === curve.id }" :d="curvePath(curve)" :style="curveDisplayStyle(curve.id)" />
+                :class="{ 'curve-selected': selectedCurveIds.has(curve.id), 'curve-selectable': editModeCode === 0 && !props.routePickTarget }"
+                :d="curvePath(curve)" :style="curveDisplayStyle(curve.id)"
+                @mousedown="handleTrackGeometryMouseDown($event, 'curve', curve.id)" @click.stop />
 
             <g v-for="arrow in linkArrowViews" :key="arrow.id" class="link-arrow"
                 :class="{ 'link-arrow-selected': isLineHighlighted(arrow.lineId) }"
@@ -6794,12 +7310,13 @@ defineExpose({
 
         <g id="signalgroup">
             <g v-for="signal in displaySignals" :id="String(signal.id)" :key="`signal-${signal.id}`"
+                :data-window-key="`signal:${signal.id}`"
                 :data-fit-x="signal.position?.x" :data-fit-y="signal.position?.y"
                 :class="['signal', signalStyleClass(signal), { 'signal-selected': isSignalHighlighted(signal.id) }]"
                 :transform="signalTransform(signal)" :style="elementHighlightStyle('signal', signal.id)"
                 @mouseenter="setHoveredElement('signal', signal.id)"
                 @mouseleave="clearHoveredElement('signal', signal.id)"
-                @mousedown="handleSignalClick($event, signal.id)"
+                @mousedown="handleBoundEquipmentMouseDown($event, 'signal', signal)"
                 @click="handleNodeCoordinateClick($event, getEquipmentBindingNodeId(signal))"
                 @dblclick.stop.prevent="beginInlineRename($event, 'signal', signal.id)">
                 <component :is="element.tag" v-for="(element, index) in signalStyleElements(signal)"
@@ -6811,10 +7328,11 @@ defineExpose({
                 :class="{ 'name-selected': isSignalHighlighted(signal.id) }"
                 :style="textDisplayStyle('signalName', isSignalHighlighted(signal.id), elementHighlightColor('signal', signal.id))"
                 :x="signalNameX(signal)" :y="signalNameY(signal)" :text-anchor="signalNameTextAnchor(signal)"
+                :transform="symbolRotation(signal) || undefined"
                 dominant-baseline="middle"
                 @mouseenter="setHoveredElement('signal', signal.id)"
                 @mouseleave="clearHoveredElement('signal', signal.id)"
-                @mousedown="handleSignalClick($event, signal.id)"
+                @mousedown="handleBoundEquipmentMouseDown($event, 'signal', signal)"
                 @click="handleNodeCoordinateClick($event, getEquipmentBindingNodeId(signal))"
                 @dblclick.stop.prevent="beginInlineRename($event, 'signal', signal.id)">
                 {{ getEquipmentDisplayName(signal, "SIGNAL") }}
@@ -6833,11 +7351,11 @@ defineExpose({
                 :data-fit-x="ij.position?.x" :data-fit-y="ij.position?.y"
                 class="insulationjoint insulationjoint-normal"
                 :class="{ 'insulationjoint-selected': isInsulationJointHighlighted(ij.id) }"
-                :transform="`translate(${screenX(ij.position?.x)},${screenY(ij.position?.y)})`"
+                :transform="`${symbolRotation(ij)}translate(${screenX(ij.position?.x)},${screenY(ij.position?.y)})`"
                 :style="elementHighlightStyle('insulationJoint', ij.id)"
                 @mouseenter="setHoveredElement('insulationJoint', ij.id)"
                 @mouseleave="clearHoveredElement('insulationJoint', ij.id)"
-                @mousedown="handleInsulationJointClick($event, ij.id)"
+                @mousedown="handleBoundEquipmentMouseDown($event, 'insulationJoint', ij)"
                 @click="handleNodeCoordinateClick($event, getEquipmentBindingNodeId(ij))">
                 <line x1="0" y1="-5" x2="0" y2="5" />
             </g>
@@ -6855,7 +7373,7 @@ defineExpose({
                 :transform="bufferStopTransform(bufferStop)"
                 @mouseenter="setHoveredElement('bufferStop', bufferStop.id)"
                 @mouseleave="clearHoveredElement('bufferStop', bufferStop.id)"
-                @mousedown="handleBufferStopClick($event, bufferStop.id)"
+                @mousedown="handleBoundEquipmentMouseDown($event, 'bufferStop', bufferStop)"
                 @click="handleNodeCoordinateClick($event, getEquipmentBindingNodeId(bufferStop))">
                 <g class="bufferstop-shape" :style="bufferStopLineStyle(bufferStop)"
                     :transform="bufferStopShapeTransform(bufferStop)">
@@ -6884,7 +7402,7 @@ defineExpose({
                 :class="{ 'switch-selected': isSwitchHighlighted(sw.id) }" :transform="switchTransform(sw)"
                 @mouseenter="setHoveredElement('switch', sw.id)"
                 @mouseleave="clearHoveredElement('switch', sw.id)"
-                @mousedown="handleSwitchClick($event, sw.id)"
+                @mousedown="handleBoundEquipmentMouseDown($event, 'switch', sw)"
                 @click="handleNodeCoordinateClick($event, getEquipmentBindingNodeId(sw))"
                 @dblclick.stop.prevent="beginInlineRename($event, 'switch', sw.id)">
                 <line v-for="(lineVec, idx) in sw.branchVectorList" :key="`sw-line-${sw.id}-${idx}`"
@@ -6906,18 +7424,15 @@ defineExpose({
         </g>
 
         <g id="platformgroup">
-            <g v-for="platform in platforms" :id="String(platform.id)" :key="`platform-${platform.id}`" class="platform"
+            <g v-for="{ platform, outline, center } in platformViews" :id="String(platform.id)" :key="`platform-${platform.id}`" class="platform"
                 :class="{ 'platform-selected': isPlatformHighlighted(platform.id) }"
                 @mouseenter="setHoveredElement('platform', platform.id)"
                 @mouseleave="clearHoveredElement('platform', platform.id)"
                 @mousedown="handlePlatformClick($event, platform.id)"
                 @dblclick.stop.prevent="beginInlineRename($event, 'platform', platform.id)">
-                <rect :x="screenX(platform.x)" :y="screenY(platform.y)" :width="screenDeltaX(platform.width)"
-                    :height="screenDeltaY(platform.height)" :style="platformLineDisplayStyle(platform.id)" />
-                <text class="platformname" :x="screenCenterX(platform.x, platform.width)"
-                    :data-fit-x="toFiniteNumber(platform.x) + toFiniteNumber(platform.width) / 2"
-                    :data-fit-y="toFiniteNumber(platform.y) + toFiniteNumber(platform.height) / 2"
-                    :y="screenCenterY(platform.y, platform.height)"
+                <polygon :points="outline" :style="platformLineDisplayStyle(platform.id)" />
+                <text class="platformname" :x="screenX(center.x)" :y="screenY(center.y)"
+                    :data-fit-x="center.x" :data-fit-y="center.y" :transform="symbolRotation(platform, center) || undefined"
                     :class="{ 'name-selected': isPlatformHighlighted(platform.id) }"
                     :style="textDisplayStyle('platformName', isPlatformHighlighted(platform.id), elementHighlightColor('platform', platform.id))">
                     {{ getEquipmentDisplayName(platform, "PLATFORM") }}
@@ -6937,6 +7452,7 @@ defineExpose({
                 @mouseleave="clearHoveredElement('annotation', annotation.id)"
                 @mousedown="handleAnnotationClick($event, annotation.id)">
                 <text class="annotation-text" x="0" y="0" :font-family="annotation.fontFamily"
+                    :data-window-key="`annotation:${annotation.id}`"
                     :data-fit-x="annotation.position?.x" :data-fit-y="annotation.position?.y"
                     @dblclick.stop.prevent="beginInlineRename($event, 'annotation', annotation.id)"
                     :font-size="annotation.fontSize" :font-weight="annotation.fontWeight" :font-style="annotation.fontStyle"
@@ -6964,7 +7480,8 @@ defineExpose({
         </g>
 
         <g id="cursor">
-            <rect v-if="selectionBoxView.visible" class="selection-box" :x="selectionBoxView.x"
+            <rect v-if="selectionBoxView.visible" class="selection-box"
+                :class="selectionBoxView.windowSelection ? 'selection-box--window' : 'selection-box--crossing'" :x="selectionBoxView.x"
                 :y="selectionBoxView.y" :width="selectionBoxView.width" :height="selectionBoxView.height" />
             <g v-if="isDrawingMode && drawingObject === 's'" class="drawing-hint signal-direction-hint">
                 <rect x="12" y="12" width="245" height="28" rx="4" />
@@ -7010,6 +7527,36 @@ defineExpose({
         <rect v-if="freeZoomBoxView" class="selection-box free-zoom-box"
             :x="freeZoomBoxView.x" :y="freeZoomBoxView.y"
             :width="freeZoomBoxView.width" :height="freeZoomBoxView.height" />
+        <g v-if="pendingPaste && pastePointerVisible" class="paste-preview" pointer-events="none">
+            <g :transform="`translate(${screenDeltaX(cursorParam.x - pendingPaste.anchor.x)},${screenDeltaY(cursorParam.y - pendingPaste.anchor.y)})`">
+                <line v-for="line in pendingPaste.elements.tracks" :key="`paste-line-${line.id}`"
+                    :x1="screenX(line.x1)" :y1="screenY(line.y1)" :x2="screenX(line.x2)" :y2="screenY(line.y2)" />
+                <path v-for="curve in pendingPaste.elements.curves" :key="`paste-curve-${curve.id}`" :d="curvePath(curve)" />
+                <polygon v-for="p in pendingPaste.elements.platforms" :key="`paste-platform-${p.id}`"
+                    :points="platformOutline(rotatedPlatformCorners(p))" />
+                <circle v-for="node in pendingPaste.elements.nodes" :key="`paste-node-${node.id}`"
+                    :cx="screenX(node.x)" :cy="screenY(node.y)" :r="editorDisplayStyles.node.radius" />
+                <template v-for="kind in ['signals', 'insulationJoints', 'bufferStops', 'switches']" :key="kind">
+                    <rect v-for="device in pendingPaste.elements[kind]" :key="device.id" width="8" height="8"
+                        :x="screenX(device.position.x) - 4" :y="screenY(device.position.y) - 4" />
+                </template>
+                <text v-for="a in pendingPaste.elements.annotations" :key="`paste-text-${a.id}`"
+                    :transform="annotationTransform(a)" :font-size="a.fontSize" :font-family="a.fontFamily">{{ a.text }}</text>
+            </g>
+            <g :transform="`translate(${screenX(cursorParam.x)},${screenY(cursorParam.y)})`">
+                <path d="M -8 0 H 8 M 0 -8 V 8" />
+                <text class="paste-hint" x="12" y="-10">{{ t('stationLayout.clipboard.placeHint') }}</text>
+            </g>
+        </g>
+        <rect v-if="pasteActive" class="paste-target" :width="svgScreenWidth" :height="svgScreenHeight"
+            @mousedown.stop.prevent @click.stop.prevent="placeClipboardAtClick" />
+        <g v-if="fineRotation" class="rotation-pivot" pointer-events="none"
+            :transform="`translate(${screenX(fineRotation.pivot.x)},${screenY(fineRotation.pivot.y)})`">
+            <circle r="5" />
+            <path d="M -10 0 H 10 M 0 -10 V 10" />
+        </g>
+        <rect v-if="fineRotationActive" fill="transparent" :width="svgScreenWidth" :height="svgScreenHeight"
+            @mousedown.stop.prevent @click.stop="cancelFineRotation" />
     </svg>
 </template>
 

@@ -5,10 +5,12 @@ using System.Text.Json;
 using SwitchYard.Capacity;
 using SwitchYard.Service.Models;
 using SwitchYard.Service.Services;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Controllers;
 
 [ApiController]
+[CapacityAudited]
 [Route("api/capacity-agents")]
 public sealed class CapacityAgentsController : ControllerBase
 {
@@ -48,12 +50,13 @@ public sealed class CapacityAgentsController : ControllerBase
         if (user == null || user.MustChangePassword == 1)
         {
             _logger.LogWarning(
-                "CapacityAgent authentication failed for {Username} from {ClientIp}.",
-                request.Username,
+                "CapacityAgent authentication failed for account {AttemptedUsername} from {ClientIp}.",
+                CapacityAudit.NormalizeIdentifier(request.Username, CapacityAudit.AnonymousUser),
                 HttpContext.Connection.RemoteIpAddress);
             return Unauthorized(new { message = "用户名或密码错误，账号未激活，或账号需要先修改密码。" });
         }
 
+        CapacityAudit.SetUsername(HttpContext, user.Name);
         return Ok(new CapacityAgentAuthenticationResponse
         {
             Token = _tokens.GenerateCapacityAgentToken(user),
@@ -359,6 +362,7 @@ public sealed class CapacityAgentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(username)) return Unauthorized();
         var job = _jobs.Get(jobId, includeResult: false);
         if (job == null) return NotFound();
+        CapacityAudit.SetProjectId(HttpContext, job.InstanceId);
         return _jobs.CanAccess(jobId, username, IsAdmin()) ? null : Forbid();
     }
 

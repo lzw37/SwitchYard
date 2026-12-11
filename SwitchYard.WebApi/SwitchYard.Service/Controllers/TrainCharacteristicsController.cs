@@ -2,10 +2,12 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using SwitchYard.Service.Models;
 using SwitchYard.Service.Services;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Controllers;
 
 [ApiController]
+[CapacityAudited]
 [Authorize]
 [Route("api/SpeedProfile/train-characteristics")]
 public sealed class TrainCharacteristicsController : ControllerBase

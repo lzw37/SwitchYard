@@ -115,6 +115,9 @@ public sealed class StoredCapacitySolveJob
 {
     public CapacitySolveJob Job { get; set; } = new();
     public string? ResultPlanKey { get; set; }
+    // A project collaborator can run another user's draft or retry an existing job.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? RunRequestedBy { get; set; }
     // Legacy records and agents already in flight use the public task ID for the first run.
     public long RunNumber { get; set; } = 1;
     [System.Text.Json.Serialization.JsonIgnore]
@@ -125,6 +128,6 @@ public sealed class StoredCapacitySolveJob
     public StoredCapacitySolveJob WithJob(CapacitySolveJob job) => new()
     {
         Job = job, Request = Request, SaturatedPlanContext = SaturatedPlanContext,
-        RunNumber = RunNumber, ResultPlanKey = ResultPlanKey
+        RunNumber = RunNumber, ResultPlanKey = ResultPlanKey, RunRequestedBy = RunRequestedBy
     };
 }

@@ -345,7 +345,7 @@ export function remapStationLayoutIds<T extends Record<string, any>>(
     list(cell.fields, 'linkIDList', 'tracks');
   }
   const selections: Record<string, string> = {
-    selectedLineIds: 'tracks', selectedNodeIds: 'nodes', selectedSignalIds: 'signals',
+    selectedLineIds: 'tracks', selectedCurveIds: 'curves', selectedNodeIds: 'nodes', selectedSignalIds: 'signals',
     selectedInsulationJointIds: 'insulationJoints', selectedBufferStopIds: 'bufferStops', selectedSwitchIds: 'switches',
     selectedPlatformIds: 'platforms', selectedAnnotationIds: 'annotations',
   };

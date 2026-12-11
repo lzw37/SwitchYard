@@ -95,11 +95,11 @@ Log.Logger = new LoggerConfiguration()
     .MinimumLevel.Override("Microsoft", Serilog.Events.LogEventLevel.Warning)
     .MinimumLevel.Override("Microsoft.AspNetCore", Serilog.Events.LogEventLevel.Warning)
     .Enrich.FromLogContext()
-    .WriteTo.Console()
+    .WriteTo.Console(outputTemplate: "{Timestamp:HH:mm:ss} [{Level:u3}] " + CapacityAudit.LogMessageTemplate)
     .WriteTo.File(
         path: Path.Combine(logDirectory, "switchyard-.log"),
         rollingInterval: RollingInterval.Day,
-        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] " + CapacityAudit.LogMessageTemplate,
         retainedFileCountLimit: 30,
         fileSizeLimitBytes: 10485760,
         rollOnFileSizeLimit: true,
@@ -494,6 +494,7 @@ try
 
     // 启用认证和授权中间件
     app.UseAuthentication();
+    app.UseMiddleware<CapacityRequestAuditMiddleware>();
     app.UseAuthorization();
     logger.LogInformation("Authentication and Authorization enabled");
 

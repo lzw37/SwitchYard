@@ -149,6 +149,10 @@ function evaluate(source, require = () => { throw new Error('Unexpected import')
     return exports
 }
 const shared = '../../../SwitchYard.StationLayout/frontend/src/'
+const layoutRotation = evaluate(read(shared + 'layoutRotation.ts'), name => {
+    assert.equal(name, './arcBounds.js')
+    return arcBounds
+})
 const messages = evaluate(read(shared + 'messages.ts'))
 const layoutJson = evaluate(read(shared + 'layoutJson.ts'))
 const signalStyles = evaluate(read(shared + 'assets/stationLayoutSignalStyles.js')
@@ -160,6 +164,13 @@ const component = evaluate(compiled.content, name => {
     if (name === '../messages') return messages
     if (name === '../layoutJson') return layoutJson
     if (name === '../arcBounds') return arcBounds
+    if (name === '../layoutRotation') return layoutRotation
+    if (name === '../layoutClipboard') return evaluate(read(shared + 'layoutClipboard.ts'), dependency => {
+        if (dependency === './layoutRotation') return layoutRotation
+        if (dependency === './arcBounds.js') return arcBounds
+        if (dependency === './layoutJson') return layoutJson
+        throw new Error(`Unexpected clipboard import: ${dependency}`)
+    })
     if (name === '../assets/stationLayoutSignalStyles') return signalStyles
     if (name === '../assets/stationLayoutBufferStopStyles') return bufferStopStyles
     throw new Error(`Unexpected import: ${name}`)

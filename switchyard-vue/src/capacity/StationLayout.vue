@@ -7,6 +7,7 @@ import {
 import { ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useCapacityStore } from "@/stores/capacity";
+import { useAuthStore } from "@/stores/auth";
 import { useStationSchemeSelection } from "./useStationSchemeSelection";
 import {
     formatSwitchYardStationLayoutError,
@@ -22,6 +23,7 @@ const props = defineProps({
 });
 
 const capacityStore = useCapacityStore();
+const authStore = useAuthStore();
 const sharedLayout = ref<InstanceType<typeof SharedStationLayout> | null>(null);
 async function confirmLeave(): Promise<boolean> {
     return sharedLayout.value ? sharedLayout.value.confirmLeave() : true;
@@ -58,6 +60,7 @@ const translate: StationLayoutTranslate = (key, parameters) => (
         ref="sharedLayout"
         :active="props.active"
         :selected-instance-id="props.selectedInstanceId"
+        :clipboard-owner="authStore.username"
         :station-scheme-id="currentStationSchemeId"
         @update:station-scheme-id="updateStationScheme"
         :gateway="switchyardStationLayoutGateway"

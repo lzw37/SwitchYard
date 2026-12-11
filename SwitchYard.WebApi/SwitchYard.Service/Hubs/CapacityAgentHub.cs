@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
 using SwitchYard.Capacity;
 using SwitchYard.Service.Services;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Hubs;
 
@@ -48,6 +49,7 @@ public sealed class CapacityAgentHub : Hub
         }
 
         var username = Context.User?.FindFirstValue(ClaimTypes.Name) ?? string.Empty;
+        using var audit = CapacityAudit.Begin(username, null, "Capacity.RegisterAgent");
         var isAdministrator = string.Equals(username, "Admin", StringComparison.OrdinalIgnoreCase) ||
                               string.Equals(
                                   Context.User?.FindFirstValue(ClaimTypes.Role),
@@ -65,10 +67,9 @@ public sealed class CapacityAgentHub : Hub
             isAdministrator,
             registration.AccessPolicy ?? new CapacityAgentAccessPolicy());
         _logger.LogInformation(
-            "CapacityAgent {AgentId} ({AgentName}) registered by {Username} ({Role}) with {ModelCount} model(s), {ActiveJobCount}/{MaxConcurrentJobs} active jobs. Requested allow-all: {AllowAllUsers}; whitelist entries: {AllowedUserCount}.",
+            "CapacityAgent {AgentId} ({AgentName}) registered with role {Role}, {ModelCount} model(s), and {ActiveJobCount}/{MaxConcurrentJobs} active jobs. Requested allow-all: {AllowAllUsers}; whitelist entries: {AllowedUserCount}.",
             normalizedAgentId,
             normalizedName,
-            username,
             isAdministrator ? "Admin" : "User",
             normalizedModels.Count,
             registration.ActiveJobIds?.Count ?? 0,
@@ -108,6 +109,7 @@ public sealed class CapacityAgentHub : Hub
 
     public override Task OnDisconnectedAsync(Exception? exception)
     {
+        using var audit = CapacityAudit.Begin(Context.User?.Identity?.Name, null, "Capacity.DisconnectAgent");
         var agentId = _agents.GetAgentId(Context.ConnectionId);
         if (exception is not null)
         {

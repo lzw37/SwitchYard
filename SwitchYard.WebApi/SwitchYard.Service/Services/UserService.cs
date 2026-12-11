@@ -50,7 +50,7 @@ namespace SwitchYard.Service.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error validating user login: {Username}", username);
+                _logger.LogError(ex, "Error validating user login: {AttemptedUsername}", username);
                 return null;
             }
         }
@@ -87,7 +87,7 @@ namespace SwitchYard.Service.Services
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting user by username: {Username}", username);
+                _logger.LogError(ex, "Error getting user by username: {LookupUsername}", username);
                 return null;
             }
         }

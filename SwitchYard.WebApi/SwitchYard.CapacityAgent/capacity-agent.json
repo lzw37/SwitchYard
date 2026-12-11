@@ -11,8 +11,8 @@
       "gapTolerance": 0.01
     },
     "station-capacity-train-by-train-v1": {
-      "solverBackend": "SCIP",
-      "gapTolerance": 0.01
+      "solverBackend": "CP-SAT",
+      "gapTolerance": 0.001
     }
   },
   "maxConcurrentJobs": 2,

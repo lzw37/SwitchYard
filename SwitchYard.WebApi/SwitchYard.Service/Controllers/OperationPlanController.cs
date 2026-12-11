@@ -10,6 +10,7 @@ using Dapper;
 namespace SwitchYard.Service.Controllers
 {
     [ApiController]
+    [CapacityAudited]
     [Route("[controller]/[action]")]
     [Authorize]
     public partial class OperationPlanController : ControllerBase

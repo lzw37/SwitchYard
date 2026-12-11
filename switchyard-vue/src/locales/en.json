@@ -2136,6 +2136,9 @@
             "saveFailed": "Failed to save station chart settings. Your changes were kept; please retry.",
             "retry": "Retry",
             "emptySelection": "This chart has no selected tracks or nodes. Edit the chart to add them.",
+            "searchRows": "Search by node or track name",
+            "usedNodesOnly": "Only nodes used by current operations",
+            "noMatchingRows": "No matching nodes or tracks",
             "chartLimit": "You can add up to 100 station operation plan charts."
         },
         "analysisRouteFilters": {
@@ -2577,7 +2580,7 @@
                 "selectFirst": "Select or create a cell first",
                 "linkNotFound": "This link was not found in the current layout",
                 "noLinks": "The current layout has no links for generating cells",
-                "overwriteConfirm": "Auto-generation will replace the current cell list. Continue?",
+                "overwriteConfirm": "Keep {retained} cells, remove {removed} old cells, and create {created} cells based on the current link groups?",
                 "generateTitle": "Generate cells",
                 "saved": "Cell saved",
                 "saveFailed": "Failed to save cell: ",
@@ -2588,7 +2591,7 @@
                 "deleteConfirm": "Delete cell {name}?",
                 "linkExists": "Link {id} is already in this cell",
                 "linkAdded": "Link {id} added",
-                "generated": "{count} cells generated"
+                "generated": "Cells updated. Kept {retained}, created {created}, removed {removed}."
             },
             "routes": {
                 "title": "Route search test",
@@ -3120,6 +3123,7 @@
                 "pickStart": "Pick Start Node",
                 "pickEnd": "Pick End Node",
                 "generate": "Auto-generate",
+                "swapEndpoints": "Swap Start and End",
                 "clear": "Clear"
             },
             "placeholders": {

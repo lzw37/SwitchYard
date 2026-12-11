@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using MySqlConnector;
 using System.Data.Common;
 using Microsoft.Extensions.Configuration;
+using Serilog;
 
 namespace SwitchYard.Service
 {
@@ -238,7 +239,7 @@ namespace SwitchYard.Service
             }
             catch (Exception ex)
             {
-                Console.WriteLine(ex);
+                Log.Warning(ex, "Failed to close a database connection.");
             }
 
             try
@@ -247,7 +248,7 @@ namespace SwitchYard.Service
             }
             catch (Exception ex)
             {
-                Console.WriteLine(ex);
+                Log.Warning(ex, "Failed to dispose of a database connection.");
             }
         }
 

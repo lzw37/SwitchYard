@@ -477,6 +477,66 @@ test('plan charts share station geometry and preserve explicit page order across
     assert.deepEqual(tables(), [[], ['T1', 'T2'], []])
 })
 
+test('station plan chart filters find tracks and nodes and keep hidden selections when saving', async t => {
+    const nodes = [
+        { id: 'a', name: 'North Switch', x: 20, y: 10 },
+        { id: 'b', name: 'South Switch', x: 40, y: 10 },
+        { id: 'c', name: 'North Spare', x: 65, y: 10 },
+        { id: 'd', name: 'East Exit', x: 75, y: 20 },
+    ]
+    const tracks = [{ id: 'main', name: 'Main Platform', fromNodeID: 'a', toNodeID: 'b' }]
+    const f = componentFixture('./OperationPlan.vue', { chartResources: { nodes, tracks, cells: [] } })
+    t.after(f.stop); await settle()
+    f.intercept((_method, url, config) => {
+        if (url.endsWith('/GetStationPlanCharts')) return Promise.resolve({ data: { isConfigured: false, charts: [] } })
+        if (url.endsWith('/SaveStationPlanCharts')) return Promise.resolve({ data: { isConfigured: true, charts: config.charts } })
+        if (url.endsWith('/GetTrainOperationPlan')) return Promise.resolve({ data: { trains: f.backend.trains,
+            movements: [{ trainID: 'train', movementID: 'm', startNodeID: 'a', endNodeID: 'd',
+                earliestStartTime: '00:01', latestEndTime: '00:02' }],
+        } })
+    })
+    const state = f.state
+    state.activeOperationPlanTab.value = 'stationPlanView'; await settle()
+    await state.loadTrainOperationPlan(); await settle()
+    state.openStationPlanSettings(true)
+    assert.equal(state.stationPlanSettingsVisible.value, true)
+
+    const search = renderControl('./OperationPlan.vue', f, node => node.tag === 'el-input' && node.loc.source.includes('v-model="stationPlanAxisSearch"'))
+    const usedOnly = renderControl('./OperationPlan.vue', f, node => node.tag === 'ActionButton' && node.loc.source.includes('operationPlan.stationPlanCharts.usedNodesOnly'))
+    const query = value => search().props['onUpdate:modelValue'](value)
+    const visible = () => state.stationPlanVisibleAxisDraft.value.map(row => row.sourceID)
+    assert.deepEqual(visible(), ['main', 'c', 'd'])
+    query('  PLATFORM  ')
+    assert.deepEqual(visible(), ['main'])
+    query(' north ')
+    assert.deepEqual(visible(), ['main', 'c'])
+    query('spare')
+    state.selectStationPlanRows(true)
+    usedOnly().props.onClick()
+    assert.deepEqual(visible(), [])
+    assert.equal(usedOnly().props.active, true)
+    usedOnly().props.onClick()
+    assert.deepEqual(visible(), ['c'])
+    usedOnly().props.onClick()
+    query('north')
+    assert.deepEqual(visible(), ['main'])
+    query('')
+    assert.deepEqual(visible(), ['main', 'd'])
+    state.selectStationPlanRows(true)
+    state.selectStationPlanRows(false)
+    assert.deepEqual([...state.stationPlanNodeDraft.value], ['c'])
+    state.selectStationPlanRows(true)
+    state.moveStationPlanAxisRow(0, 1)
+    assert.deepEqual(visible(), ['d', 'main'])
+    query('platform')
+    await state.saveStationPlanSettings()
+    const saved = f.requests.find(request => request.url.endsWith('/SaveStationPlanCharts'))
+    assert.deepEqual(saved.config.charts.at(-1).endpointNodeIDs, ['d', 'c', 'a', 'b'])
+
+    state.openStationPlanSettings(true)
+    assert.deepEqual(visible(), ['main', 'c', 'd'])
+})
+
 test('simulation derives the shared default tables without saving over the plan', async t => {
     const layout = {
         nodes: [{ id: 'w', x: -60, y: 10 }, { id: 'a', x: -10, y: 20 },

@@ -6,3 +6,5 @@ export * from "./assets/stationLayoutBufferStopStyles";
 export * from "./assets/stationLayoutSignalStyles";
 export type * from "./gateway";
 export * from "./layoutJson";
+export { rotatedPlatformCorners } from "./layoutRotation";
+export { sampleLayoutArc } from "./arcBounds.js";

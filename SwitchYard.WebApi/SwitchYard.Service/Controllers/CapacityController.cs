@@ -8,6 +8,7 @@ using SwitchYard.Service.Utils;
 namespace SwitchYard.Service.Controllers
 {
     [ApiController]
+    [CapacityAudited]
     [Route("[controller]/[action]")]
     [Authorize]
     public class CapacityController : ControllerBase
@@ -213,6 +214,8 @@ namespace SwitchYard.Service.Controllers
 
                 var members = ReadProjectMemberDetails(db, instanceID);
                 db.Commit();
+                _logger.LogInformation("Project member operation {MemberChange} completed for {MemberUsername}.",
+                    add ? "add" : "remove", CapacityAudit.NormalizeIdentifier(memberUsername, CapacityAudit.AnonymousUser));
                 return Ok(members);
             }
             catch (Exception ex)
@@ -274,6 +277,7 @@ namespace SwitchYard.Service.Controllers
                     IsActive = project.IsActive, CanManage = canManage, CanDelete = canManage
                 };
                 db.Commit();
+                _logger.LogInformation("Set project owner to {OwnerUsername}.", owner);
                 return Ok(response);
             }
             catch (Exception ex)
@@ -325,6 +329,7 @@ namespace SwitchYard.Service.Controllers
                     if (db.ExecuteNonQuery("INSERT INTO capacityprojectmember(InstanceID,Username) VALUES(@instanceID,@member)", new { instanceID, member }) != 1)
                         throw new InvalidOperationException("Failed to save a project shared user.");
                 db.Commit();
+                _logger.LogInformation("Replaced project members with {MemberCount} shared accounts.", canonicalUsers.Count);
                 return Ok(canonicalUsers);
             }
             catch (Exception ex)
@@ -371,6 +376,7 @@ namespace SwitchYard.Service.Controllers
                     CreatedDate = DateTime.Now,
                     IsActive = NormalizeIsActive(request.IsActive)
                 };
+                CapacityAudit.SetProjectId(HttpContext, instance.ID);
 
                 var result = dbConnector.ExecuteNonQuery(
                     "INSERT INTO capacityinstance (ID, Name, Owner, CreatedDate, IsActive) VALUES (@ID, @Name, @Owner, @CreatedDate, @IsActive)",
@@ -451,6 +457,7 @@ namespace SwitchYard.Service.Controllers
 
                 var jobs = new CapacityInstanceCopyService(dbConnector, _snowflakeIdGenerator)
                     .Copy(sourceInstanceID, copiedInstance, sourceInstance.Owner, db => RequireProjectAccess(db, sourceInstanceID));
+                CapacityAudit.SetProjectId(HttpContext, copiedInstance.ID);
                 _solveJobs?.RegisterCopiedJobs(jobs);
                 _logger.LogInformation("Copied complete CapacityInstance from {SourceInstanceID} to {TargetInstanceID}.", sourceInstanceID, copiedInstance.ID);
                 return Ok(copiedInstance);
@@ -534,6 +541,7 @@ namespace SwitchYard.Service.Controllers
                     CreatedDate = DateTime.Now,
                     IsActive = NormalizeIsActive(archive.Project.IsActive)
                 };
+                CapacityAudit.SetProjectId(HttpContext, project.ID);
                 var jobs = new CapacityProjectArchiveService(db, _snowflakeIdGenerator).Import(archive, project);
                 _solveJobs?.RegisterCopiedJobs(jobs);
                 _logger.LogInformation("Imported Capacity project {InstanceID} for {Username}.", project.ID, username);

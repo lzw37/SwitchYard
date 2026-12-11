@@ -4,6 +4,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using SwitchYard.Service.Models;
+using SwitchYard.Service.Utils;
 
 namespace SwitchYard.Service.Services;
 
@@ -74,14 +75,15 @@ internal sealed class ProcessAgentProgressStream(HttpResponse response, Cancella
             else
             {
                 var status = (result as ObjectResult)?.StatusCode ?? (result as StatusCodeResult)?.StatusCode ?? 500;
+                SetAuditStatus(status);
                 var details = JsonSerializer.SerializeToElement((result as ObjectResult)?.Value, Json);
                 var message = details.ValueKind == JsonValueKind.Object && details.TryGetProperty("message", out var value)
                     ? value.GetString() : null;
                 await stream.WriteAsync(new { type = "error", status, message = message ?? "编排请求未完成，请重试。" }, Json);
             }
         }
-        catch (OperationCanceledException) when (work.IsCancellationRequested) { }
-        catch (IOException) { work.Cancel(); }
+        catch (OperationCanceledException) when (work.IsCancellationRequested) { SetAuditStatus(499); }
+        catch (IOException) { work.Cancel(); SetAuditStatus(499); }
         finally
         {
             stopHeartbeat.Cancel();
@@ -89,6 +91,12 @@ internal sealed class ProcessAgentProgressStream(HttpResponse response, Cancella
             stream.writeLock.Dispose();
         }
         return new EmptyResult();
+
+        void SetAuditStatus(int status)
+        {
+            if (http.Features.Get<CapacityAudit.Scope>() is { } audit)
+                audit.StreamStatusCode = status;
+        }
     }
 
     private async Task KeepAliveAsync(CancellationToken stop, CancellationTokenSource work)

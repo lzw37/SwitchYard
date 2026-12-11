@@ -13,6 +13,7 @@ using SwitchYard.Service.StationLayout;
 namespace SwitchYard.Service.Controllers
 {
     [ApiController]
+    [CapacityAudited]
     [Route("[controller]/[action]")]
     [Authorize]
     public partial class StationLayoutController : ControllerBase

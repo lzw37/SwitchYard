@@ -10,16 +10,18 @@ import {
 import { DEFAULT_SIGNAL_TYPE, normalizeSignalType, signalTypeMenuOptions, signalTypeOptions } from "./assets/stationLayoutSignalStyles";
 import StationLayoutEditor from "./components/StationLayoutEditor.vue";
 import StationLayoutEditToolbar from "./components/StationLayoutEditToolbar.vue";
+import OsmHelperDialog from "./components/OsmHelperDialog.vue";
 import CellPanelResizer from "./components/CellPanelResizer.vue";
 import { createStationLayoutTranslator } from "./messages";
+import { useProjectClipboard } from "./projectClipboard";
 import { isStationLayoutArchive, parseStationLayoutJson, serializeStationLayoutJson, validateStationLayoutJson, remapStationLayoutIds } from "./layoutJson";
 import {
     Download, Upload, Aim, ZoomIn, Search, Connection, Scissor,
-    Share, SetUp,
+    Share, SetUp, MapLocation,
     Pointer, EditPen,
     Minus, Location, Bell, Switch, Filter, Guide, Stopwatch, Platform,
-    Grid, Magnet,
-    RefreshLeft, RefreshRight,
+    Grid, Magnet, Compass,
+    RefreshLeft, RefreshRight, CopyDocument, DocumentAdd,
     CircleClose, Delete, ArrowDown
 } from '@element-plus/icons-vue';
 
@@ -46,6 +48,7 @@ const props = defineProps({
         type: String,
         default: "",
     },
+    clipboardOwner: { type: String, default: "" },
     stationSchemeId: {
         type: String,
         default: undefined,
@@ -127,6 +130,7 @@ const stationLayoutPageRef = ref(null);
 const stationLayoutEditorFrameRef = ref(null);
 const signalDropdownRef = ref(null);
 const extractDwgDialogVisible = ref(false);
+const osmHelperVisible = ref(false);
 const dwgFileInputRef = ref(null);
 const importJsonFileInputRef = ref(null);
 const selectedDwgFile = ref(null);
@@ -170,6 +174,11 @@ let coordinateFocusVersion = 0;
 let pendingNodeCoordinateFocus = null;
 const actualCoordinatePreview = ref(false);
 const layoutReadonly = computed(() => props.readonly || actualCoordinatePreview.value);
+const canImportOsm = computed(() => props.active && !layoutReadonly.value && !!currentStationSchemeId.value
+    && !!stationLayoutEditorRef.value && !loadingData.value && !savingData.value && !importingData.value);
+watch([() => props.selectedInstanceId, currentStationSchemeId, canImportOsm], () => {
+    osmHelperVisible.value = false;
+}, { flush: 'sync' });
 const showCrossPoints = computed({
     get: () => !actualCoordinatePreview.value && Boolean(stationLayoutEditorRef.value?.crossPointsVisible),
     set(visible) {
@@ -263,10 +272,90 @@ const cellPanelVisible = ref(false);
 const cellPanelRef = ref(null);
 const cellPanelWidth = ref(null);
 const cells = ref([]);
+const cellLinksBeforeTopologyEdit = new Map();
 const selectedCellId = ref("");
 const selectedCellLinkId = ref("");
 const cellLinkHighlightScope = ref("cell");
 const cellLinkPickMode = ref(false);
+const { entry: projectClipboard, write: writeProjectClipboard } = useProjectClipboard(
+    () => props.selectedInstanceId, () => props.clipboardOwner, () => props.gateway,
+);
+const drawingLoaded = ref(false);
+const clipboardVisible = ref(false);
+const drawingToolsReady = computed(() => drawingLoaded.value && props.active && props.selectedInstanceId
+    && currentStationSchemeId.value && !actualCoordinatePreview.value && !routeNodePickTarget.value && !cellLinkPickMode.value
+    && !loadingData.value && !importingData.value && !savingData.value && !extractingDwg.value);
+const canCopyElements = computed(() => !!(drawingToolsReady.value && stationLayoutEditorRef.value?.canCopySelection));
+const canPasteElements = computed(() => !!(drawingToolsReady.value && !layoutReadonly.value && projectClipboard.value));
+
+const canStartFineRotation = computed(() => !!(drawingToolsReady.value && !layoutReadonly.value
+    && stationLayoutEditorRef.value?.canFineRotate));
+const fineRotationAngle = ref(0);
+const fineScalePercent = ref({ x: 100, y: 100 });
+const fineRotationVisible = computed({
+    get: () => !!stationLayoutEditorRef.value?.fineRotationActive,
+    set(visible) {
+        if (!visible) {
+            cancelFineRotation();
+        } else if (canStartFineRotation.value && !fineRotationVisible.value) {
+            fineRotationAngle.value = 0;
+            fineScalePercent.value = { x: 100, y: 100 };
+            stationLayoutEditorRef.value.beginFineRotation();
+        }
+    },
+});
+
+function cancelFineRotation() {
+    if (fineRotationVisible.value) stationLayoutEditorRef.value.cancelFineRotation();
+}
+
+function previewFineRotation(degrees) {
+    if (!fineRotationVisible.value || !Number.isFinite(degrees)) return;
+    fineRotationAngle.value = degrees;
+    previewFineTransform();
+}
+
+function previewFineScale(axis, percent) {
+    if (!fineRotationVisible.value || !Number.isFinite(percent)) return;
+    fineScalePercent.value[axis] = percent;
+    previewFineTransform();
+}
+
+function previewFineTransform() {
+    const { x, y } = fineScalePercent.value;
+    stationLayoutEditorRef.value.previewFineRotation(fineRotationAngle.value, x / 100, y / 100);
+}
+
+function formatFineScalePercent(percent) {
+    return `${percent.toFixed(2)}%`;
+}
+
+function formatFineRotationAngle(degrees) {
+    return `${degrees > 0 ? "+" : ""}${degrees.toFixed(2)}°`;
+}
+
+watch([() => props.selectedInstanceId, currentStationSchemeId, () => props.gateway], () => {
+    drawingLoaded.value = false;
+    clipboardVisible.value = false;
+}, { flush: "sync" });
+watch([drawingToolsReady, () => props.clipboardOwner, layoutReadonly, activeEditMode], () => {
+    clipboardVisible.value = false;
+    stationLayoutEditorRef.value?.cancelPaste?.();
+    cancelFineRotation();
+}, { flush: "sync" });
+
+function copySelectedElements() {
+    if (!canCopyElements.value) return;
+    const payload = stationLayoutEditorRef.value.copySelectedElements();
+    if (payload && writeProjectClipboard(payload)) ElMessage.success(t('stationLayout.clipboard.copied'));
+}
+
+function pasteFromProjectClipboard() {
+    if (!canPasteElements.value) return;
+    clipboardVisible.value = false;
+    if (!isSelectMode.value) setSelectMode();
+    stationLayoutEditorRef.value.beginPaste(projectClipboard.value);
+}
 const cellForm = ref(createEmptyCellForm());
 const topologyRepairPending = ref(false);
 const layoutSnapshot = ref({
@@ -491,6 +580,15 @@ const searchKindLabels = computed(() => ({
     annotation: t('stationLayout.draw.annotation'),
     cell: t('stationLayout.panels.trackCircuits'),
 }));
+const clipboardKinds = {
+    nodes: "node", tracks: "link", curves: "curve", signals: "signal", switches: "switch",
+    insulationJoints: "insulationJoint", bufferStops: "bufferStop", platforms: "platform", annotations: "annotation",
+};
+const clipboardCounts = computed(() => Object.entries(clipboardKinds)
+    .map(([collection, kind]) => ({
+        kind, label: searchKindLabels.value[kind], count: projectClipboard.value?.elements[collection].length ?? 0,
+    }))
+    .filter(row => row.count > 0));
 
 function clearObjectSearchResults() {
     objectSearchMatches.value = [];
@@ -589,7 +687,14 @@ function isPlainF4Event(event) {
 }
 
 function handleStationLayoutKeydown(event) {
-    if (!isPlainF4Event(event) || leaveDialogVisible.value || savingData.value) return;
+    if (fineRotationVisible.value) {
+        if (event.key === "Escape") {
+            event.preventDefault();
+            cancelFineRotation();
+        }
+        return;
+    }
+    if (!isPlainF4Event(event) || leaveDialogVisible.value || osmHelperVisible.value || savingData.value) return;
     if (!isStationLayoutVisible() || isEditableShortcutTarget(event.target)) return;
 
     event.preventDefault();
@@ -664,11 +769,7 @@ function handleCellLinksChange(updates) {
     const byID = new Map(updates.map((update) => [update.id, update.fields]));
     cells.value = cells.value.map((cell) => {
         const fields = byID.get(String(cell.id));
-        if (!fields) return cell;
-        const updated = { ...cell };
-        delete updated.linkIDList;
-        delete updated.LinkIDList;
-        return { ...updated, ...fields };
+        return fields ? updateCellLinksFromTopology(cell, fields) : cell;
     });
     const selected = cells.value.find((cell) => cell.id === selectedCellId.value);
     if (selected && byID.has(String(selected.id))) {
@@ -730,6 +831,27 @@ function parseLinkIdList(value) {
 
 function normalizeLinkIdListString(value) {
     return [...new Set(parseLinkIdList(value))].join(",");
+}
+
+function cellLinkSetKey(linkIds) {
+    return JSON.stringify([...new Set(parseLinkIdList(linkIds))].sort());
+}
+
+function updateCellLinksFromTopology(cell, fields) {
+    const updated = { ...cell };
+    delete updated.linkIDList;
+    delete updated.LinkIDList;
+    Object.assign(updated, fields);
+    const previousKey = cellLinkSetKey(cell.linkIDList ?? cell.LinkIDList);
+    const nextKey = cellLinkSetKey(updated.linkIDList ?? updated.LinkIDList);
+    // The canvas keeps its Link references valid before auto-generation compares compositions.
+    const originalKey = cellLinksBeforeTopologyEdit.get(cell.id);
+    if (originalKey === nextKey) {
+        cellLinksBeforeTopologyEdit.delete(cell.id);
+    } else if (originalKey === undefined && previousKey !== nextKey) {
+        cellLinksBeforeTopologyEdit.set(cell.id, previousKey);
+    }
+    return updated;
 }
 
 function compareNaturalId(a, b) {
@@ -802,6 +924,7 @@ function normalizeCells(cellList) {
 }
 
 function resetCells() {
+    cellLinksBeforeTopologyEdit.clear();
     cells.value = [];
     selectedCellId.value = "";
     selectedCellLinkId.value = "";
@@ -817,6 +940,7 @@ function setCellsFromLayout(jsonObj) {
 }
 
 function setLayoutCells(nextCells) {
+    cellLinksBeforeTopologyEdit.clear();
     cells.value = nextCells;
     const nextSelectedCell = cells.value.find((cell) => cell.id === selectedCellId.value) || cells.value[0] || null;
     if (nextSelectedCell) {
@@ -969,6 +1093,7 @@ async function deleteSelectedCell() {
         return;
     }
 
+    cellLinksBeforeTopologyEdit.delete(selectedCellId.value);
     cells.value = cells.value.filter((cell) => cell.id !== selectedCellId.value);
     const nextCell = cells.value[0] || null;
     if (nextCell) {
@@ -1189,16 +1314,15 @@ function pruneCellLinksToExistingTracks() {
     const existingLinkIds = new Set(currentLayoutLinks.value.map((link) => link.id).filter(Boolean));
     if (existingLinkIds.size === 0) return;
 
-    cells.value = cells.value.map((cell) => ({
-        ...cell,
-        linkIDList: parseLinkIdList(cell.linkIDList)
-            .filter((id) => existingLinkIds.has(id))
-            .join(","),
-    }));
-    if (selectedCellId.value) {
-        const selectedCell = cells.value.find((cell) => cell.id === selectedCellId.value);
-        if (selectedCell) selectCell(selectedCell);
+    const updates = [];
+    for (const cell of cells.value) {
+        const linkIds = parseLinkIdList(cell.linkIDList ?? cell.LinkIDList);
+        const remainingIds = linkIds.filter((id) => existingLinkIds.has(id));
+        if (remainingIds.length !== linkIds.length) {
+            updates.push({ id: String(cell.id), fields: { linkIDList: remainingIds.join(",") } });
+        }
     }
+    if (updates.length > 0) handleCellLinksChange(updates);
 }
 
 function updateCellLinkReferences(previousId, nextId) {
@@ -1292,17 +1416,35 @@ function buildCellComponentsFromCurrentLayout() {
 }
 
 async function autoGenerateCells() {
-    if (!ensureWritable()) return;
+    if (!ensureWritable() || loadingData.value || savingData.value || importingData.value) return;
     const components = buildCellComponentsFromCurrentLayout();
     if (components.length === 0) {
         ElMessage.warning(t('stationLayout.editor.cells.noLinks'));
         return;
     }
 
-    if (cells.value.length > 0) {
+    const existingCells = cells.value;
+    const selectedId = selectedCellId.value;
+    const remainingComponents = new Map(components.map((linkIds) => [cellLinkSetKey(linkIds), linkIds]));
+    const retainedIndexes = [];
+    for (const [index, cell] of existingCells.entries()) {
+        const linkIds = cell.id === selectedId ? cellForm.value.linkIDList : (cell.linkIDList ?? cell.LinkIDList);
+        const key = cellLinkSetKey(linkIds);
+        const previousKey = cellLinksBeforeTopologyEdit.get(cell.id) ?? key;
+        if (previousKey === key && remainingComponents.delete(key)) retainedIndexes.push(index);
+    }
+    const counts = {
+        retained: retainedIndexes.length,
+        created: remainingComponents.size,
+        removed: existingCells.length - retainedIndexes.length,
+    };
+    if (counts.removed > 0) {
+        const loadVersion = layoutLoadVersion;
+        const draftBeforeConfirmation = layoutDraftFingerprint();
+        const cellFormBeforeConfirmation = JSON.stringify(cellForm.value);
         try {
             await ElMessageBox.confirm(
-                t('stationLayout.editor.cells.overwriteConfirm'),
+                t('stationLayout.editor.cells.overwriteConfirm', counts),
                 t('stationLayout.editor.cells.generateTitle'),
                 {
                     confirmButtonText: t('stationLayout.editor.common.generate'),
@@ -1313,24 +1455,35 @@ async function autoGenerateCells() {
         } catch (err) {
             return;
         }
+        if (loadVersion !== layoutLoadVersion || existingCells !== cells.value || layoutReadonly.value
+            || loadingData.value || savingData.value || importingData.value
+            || selectedCellId.value !== selectedId || cellFormBeforeConfirmation !== JSON.stringify(cellForm.value)
+            || draftBeforeConfirmation !== layoutDraftFingerprint()) return;
     }
 
-    const generatedIds = new Set();
-    cells.value = components.map((linkIds, index) => {
-        const id = generateTemporaryCellId(generatedIds);
-        generatedIds.add(id);
-        return {
-            instanceID: props.selectedInstanceId || "",
-            stationSchemeID: currentStationSchemeId.value || "",
-            id,
-            isNew: true,
-            name: `Cell ${index + 1}`,
-            linkIDList: linkIds.join(","),
-        };
-    });
-    selectCell(cells.value[0]);
+    if (!applyCellFormToSelected({ showWarning: true })) return;
+    if (counts.created > 0 || counts.removed > 0) {
+        const retainedCells = retainedIndexes.map((index) => existingCells[index]);
+        const generatedIds = new Set();
+        const retainedNames = new Set(retainedCells.map((cell) => cell.name));
+        let number = 1;
+        const newCells = [...remainingComponents.values()].map((linkIds) => {
+            const id = generateTemporaryCellId(generatedIds);
+            generatedIds.add(id);
+            while (retainedNames.has(`Cell ${number}`)) number++;
+            return {
+                instanceID: props.selectedInstanceId || "",
+                stationSchemeID: currentStationSchemeId.value || "",
+                id,
+                isNew: true,
+                name: `Cell ${number++}`,
+                linkIDList: linkIds.join(","),
+            };
+        });
+        setLayoutCells([...retainedCells, ...newCells]);
+    }
     cellPanelVisible.value = true;
-    ElMessage.success(t('stationLayout.editor.cells.generated', { count: cells.value.length }));
+    ElMessage.success(t('stationLayout.editor.cells.generated', counts));
 }
 
 async function saveCellForm() {
@@ -1604,10 +1757,12 @@ async function deleteSelection() {
 function revoke() {
     if (!ensureWritable({ allowPreview: true })) return;
     stationLayoutEditorRef.value?.revoke();
+    refreshLayoutSnapshot();
 }
 function redo() {
     if (!ensureWritable({ allowPreview: true })) return;
     stationLayoutEditorRef.value?.redo();
+    refreshLayoutSnapshot();
 }
 const mouseSnap = ref(true);
 const objectSnap = ref(true);
@@ -2096,6 +2251,7 @@ async function decideLayoutLeave() {
 }
 
 function confirmLeave() {
+    cancelFineRotation();
     if (!pendingLeave) {
         commitFocusedLayoutInput();
         pendingLeave = decideLayoutLeave().finally(() => { pendingLeave = null; });
@@ -2103,6 +2259,7 @@ function confirmLeave() {
     return pendingLeave;
 }
 function rememberPersistedLayout(revisionValue, unchanged = true, acknowledgedJson = null) {
+    drawingLoaded.value = true;
     const revision = Number(revisionValue);
     persistedLayout = {
         instanceId: props.selectedInstanceId, stationSchemeId: currentStationSchemeId.value,
@@ -2166,6 +2323,7 @@ function confirmZeroLengthTrackCleanup(count) {
 }
 
 function saveData(options = {}) {
+    cancelFineRotation();
     const silent = options?.silent === true;
     if (loadingData.value || savingData.value || importingData.value) return Promise.resolve(false);
     if (!ensureWritable({ silent, allowPreview: true })) {
@@ -2413,6 +2571,7 @@ async function selectStationScheme(stationSchemeId) {
 }
 
 function exportJson() {
+    cancelFineRotation();
     if (loadingData.value || savingData.value || importingData.value) {
         throw new Error(t('stationLayout.editor.json.busy'));
     }
@@ -2897,6 +3056,7 @@ async function importJson(text) {
         await nextTick();
         if (!isCurrent() || props.readonly) throw new Error(t('stationLayout.editor.json.scopeChanged'));
         editor.loadDataFromJson(jsonObj, { preserveDocument, resetHistory: true });
+        drawingLoaded.value = true;
         setLayoutSnapshotFromJson(jsonObj);
         setCellsFromLayout(jsonObj);
         routeNodePickTarget.value = "";
@@ -3144,6 +3304,24 @@ function autoGenerateCurve() {
     ElMessage.success(t('stationLayout.editor.topology.curvesGenerated', { count }));
 }
 
+async function importOsmTracks(graph) {
+    if (!osmHelperVisible.value || !canImportOsm.value) return;
+    const editor = stationLayoutEditorRef.value;
+    const count = editor.appendOsmTracks(graph);
+    if (!count) {
+        ElMessage.error(t('stationLayout.osm.importFailed'));
+        return;
+    }
+    osmHelperVisible.value = false;
+    clearRouteSearchResult();
+    refreshLayoutSnapshot();
+    await nextTick();
+    if (editor === stationLayoutEditorRef.value && canImportOsm.value) {
+        fitFullLayout();
+        ElMessage.success(t('stationLayout.osm.imported', { count }));
+    }
+}
+
 function openExtractDwgDialog() {
     if (!ensureWritable()) return;
     selectedDwgFile.value = null;
@@ -3204,6 +3382,7 @@ function extractDwgFile() {
             ensureCurrentStationSchemeOption();
             await nextTick();
             stationLayoutEditorRef.value?.loadDataFromJson(layout);
+            drawingLoaded.value = true;
             setLayoutSnapshotFromJson(layout);
             setCellsFromLayout(layout);
             ElMessage.success(t('stationLayout.editor.dwg.completed', { count: result?.segmentCount || 0 }));
@@ -3226,6 +3405,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+    cancelFineRotation();
     chooseLayoutLeave('cancel');
     layoutLoadVersion += 1;
     schemeListLoadVersion++;
@@ -3336,7 +3516,7 @@ defineExpose({ exportJson, importJson, confirmLeave });
             <template #primary>
                 <el-radio-group v-model="activeEditMode" class="mode-toggle" size="small" :disabled="layoutReadonly"
                     @change="handleEditModeChange">
-                    <el-radio-button :value="0">
+                    <el-radio-button :value="0" :title="t('stationLayout.mode.moveNodesHint')">
                         <el-icon><Pointer /></el-icon>
                         <span>{{ t('stationLayout.mode.select') }}</span>
                     </el-radio-button>
@@ -3368,6 +3548,9 @@ defineExpose({ exportJson, importJson, confirmLeave });
                     :aria-pressed="!!stationLayoutEditorRef?.freeZoomActive"
                     :title="t('stationLayout.tools.freeZoomHint')" @click="toggleLayoutFreeZoom">
                     {{ t('stationLayout.tools.freeZoom') }}
+                </el-button>
+                <el-button size="small" :icon="MapLocation" :disabled="!canImportOsm" @click="osmHelperVisible = true">
+                    {{ t('stationLayout.osm.title') }}
                 </el-button>
                 <el-dropdown v-if="editToolbarDensity === 'compact'" trigger="click" @command="handleFileToolbarCommand">
                     <el-button size="small" :icon="Download">
@@ -3451,6 +3634,35 @@ defineExpose({ exportJson, importJson, confirmLeave });
                 <div class="station-toolbar-group">
                     <span class="station-toolbar-group__label">{{ t('stationLayout.group.selection') }}</span>
                     <el-button-group>
+                        <el-button size="small" :icon="CopyDocument" :disabled="!canCopyElements"
+                            :title="t('stationLayout.clipboard.copyHint')" @click="copySelectedElements">
+                            {{ t('stationLayout.clipboard.copy') }}
+                        </el-button>
+                        <el-button size="small" :icon="DocumentAdd" :disabled="!canPasteElements"
+                            :type="stationLayoutEditorRef?.pasteActive ? 'primary' : 'default'"
+                            :aria-pressed="!!stationLayoutEditorRef?.pasteActive" :title="t('stationLayout.clipboard.pasteHint')"
+                            @click="stationLayoutEditorRef?.pasteActive ? stationLayoutEditorRef.cancelPaste() : pasteFromProjectClipboard()">
+                            {{ t('stationLayout.clipboard.paste') }}
+                        </el-button>
+                        <el-popover v-model:visible="clipboardVisible" trigger="click" placement="bottom-start"
+                            :width="216" :title="t('stationLayout.clipboard.title')">
+                            <template #reference>
+                                <el-button size="small" :icon="ArrowDown" :disabled="!props.selectedInstanceId"
+                                    :title="t('stationLayout.clipboard.title')" :aria-label="t('stationLayout.clipboard.title')"
+                                    :aria-expanded="clipboardVisible" />
+                            </template>
+                            <template v-if="clipboardCounts.length">
+                                <dl class="clipboard-counts">
+                                    <div v-for="row in clipboardCounts" :key="row.kind">
+                                        <dt>{{ row.label }}</dt><dd>{{ row.count }}</dd>
+                                    </div>
+                                </dl>
+                                <el-button type="primary" size="small" :disabled="!canPasteElements" @click="pasteFromProjectClipboard">
+                                    {{ t('stationLayout.clipboard.place') }}
+                                </el-button>
+                            </template>
+                            <span v-else>{{ t('stationLayout.clipboard.empty') }}</span>
+                        </el-popover>
                         <el-button size="small" :icon="CircleClose" @click="clearSelection">
                             {{ t('stationLayout.menu.clearSelection') }}
                         </el-button>
@@ -3462,6 +3674,44 @@ defineExpose({ exportJson, importJson, confirmLeave });
                 </div>
                 <div class="station-toolbar-group">
                     <span class="station-toolbar-group__label">{{ t('stationLayout.group.display') }}</span>
+                    <el-popover v-model:visible="fineRotationVisible" trigger="click" placement="bottom-start"
+                        width="min(380px, calc(100vw - 24px))" :disabled="!canStartFineRotation" :hide-after="0">
+                        <template #reference>
+                            <el-button size="small" :icon="Compass" :disabled="!canStartFineRotation"
+                                :type="fineRotationVisible ? 'primary' : 'default'" :aria-expanded="fineRotationVisible">
+                                {{ t('stationLayout.fineRotation.title') }}
+                            </el-button>
+                        </template>
+                        <div class="fine-rotation-panel">
+                            <p class="fine-rotation-hint">{{ t('stationLayout.fineRotation.hint') }}</p>
+                            <div class="fine-rotation-control">
+                                <div class="fine-rotation-heading">
+                                    <span>{{ t('stationLayout.fineRotation.angle') }}</span>
+                                    <output>{{ formatFineRotationAngle(fineRotationAngle) }}</output>
+                                </div>
+                                <el-slider :model-value="fineRotationAngle" :min="-3" :max="3" :step="0.01"
+                                    :aria-label="t('stationLayout.fineRotation.angle')" :format-tooltip="formatFineRotationAngle"
+                                    @update:model-value="previewFineRotation" />
+                                <div class="fine-rotation-range" aria-hidden="true"><span>−3°</span><span>0°</span><span>+3°</span></div>
+                            </div>
+                            <div v-for="axis in ['x', 'y']" :key="axis" class="fine-rotation-control">
+                                <div class="fine-rotation-heading">
+                                    <span>{{ t(`stationLayout.fineRotation.scale.${axis}`) }}</span>
+                                    <output>{{ formatFineScalePercent(fineScalePercent[axis]) }}</output>
+                                </div>
+                                <el-slider :model-value="fineScalePercent[axis]" :min="95" :max="150" :step="0.01"
+                                    :aria-label="t(`stationLayout.fineRotation.scale.${axis}`)" :format-tooltip="formatFineScalePercent"
+                                    @update:model-value="previewFineScale(axis, $event)" />
+                                <div class="fine-rotation-range" aria-hidden="true"><span>95%</span><span>150%</span></div>
+                            </div>
+                            <div class="fine-rotation-actions">
+                                <el-button size="small" @click="cancelFineRotation">{{ t('stationLayout.editor.common.cancel') }}</el-button>
+                                <el-button size="small" type="primary" @click="stationLayoutEditorRef?.commitFineRotation()">
+                                    {{ t('stationLayout.fineRotation.apply') }}
+                                </el-button>
+                            </div>
+                        </div>
+                    </el-popover>
                     <el-button size="small" :icon="Aim" :type="actualCoordinatePreview ? 'primary' : 'default'"
                         :aria-pressed="actualCoordinatePreview" :disabled="!currentStationSchemeId"
                         @click="toggleActualCoordinatePreview">
@@ -3590,6 +3840,7 @@ defineExpose({ exportJson, importJson, confirmLeave });
                 </div>
             </template>
         </StationLayoutEditToolbar>
+        <OsmHelperDialog v-model="osmHelperVisible" :translate="t" @import="importOsmTracks" />
         <input ref="importJsonFileInputRef" type="file" accept=".json,application/json" class="hidden-file-input"
             :disabled="layoutReadonly"
             @change="handleImportJsonFileChange" />
@@ -3928,6 +4179,8 @@ defineExpose({ exportJson, importJson, confirmLeave });
                         @cell-rename="handleCellRename"
                         @topology-rebuilt="handleTopologyRebuilt"
                         @cell-links-change="handleCellLinksChange"
+                        @copy-selection-request="copySelectedElements"
+                        @paste-selection-request="pasteFromProjectClipboard"
                         @delete-selection-request="deleteSelection" />
                 </div>
                 <figure v-if="showCrossPoints" class="crosspoint-legend">
@@ -5286,5 +5539,51 @@ defineExpose({ exportJson, importJson, confirmLeave });
 
 .hidden-file-input {
     display: none;
+}
+
+.fine-rotation-panel {
+    padding: 2px 6px;
+}
+.fine-rotation-hint {
+    margin: 0 0 12px;
+    color: var(--el-text-color-secondary);
+    font-size: 12px;
+}
+.fine-rotation-control + .fine-rotation-control {
+    margin-top: 12px;
+}
+.fine-rotation-heading,
+.fine-rotation-range,
+.fine-rotation-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+}
+.fine-rotation-heading output,
+.fine-rotation-range {
+    font-variant-numeric: tabular-nums;
+}
+.fine-rotation-range {
+    font-size: 12px;
+    color: var(--el-text-color-secondary);
+}
+.fine-rotation-actions {
+    justify-content: flex-end;
+    margin-top: 12px;
+}
+
+.clipboard-counts {
+    margin: 0 0 12px;
+}
+
+.clipboard-counts > div {
+    display: flex;
+    justify-content: space-between;
+    padding: 2px 0;
+}
+
+.clipboard-counts dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
 }
 </style>

@@ -111,6 +111,44 @@
     pointer-events: none;
 }
 
+.selection-box--window {
+    stroke-dasharray: none;
+}
+
+.selection-box--crossing {
+    fill: rgba(54, 179, 126, 0.14);
+    stroke: #36b37e;
+}
+
+.paste-target {
+    fill: transparent;
+    cursor: crosshair;
+}
+
+.rotation-pivot {
+    fill: none;
+    stroke: #9bd9ff;
+    stroke-width: 1.5px;
+}
+
+.paste-preview {
+    fill: none;
+    stroke: #9bd9ff;
+    stroke-width: 2px;
+    opacity: 0.85;
+}
+
+.paste-preview text {
+    fill: #dbf1ff;
+    stroke: #243444;
+    stroke-width: 2px;
+    paint-order: stroke fill;
+}
+
+.paste-hint {
+    font: 13px Arial, "Microsoft YaHei", sans-serif;
+}
+
 .drawing-hint {
     pointer-events: none;
 }
@@ -166,6 +204,11 @@
     stroke-width: 4px;
     stroke-linecap: round;
     pointer-events: none;
+}
+
+.curve-selectable {
+    pointer-events: stroke;
+    cursor: pointer;
 }
 
 .link-arrow {
@@ -402,13 +445,13 @@
     stroke-dasharray: 10, 5;
 }
 
-.platform rect,
+.platform polygon,
 .platform line {
     fill: none;
     stroke: skyblue;
 }
 
-.platform-selected rect,
+.platform-selected polygon,
 .platform-selected line {
     stroke-width: 3px;
 }

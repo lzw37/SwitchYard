@@ -12,6 +12,7 @@ namespace SwitchYard.Service.Controllers;
 
 /// <summary>Station-scheme process templates with revision-checked updates.</summary>
 [ApiController]
+[CapacityAudited]
 [Route("OperationProcess")]
 [Authorize]
 public sealed partial class OperationProcessController : ControllerBase

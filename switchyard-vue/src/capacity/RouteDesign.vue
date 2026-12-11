@@ -842,6 +842,13 @@
                                         @click="autoGenerateStationRoutes"
                                     />
                                     <ActionButton
+                                        variant="icon-text"
+                                        :label="t('routeDesign.autoRoute.actions.swapEndpoints')"
+                                        :icon="Switch"
+                                        :disabled="!canSwapAutoRouteEndpoints"
+                                        @click="swapAutoRouteEndpoints"
+                                    />
+                                    <ActionButton
                                         variant="text"
                                         :label="t('routeDesign.autoRoute.actions.clear')"
                                         :icon="Close"
@@ -1096,7 +1103,7 @@ import { useDraggablePopover } from '@/components/ui/useDraggablePopover'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Aim, Check, Close, Delete, Filter, Guide, Location, MagicStick, Plus, Refresh, Search } from '@element-plus/icons-vue'
+import { Aim, Check, Close, Delete, Filter, Guide, Location, MagicStick, Plus, Refresh, Search, Switch } from '@element-plus/icons-vue'
 import axios from '@/utils/axios'
 import { useStationSchemeSelection } from './useStationSchemeSelection'
 import StationLayoutEditor from './components/StationLayoutEditor.vue'
@@ -1575,6 +1582,11 @@ const canValidateRoutes = computed(() => canGenerateDwellingRoutes.value && !rou
 const canLoadRouteEnds = computed(() => Boolean(selectedInstanceId.value && currentStationSchemeId.value.trim()))
 const canEditRouteEnds = computed(() => canLoadRouteEnds.value && !loadingData.value)
 const autoRoutePairCount = computed(() => autoRouteStartNodeIds.value.length * autoRouteEndNodeIds.value.length)
+const canSwapAutoRouteEndpoints = computed(() => (
+    canEditRoutes.value &&
+    !autoRouteGenerationLoading.value &&
+    (autoRouteStartNodeIds.value.length > 0 || autoRouteEndNodeIds.value.length > 0)
+))
 const canAutoGenerateRoutes = computed(() => (
     canEditRoutes.value &&
     !autoRouteGenerationLoading.value &&
@@ -2560,6 +2572,15 @@ function clearRouteSearchCandidates() {
     routeSearchCandidates.value = []
     selectedRouteCandidateIndex.value = -1
     closeRouteSearchDialog()
+}
+
+function swapAutoRouteEndpoints() {
+    if (!canSwapAutoRouteEndpoints.value) return
+
+    const startNodeIds = autoRouteStartNodeIds.value
+    autoRouteStartNodeIds.value = autoRouteEndNodeIds.value
+    autoRouteEndNodeIds.value = startNodeIds
+    autoRouteGenerationStatus.value = ''
 }
 
 function clearAutoRouteGenerateForm() {

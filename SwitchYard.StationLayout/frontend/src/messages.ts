@@ -3,6 +3,43 @@ import type { StationLayoutTranslate } from "./gateway";
 export const stationLayoutMessages = {
   zh: {
     stationLayout: {
+      fineRotation: {
+        title: "旋转与缩放微调", hint: "以当前图面中心为原点，应用后更新全图坐标。",
+        angle: "旋转角度", scale: { x: "X 坐标缩放", y: "Y 坐标缩放" }, apply: "应用",
+      },
+      clipboard: {
+        copy: "复制", paste: "粘贴",
+        title: "项目剪贴板", empty: "项目剪贴板为空。", place: "在图中放置",
+        copyHint: "复制所选图元到项目剪贴板（Ctrl/⌘+C）",
+        pasteHint: "粘贴项目剪贴板中的图元（Ctrl/⌘+V）",
+        copied: "已复制到项目剪贴板，可在本项目的其他布置图方案中粘贴。",
+        placeHint: "点击放置，Esc 取消",
+      },
+      osm: {
+        title: "OSM Helper",
+        chooseFile: "选择 GeoJSON 文件",
+        preview: "轨道预览",
+        empty: "选择从 OpenStreetMap 导出的轨道 GeoJSON 文件（.geojson 或 .json）。",
+        reading: "正在读取轨道数据…",
+        summary: "{nodes} 个节点 · {tracks} 个轨段",
+        originalExtent: "虚线框标示原图范围",
+        rotation: "旋转角度（顺时针为正）",
+        scaleX: "X 轴倍率",
+        scaleY: "Y 轴倍率",
+        angleThreshold: "夹角阈值（°）",
+        simplify: "去除转角节点",
+        simplifyHint: "节点只连接两条轨段且夹角大于阈值时，去除该节点并合并两条轨段。",
+        simplified: "已去除 {count} 个节点",
+        reset: "重置预览",
+        append: "追加到布置图",
+        imported: "已追加 {count} 个轨段。点击“保存数据”可保存布置图。",
+        importFailed: "轨道导入失败",
+        readFailed: "读取文件失败，请重新选择文件。",
+        invalidGeoJson: "文件格式有误，请选择有效的 GeoJSON 文件。",
+        invalidCoordinates: "轨道坐标有误，请检查文件中的 WGS84 经纬度。",
+        noTracks: "文件中未找到可导入的轨道线。",
+        invalidTransform: "请填写有效的正数倍率。",
+      },
       coordinates: {
         title: "精准坐标校正",
         preview: "实际坐标预览",
@@ -102,7 +139,7 @@ export const stationLayoutMessages = {
           "selectFirst": "请先选择或新建一个 Cell",
           "linkNotFound": "当前图中未找到该 Link",
           "noLinks": "当前车站布置图中没有可生成 Cell 的 Link",
-          "overwriteConfirm": "自动生成会覆盖当前 Cell 列表，是否继续？",
+          "overwriteConfirm": "将保留 {retained} 个 Cell，移除 {removed} 个旧 Cell，并根据当前 Link 分组新建 {created} 个。是否继续？",
           "generateTitle": "自动生成 Cell",
           "saved": "Cell 已保存",
           "saveFailed": "Cell 保存失败：",
@@ -113,7 +150,7 @@ export const stationLayoutMessages = {
           "deleteConfirm": "确定删除 Cell {name} 吗？",
           "linkExists": "Link {id} 已在当前 Cell 中",
           "linkAdded": "已加入 Link {id}",
-          "generated": "已生成 {count} 个 Cell"
+          "generated": "Cell 更新完成。保留 {retained} 个，新建 {created} 个，移除 {removed} 个。"
         },
         "routes": {
           "title": "路径搜索测试",
@@ -296,7 +333,10 @@ export const stationLayoutMessages = {
         "pathTest": "路径测试",
       },
       scale: { x: "X", y: "Y" },
-      mode: { select: "选择", draw: "绘图" },
+      mode: {
+        select: "选择", draw: "绘图",
+        moveNodesHint: "向右拖动只选完全在框内的图元，向左拖动可选与框相交的图元。按住 Ctrl（Mac 上也可用 ⌘）可追加选择。拖动选中的节点可整体平移。",
+      },
       draw: {
         line: "线",
         node: "节点",
@@ -441,6 +481,43 @@ export const stationLayoutMessages = {
   },
   en: {
     stationLayout: {
+      fineRotation: {
+        title: "Fine rotation and scaling", hint: "Apply to update all drawing coordinates around the current view center.",
+        angle: "Rotation angle", scale: { x: "X coordinate scale", y: "Y coordinate scale" }, apply: "Apply",
+      },
+      clipboard: {
+        copy: "Copy", paste: "Paste",
+        title: "Project clipboard", empty: "The project clipboard is empty.", place: "Place on canvas",
+        copyHint: "Copy selected elements to the project clipboard (Ctrl/⌘+C)",
+        pasteHint: "Paste elements from the project clipboard (Ctrl/⌘+V)",
+        copied: "Copied to the project clipboard. You can paste into another layout in this project.",
+        placeHint: "Click to place. Press Esc to cancel.",
+      },
+      osm: {
+        title: "OSM Helper",
+        chooseFile: "Choose GeoJSON file",
+        preview: "Track preview",
+        empty: "Choose a railway GeoJSON file exported from OpenStreetMap (.geojson or .json).",
+        reading: "Reading tracks…",
+        summary: "{nodes} nodes · {tracks} track segments",
+        originalExtent: "Dashed outline shows the original extent",
+        rotation: "Rotation (clockwise positive)",
+        scaleX: "X scale factor",
+        scaleY: "Y scale factor",
+        angleThreshold: "Angle threshold (°)",
+        simplify: "Remove bend nodes",
+        simplifyHint: "Merge the two track segments at a node when they are its only connections and their angle exceeds the threshold.",
+        simplified: "Removed {count} nodes",
+        reset: "Reset preview",
+        append: "Append to layout",
+        imported: "Added {count} track segments. Click Save Data to save the layout.",
+        importFailed: "Could not import tracks",
+        readFailed: "Could not read the file. Choose it again to retry.",
+        invalidGeoJson: "Invalid file format. Choose a valid GeoJSON file.",
+        invalidCoordinates: "Check that the track coordinates are valid WGS84 longitude and latitude values.",
+        noTracks: "No railway lines were found in the file.",
+        invalidTransform: "Enter valid positive scale factors.",
+      },
       coordinates: {
         title: "Precise coordinate correction",
         preview: "Preview actual coordinates",
@@ -540,7 +617,7 @@ export const stationLayoutMessages = {
           "selectFirst": "Select or create a cell first",
           "linkNotFound": "This link was not found in the current layout",
           "noLinks": "The current layout has no links for generating cells",
-          "overwriteConfirm": "Auto-generation will replace the current cell list. Continue?",
+          "overwriteConfirm": "Keep {retained} cells, remove {removed} old cells, and create {created} cells based on the current link groups?",
           "generateTitle": "Generate cells",
           "saved": "Cell saved",
           "saveFailed": "Failed to save cell: ",
@@ -551,7 +628,7 @@ export const stationLayoutMessages = {
           "deleteConfirm": "Delete cell {name}?",
           "linkExists": "Link {id} is already in this cell",
           "linkAdded": "Link {id} added",
-          "generated": "{count} cells generated"
+          "generated": "Cells updated. Kept {retained}, created {created}, removed {removed}."
         },
         "routes": {
           "title": "Route search test",
@@ -734,7 +811,10 @@ export const stationLayoutMessages = {
         "pathTest": "Path Test",
       },
       scale: { x: "X", y: "Y" },
-      mode: { select: "Select", draw: "Draw" },
+      mode: {
+        select: "Select", draw: "Draw",
+        moveNodesHint: "Drag right to select fully enclosed elements or left to select crossing elements. Hold Ctrl (⌘ on Mac) to add to the selection. Drag a selected node to move the group.",
+      },
       draw: {
         line: "Line",
         node: "Node",

@@ -1238,6 +1238,40 @@ test('starting another route-node pick closes candidate filtering and activates 
     }
 })
 
+test('auto-generation swaps both endpoint boxes and searches the exchanged pairs', async t => {
+    const f = fixture(t, 'RouteDesign')
+    await flush()
+    const swap = renderComponentControl('RouteDesign', f, node => node.tag === 'ActionButton'
+        && node.loc.source.includes('routeDesign.autoRoute.actions.swapEndpoints'), { Switch: { name: 'Switch' } })
+    const { autoRouteStartNodeIds: starts, autoRouteEndNodeIds: ends } = f.state
+    assert.equal(swap().props.disabled, true)
+
+    starts.value = ['N2', 'N']
+    assert.equal(swap().props.disabled, false)
+    swap().props.onClick()
+    assert.deepEqual(plain(starts.value), [])
+    assert.deepEqual(plain(ends.value), ['N2', 'N'])
+
+    starts.value = ['N3', 'N4']
+    f.state.autoRouteGenerationLoading.value = true
+    assert.equal(swap().props.disabled, true)
+    swap().props.onClick()
+    assert.deepEqual(plain(starts.value), ['N3', 'N4'])
+
+    f.state.autoRouteGenerationLoading.value = false
+    f.state.autoRouteGenerationStatus.value = 'Previous generation'
+    swap().props.onClick()
+    assert.deepEqual(plain(starts.value), ['N2', 'N'])
+    assert.deepEqual(plain(ends.value), ['N3', 'N4'])
+    assert.equal(f.state.autoRouteGenerationStatus.value, '')
+
+    f.db.searchRoutes = []
+    await f.state.autoGenerateStationRoutes()
+    const searches = f.requests.filter(request => request.url.endsWith('/SearchRoutes'))
+    assert.deepEqual(searches.map(({ config: { data } }) => [data.startNodeId, data.endNodeId]),
+        [['N2', 'N3'], ['N2', 'N4'], ['N', 'N3'], ['N', 'N4']])
+})
+
 test('candidate node picking uses the same icon control and active state as start and end node picking', async t => {
     const f = fixture(t, 'RouteDesign')
     await flush()

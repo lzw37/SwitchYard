@@ -47,6 +47,7 @@ public sealed class CapacityProjectArchiveService(DBConnector db, SnowflakeIdGen
                     persistence.ReadRows($"SELECT * FROM {Q(table)} WHERE InstanceID=@sourceID{suffix}", new { sourceID })));
             }
             var jobs = persistence.ReadJobs(sourceID, tables, suffix);
+            foreach (var job in jobs) job.RunRequestedBy = null;
             CapacityProjectArchiveTable? logs = null;
             if (tables.Contains("capacitysolvejoblog"))
             {

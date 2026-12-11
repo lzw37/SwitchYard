@@ -1689,19 +1689,25 @@
             <p class="station-plan-settings-hint">{{ t('operationPlan.stationPlanCharts.settingsHint') }}</p>
             <section class="station-plan-settings-section">
                 <div class="station-plan-settings-heading"><strong>{{ t('stationPlanView.displayOrder') }}</strong>
-                    <el-button text size="small" :disabled="!canConfigureStationPlanCharts" @click="stationPlanNodeDraft = stationPlanNodeOptions.map(node => node.sourceID)">{{ t('stationPlanView.selectAll') }}</el-button>
-                    <el-button text size="small" :disabled="!canConfigureStationPlanCharts" @click="stationPlanNodeDraft = []">{{ t('stationPlanView.clearSelection') }}</el-button>
+                    <el-button text size="small" :disabled="!canConfigureStationPlanCharts || !stationPlanVisibleAxisDraft.length" @click="selectStationPlanRows(true)">{{ t('stationPlanView.selectAll') }}</el-button>
+                    <el-button text size="small" :disabled="!canConfigureStationPlanCharts || !stationPlanVisibleAxisDraft.length" @click="selectStationPlanRows(false)">{{ t('stationPlanView.clearSelection') }}</el-button>
                 </div>
-                <div class="station-plan-settings-options">
-                    <div v-for="(row, index) in stationPlanAxisDraft" :key="row.key" class="station-plan-settings-row">
+                <div class="station-plan-settings-filters">
+                    <el-input v-model="stationPlanAxisSearch" clearable :prefix-icon="Search"
+                        :placeholder="t('operationPlan.stationPlanCharts.searchRows')" :aria-label="t('operationPlan.stationPlanCharts.searchRows')" />
+                    <ActionButton :icon="Filter" variant="icon-text" :label="t('operationPlan.stationPlanCharts.usedNodesOnly')"
+                        :active="stationPlanOnlyUsed" :type="stationPlanOnlyUsed ? 'primary' : 'default'" @click="stationPlanOnlyUsed = !stationPlanOnlyUsed" />
+                </div>
+                <div v-if="stationPlanVisibleAxisDraft.length" class="station-plan-settings-options">
+                    <div v-for="(row, index) in stationPlanVisibleAxisDraft" :key="row.key" class="station-plan-settings-row">
                         <el-checkbox :model-value="isStationPlanRowSelected(row)" :disabled="!canConfigureStationPlanCharts" @change="toggleStationPlanRowSelection(row, Boolean($event))">
                             <span :title="row.label">{{ row.label }}</span><span v-if="isStationPlanRowUsed(row)" class="station-plan-used-endpoint"> · {{ t('stationPlanView.usedNode') }}</span>
                         </el-checkbox>
-                        <el-button text size="small" :disabled="!canConfigureStationPlanCharts || index === 0" :aria-label="`${t('stationPlanView.moveUp')} ${row.label}`" @click="moveStationPlanAxisRow(row.key, -1)">{{ t('stationPlanView.moveUp') }}</el-button>
-                        <el-button text size="small" :disabled="!canConfigureStationPlanCharts || index === stationPlanAxisDraft.length - 1" :aria-label="`${t('stationPlanView.moveDown')} ${row.label}`" @click="moveStationPlanAxisRow(row.key, 1)">{{ t('stationPlanView.moveDown') }}</el-button>
+                        <el-button text size="small" :disabled="!canConfigureStationPlanCharts || index === 0" :aria-label="`${t('stationPlanView.moveUp')} ${row.label}`" @click="moveStationPlanAxisRow(index, -1)">{{ t('stationPlanView.moveUp') }}</el-button>
+                        <el-button text size="small" :disabled="!canConfigureStationPlanCharts || index === stationPlanVisibleAxisDraft.length - 1" :aria-label="`${t('stationPlanView.moveDown')} ${row.label}`" @click="moveStationPlanAxisRow(index, 1)">{{ t('stationPlanView.moveDown') }}</el-button>
                     </div>
                 </div>
-                <p v-if="stationPlanNodeOptions.length === 0" class="station-plan-settings-hint">{{ t('stationPlanView.emptyNodes') }}</p>
+                <p v-else class="station-plan-settings-hint">{{ t(stationPlanAxisDraft.length ? 'operationPlan.stationPlanCharts.noMatchingRows' : 'stationPlanView.emptyNodes') }}</p>
             </section>
             <el-alert v-if="stationPlanSettingsSaveError" :title="t('operationPlan.stationPlanCharts.saveFailed')" type="error" :closable="false" show-icon />
             <template #footer>
@@ -2253,6 +2259,8 @@ const stationPlanSettingsError = ref(false)
 const stationPlanSettingsVisible = ref(false)
 const stationPlanNodeDraft = ref<string[]>([])
 const stationPlanAxisOrderDraft = ref<string[]>([])
+const stationPlanAxisSearch = ref('')
+const stationPlanOnlyUsed = ref(false)
 let stationPlanSettingsVersion = 0
 const selectedTrainOperationPlanTrainId = ref('')
 const trainOperationPlanTrainTable = ref<TableInstance>()
@@ -2977,6 +2985,15 @@ const stationPlanAxisDraft = computed(() => {
     })
     const rows = orderedStationPlanAxis(nodes, stationPlanEditingChartID.value ? stationPlanSettings.value.nodeIDs : null)
     return rows.sort((a, b) => (order.get(a.key) ?? Infinity) - (order.get(b.key) ?? Infinity))
+})
+const stationPlanAxisQuery = computed(() => stationPlanAxisSearch.value.trim().toLowerCase())
+const stationPlanVisibleAxisDraft = computed(() => {
+    const query = stationPlanAxisQuery.value
+    const onlyUsed = stationPlanOnlyUsed.value
+    if (!query && !onlyUsed) return stationPlanAxisDraft.value
+    const matchesName = (row: StationPlanAxisRow) => row.label.toLowerCase().includes(query)
+    return stationPlanAxisDraft.value.filter(row => (!onlyUsed || isStationPlanRowUsed(row)) &&
+        (!query || matchesName(row) || row.children?.some(matchesName)))
 })
 const stationPlanActions = shallowReactive(new ActionStack())
 const stationPlanReadOnlyTrainIDs = computed(() => [...new Set(trainOperationPlanMovements.value.filter(movement => movement.isDraft).map(movement => movement.trainID))])
@@ -7352,6 +7369,8 @@ function openStationPlanSettings(create = false) {
     ])
     stationPlanAxisOrderDraft.value = []
     stationPlanAxisOrderDraft.value = stationPlanAxisDraft.value.map(row => row.key)
+    stationPlanAxisSearch.value = ''
+    stationPlanOnlyUsed.value = false
     stationPlanSettingsVisible.value = true
 }
 
@@ -7374,13 +7393,28 @@ function toggleStationPlanRowSelection(row: StationPlanAxisRow, selected: boolea
         : stationPlanNodeDraft.value.filter(id => !ids.includes(id))
 }
 
-function moveStationPlanAxisRow(key: string, direction: -1 | 1) {
+function selectStationPlanRows(selected: boolean) {
     if (!canConfigureStationPlanCharts.value) return
+    if (!stationPlanAxisQuery.value && !stationPlanOnlyUsed.value) {
+        stationPlanNodeDraft.value = selected ? stationPlanNodeOptions.value.map(node => node.sourceID) : []
+        return
+    }
+    const ids = new Set(stationPlanVisibleAxisDraft.value.flatMap(stationPlanRowNodeIDs))
+    stationPlanNodeDraft.value = selected
+        ? [...new Set([...stationPlanNodeDraft.value, ...ids])]
+        : stationPlanNodeDraft.value.filter(id => !ids.has(id))
+}
+
+function moveStationPlanAxisRow(index: number, direction: -1 | 1) {
+    if (!canConfigureStationPlanCharts.value) return
+    const row = stationPlanVisibleAxisDraft.value[index]
+    const neighbor = stationPlanVisibleAxisDraft.value[index + direction]
+    if (!row || !neighbor) return
     const keys = stationPlanAxisDraft.value.map(row => row.key)
-    const index = keys.indexOf(key)
-    const target = index + direction
-    if (index < 0 || target < 0 || target >= keys.length) return
-    keys.splice(target, 0, ...keys.splice(index, 1))
+    const rowIndex = keys.indexOf(row.key)
+    const neighborIndex = keys.indexOf(neighbor.key)
+    keys[rowIndex] = neighbor.key
+    keys[neighborIndex] = row.key
     stationPlanAxisOrderDraft.value = keys
 }
 
@@ -8857,6 +8891,8 @@ onBeforeUnmount(() => {
 .station-plan-settings-section + .station-plan-settings-section { margin-top: 20px; }
 .station-plan-settings-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
 .station-plan-settings-heading strong { margin-right: auto; }
+.station-plan-settings-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+.station-plan-settings-filters > .el-input { flex: 1 1 180px; }
 .station-plan-settings-options { max-height: 360px; overflow: auto; padding: 4px 8px; background: var(--el-fill-color-light); border-radius: 6px; }
 .station-plan-settings-row { display: flex; align-items: center; gap: 6px; min-height: 36px; }
 .station-plan-settings-row > .el-checkbox { flex: 1; }

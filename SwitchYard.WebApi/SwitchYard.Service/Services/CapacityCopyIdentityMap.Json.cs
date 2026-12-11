@@ -125,6 +125,7 @@ internal sealed partial class CapacityCopyIdentityMap
         mapped.Job.InstanceId = targetID;
         mapped.Request.InstanceId = targetID;
         mapped.Job.RequestedBy = owner;
+        mapped.RunRequestedBy = null;
         // Copy the data snapshot, never the ownership of an active Agent execution.
         if (CapacitySolveJobService.IsActive(mapped.Job.Status))
         {

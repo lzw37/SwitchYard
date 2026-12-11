@@ -104,7 +104,7 @@ import { createStationGround, createStationPlatform, fitStationLighting, lightSt
 import { createCityStationEnvironment } from './three/cityStationEnvironment'
 import { createCountrysideStationEnvironment } from './three/countrysideStationEnvironment'
 import type { StationEnvironmentMode } from './three/stationScenery'
-import { sampleCurveCoordinates, transformLayoutCoordinates } from './three/layoutCoordinates'
+import { platformCorners, sampleCurveCoordinates, transformLayoutCoordinates, type CoordinatePlatform } from './three/layoutCoordinates'
 import { insertRouteCurves, followRenderedPaths } from './three/trainPath'
 import { buildTrainMotionProfiles, getTrainMotionClearanceEndSeconds, sampleTrainMotion, selectTrainMotionRuns } from './three/trainMotion'
 import { createTrainCabLights } from './three/trainCabLights'
@@ -159,6 +159,8 @@ interface CurveTrack {
     tangentLinkID1: string
     tangentLinkID2: string
     radius: number
+    radiusY?: number
+    axisRotation?: number
     start: Position2D
     end: Position2D
     center: Position2D
@@ -211,13 +213,9 @@ interface SignalLightLayout {
     lights: SignalLightSpec[]
 }
 
-interface Platform {
+interface Platform extends CoordinatePlatform {
     id: string
     name: string
-    x: number
-    y: number
-    width: number
-    height: number
 }
 
 interface SwitchBranchVector {
@@ -512,6 +510,8 @@ function normalizeCurveTrack(item: any, index: number): CurveTrack | null {
         tangentLinkID1: readString(item, 'tangentLinkID1', 'TangentLinkID1'),
         tangentLinkID2: readString(item, 'tangentLinkID2', 'TangentLinkID2'),
         radius,
+        radiusY: toFiniteNumberOrNull(item?.radiusY ?? item?.RadiusY) ?? undefined,
+        axisRotation: toFiniteNumberOrNull(item?.axisRotation ?? item?.AxisRotation) ?? undefined,
         start,
         end,
         center,
@@ -559,8 +559,10 @@ function normalizePlatform(item: any, index: number): Platform | null {
         name,
         x,
         y,
-        width: Math.abs(toFiniteNumber(item?.width ?? item?.Width, 0)),
-        height: Math.abs(toFiniteNumber(item?.height ?? item?.Height, 0)),
+        width: toFiniteNumber(item?.width ?? item?.Width),
+        height: toFiniteNumber(item?.height ?? item?.Height),
+        layoutRotation: toFiniteNumber(item?.layoutRotation ?? item?.LayoutRotation),
+        layoutHeightAngle: toFiniteNumberOrNull(item?.layoutHeightAngle ?? item?.LayoutHeightAngle) ?? undefined,
     }
 }
 
@@ -834,8 +836,7 @@ function collectBounds(layout: StationLayoutData): LayoutBounds | null {
     for (const signal of layout.signals) includeBoundsPoint(bounds, signal.position)
     for (const sw of layout.switches) includeBoundsPoint(bounds, sw.position)
     for (const platform of layout.platforms) {
-        includeBoundsPoint(bounds, { x: platform.x, y: platform.y })
-        includeBoundsPoint(bounds, { x: platform.x + platform.width, y: platform.y + platform.height })
+        for (const point of platformCorners(platform)) includeBoundsPoint(bounds, point)
     }
 
     if (!Number.isFinite(bounds.minX) || !Number.isFinite(bounds.minY)) return null
@@ -1463,11 +1464,22 @@ function addSignal(signal: Signal, layout: StationLayoutData, mapper: LayoutMapp
 function addPlatform(platform: Platform, mapper: LayoutMapper) {
     if (!layoutGroup) return
     const gauge = getWorldTrackGauge(mapper)
-    const center = mapper.mapPoint({ x: platform.x + platform.width / 2, y: platform.y + platform.height / 2 })
-    const width = Math.max(PLATFORM_MIN_SIZE, mapper.mapLength(platform.width))
-    const depth = Math.max(PLATFORM_MIN_SIZE, mapper.mapLength(platform.height))
+    const corners = platformCorners(platform)
+    const origin = mapper.mapPoint(corners[0]!)
+    const center = mapper.mapPoint(corners[2]!).lerp(origin, 0.5)
+    const widthAxis = mapper.mapPoint(corners[1]!).sub(origin)
+    const depthAxis = mapper.mapPoint(corners[3]!).sub(origin)
+    const width = Math.max(PLATFORM_MIN_SIZE, widthAxis.length())
+    const depth = Math.max(PLATFORM_MIN_SIZE, depthAxis.length())
+    if (widthAxis.lengthSq() === 0) widthAxis.set(1, 0, 0)
+    if (depthAxis.lengthSq() === 0) depthAxis.set(0, 0, 1)
     const group = createStationPlatform(width, depth, gauge)
-    group.position.set(center.x, 0, center.z)
+    // Unequal coordinate scaling can skew the footprint. Keep the full basis
+    // and the platform model's own longitudinal orientation.
+    const basis = new THREE.Matrix4().makeBasis(widthAxis.normalize(), new THREE.Vector3(0, 1, 0), depthAxis.normalize())
+    group.updateMatrix()
+    group.matrix.premultiply(basis).setPosition(center)
+    group.matrixAutoUpdate = false
     layoutGroup.add(group)
     addLabel(platform.name || platform.id, new THREE.Vector3(center.x, gauge * 5.1, center.z), 'layout3d-label-platform')
 }

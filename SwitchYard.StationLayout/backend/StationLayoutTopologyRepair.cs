@@ -253,12 +253,27 @@ public sealed class StationLayoutTopologyRepair
     {
         if (point is null || Position(curve, "start") is not { } start || Position(curve, "end") is not { } end
             || Position(curve, "center") is not { } center) return false;
+
+        var radiusX = Number(curve, Key(curve, "radius")) ?? 0;
+        var radiusY = Number(curve, Key(curve, "radiusY")) ?? radiusX;
+        var axisDegrees = Number(curve, Key(curve, "axisRotation")) ?? 0;
+        var (sin, cos) = Math.SinCos((axisDegrees % 360) * Math.PI / 180);
         bool OnTangent((double X, double Y) tangent)
         {
-            var rx = tangent.X - center.X;
-            var ry = tangent.Y - center.Y;
-            var radius = Math.Sqrt(rx * rx + ry * ry);
-            return radius > 0 && Math.Abs((point.Value.X - tangent.X) * rx + (point.Value.Y - tangent.Y) * ry) / radius <= _tolerance;
+            var nx = tangent.X - center.X;
+            var ny = tangent.Y - center.Y;
+            if (radiusX > 0 && radiusY > 0 && radiusX != radiusY)
+            {
+                // In the ellipse's own axes the normal is proportional to (x / rx², y / ry²).
+                var smaller = Math.Min(radiusX, radiusY);
+                var localX = (cos * nx + sin * ny) * Math.Pow(smaller / radiusX, 2);
+                var localY = (cos * ny - sin * nx) * Math.Pow(smaller / radiusY, 2);
+                nx = cos * localX - sin * localY;
+                ny = sin * localX + cos * localY;
+            }
+            var length = double.Hypot(nx, ny);
+            return length > 0 && Math.Abs((point.Value.X - tangent.X) * (nx / length) +
+                (point.Value.Y - tangent.Y) * (ny / length)) <= _tolerance;
         }
         return OnTangent(start) && OnTangent(end);
     }
