@@ -152,6 +152,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
+        proxy_cache off;
+        proxy_buffering off;
         proxy_read_timeout 3600s;
 
         location ~* ^/Capacity/ImportProject/?$ {
@@ -166,9 +168,19 @@ Keep original paths intact, including `/api/*`, `/Hump/*`, `/Capacity/*`, `/Stat
 
 Add the complete frontend origin, such as `https://app.example.com`, to production CORS. The API enables HTTPS redirection and HSTS outside development. Forward the original protocol correctly to avoid redirection or mixed-content problems. Current production source trusts loopback and RFC1918 private forwarding sources with a two-hop limit; inspect the fixed trust scope in `Program.cs` when changing proxy topology.
 
-Agent long connections require WebSocket upgrade headers and suitable timeouts. Preserve Range requests/responses for video and PDF. History routes must fall back to `index.html` on refresh. Hosting under a prefix such as `/switchyard/` requires aligning Vite `base`, router base, and static fallback, then rebuilding.
+Agent long connections require WebSocket upgrade headers and suitable timeouts. `proxy_buffering off` delivers responses promptly when the client falls back to Server-Sent Events (SSE); `proxy_cache off` disables proxy caching for this location. Preserve Range requests/responses for video and PDF. History routes must fall back to `index.html` on refresh. Hosting under a prefix such as `/switchyard/` requires aligning Vite `base`, router base, and static fallback, then rebuilding.
 
 Capacity project archives (`.capacity`) have a 100 MiB file limit. The example allows a 101 MiB request body on `/Capacity/ImportProject` to accommodate multipart form overhead. After editing the active API site configuration, run `sudo nginx -t && sudo systemctl reload nginx`. If an upload still returns 413, look for `client intended to send too large body` in the Nginx error log and check the recorded request path and size at each proxy. Other endpoints have their own limits, including 8 MiB for SketchLayout requests and 20 MiB for DWG import requests.
+
+### 4.1 CapacityAgent disconnects before the handshake
+
+If the Agent reports `The server disconnected before the handshake could be started.`, `/hubs/capacity-agent/negotiate` returns 200, and a subsequent GET returns 200 and closes after roughly 15 seconds, first check for failed WebSocket upgrades followed by buffered SSE responses. Successful negotiation does not establish a Hub connection; status codes and response sizes alone do not identify the transport or response contents. The server's default handshake timeout is 15 seconds. Increasing it does not fix missing upgrade headers or response buffering.
+
+1. Use `sudo nginx -T` to inspect the actual `server` / `location` handling `/hubs/capacity-agent` and its `/negotiate` route. Check HTTP/1.1, `Upgrade`, `Connection`, caching, and buffering against the example above. Place `map` in `http` and omit the URI from `proxy_pass` to preserve the Hub path. Spell the forwarded protocol header `X-Forwarded-Proto`, not `X-Forwarded_Proto`.
+2. Every outer Nginx, gateway, or CDN must also support WebSocket upgrades and promptly forward SSE. The repository's Docker Nginx template already includes upgrade headers and `proxy_buffering off`, but cannot configure an outer proxy.
+3. Run `sudo nginx -t`; after it succeeds, run `sudo systemctl reload nginx` and reconnect the Agent. A WebSocket HTTP/1.1 upgrade returns `101 Switching Protocols`; Nginx normally writes its access-log entry when the connection ends. A 200 response is normal for SSE; check `Content-Type: text/event-stream` and server logs. Confirm that the Agent reports successful registration and stays online.
+
+References: [Microsoft's SignalR Nginx requirements](https://learn.microsoft.com/en-us/aspnet/core/signalr/scale?view=aspnetcore-10.0#linux-with-nginx), [SignalR handshake timeout](https://learn.microsoft.com/en-us/aspnet/core/signalr/configuration?view=aspnetcore-10.0#configure-server-options).
 
 ## 5. Course assets
 

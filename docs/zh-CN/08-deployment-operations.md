@@ -152,6 +152,8 @@ server {
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection $connection_upgrade;
+        proxy_cache off;
+        proxy_buffering off;
         proxy_read_timeout 3600s;
 
         location ~* ^/Capacity/ImportProject/?$ {
@@ -166,9 +168,19 @@ server {
 
 生产 CORS 加入前端完整 origin，例如 `https://app.example.com`。API 启用 HTTPS 重定向及非开发环境 HSTS；代理应正确转发原始协议，以免重定向或混合内容问题。当前生产代码信任回环和 RFC1918 私网转发来源，最多两层；改变代理拓扑时核对 `Program.cs` 中固定的信任范围。
 
-Agent 需要长连接的 WebSocket 升级头及合适超时；课程视频/PDF 需要保留 Range 请求与响应。前端 History 路由刷新须回退 `index.html`。部署到 `/switchyard/` 等子路径需同时调整 Vite `base`、路由基地址和静态回退，再重新构建。
+Agent 需要长连接的 WebSocket 升级头及合适超时；`proxy_buffering off` 让回退到 Server-Sent Events（SSE）时的响应立即送达，`proxy_cache off` 禁用该路径的代理缓存。课程视频/PDF 需要保留 Range 请求与响应。前端 History 路由刷新须回退 `index.html`。部署到 `/switchyard/` 等子路径需同时调整 Vite `base`、路由基地址和静态回退，再重新构建。
 
 能力项目归档（`.capacity`）的文件上限为 100 MiB。示例为 `/Capacity/ImportProject` 设置 101 MiB 请求体上限，给 multipart 表单留出空间。修改实际 API 站点配置后，执行 `sudo nginx -t && sudo systemctl reload nginx`。若仍返回 413，在 Nginx 错误日志中查找 `client intended to send too large body`，核对记录的请求路径和大小；有多层反向代理时逐层检查。其他接口有各自的上限，例如 SketchLayout 请求为 8 MiB，DWG 导入请求为 20 MiB。
+
+### 4.1 CapacityAgent 在握手前断开
+
+若 Agent 报 `The server disconnected before the handshake could be started.`，并且 `/hubs/capacity-agent/negotiate` 返回 200，随后 GET 返回 200、约 15 秒后断开，优先检查 WebSocket 升级失败后 SSE 响应又被代理缓冲的情况。协商成功不代表 Hub 握手成功；仅凭状态码或响应字节数不能确认传输方式或响应内容。服务端默认握手超时为 15 秒，单纯延长超时不能修复升级头或响应缓冲问题。
+
+1. 用 `sudo nginx -T` 检查实际处理 `/hubs/capacity-agent` 及其 `/negotiate` 的 `server` / `location`，核对上例的 HTTP/1.1、`Upgrade`、`Connection`、缓存和缓冲设置。`map` 必须在 `http` 中，`proxy_pass` 不附带 URI，以保留 Hub 路径。转发协议头应写成 `X-Forwarded-Proto`，不要误写为 `X-Forwarded_Proto`。
+2. 若外层还有 Nginx、网关或 CDN，每一层都须支持 WebSocket 升级并及时转发 SSE。仓库的 Docker Nginx 模板已有升级头和 `proxy_buffering off`，但不能替外层代理完成这些配置。
+3. 修改后先运行 `sudo nginx -t`，通过后执行 `sudo systemctl reload nginx`，再重新连接 Agent。WebSocket 的 HTTP/1.1 升级响应应为 `101 Switching Protocols`；Nginx access log 通常在连接结束后才记录该请求。SSE 返回 200 本身正常，应结合 `Content-Type: text/event-stream` 和服务端日志判断。最终以 Agent 输出“已注册”且能够保持在线为准。
+
+配置依据：[Microsoft SignalR 的 Nginx 部署要求](https://learn.microsoft.com/en-us/aspnet/core/signalr/scale?view=aspnetcore-10.0#linux-with-nginx)、[SignalR 握手超时](https://learn.microsoft.com/en-us/aspnet/core/signalr/configuration?view=aspnetcore-10.0#configure-server-options)。
 
 ## 5. 课程资料管理
 
